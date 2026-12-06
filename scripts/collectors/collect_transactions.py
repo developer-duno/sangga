@@ -88,6 +88,9 @@ DEFAULT_DAILY_BUDGET = 9_500
 QUOTA_FLUSH_EVERY = 100
 
 RETRY_FAILED_MAX_ATTEMPTS = 5
+# 0건 응답을 pending 으로 남길 '최근 달' 창(이번 달 포함 N개월). 신고 기한 30일 + 매달 돌리는
+# `--recollect-months 6` 과 같은 기준이다 — 그보다 오래된 달의 0건은 거래 없음으로 보고 done.
+ZERO_PENDING_RECENT_MONTHS = 6
 
 # 한 달치가 1,000건을 넘는 시군구는 거의 없다(강남 최다 월 81건 실측). 넉넉히 잡아
 # 대부분의 달을 1콜로 끝낸다 — §5.3의 "240 호출" 계산이 이 값을 전제로 한다.
@@ -383,26 +386,51 @@ def fetch_all_pages(session, service_key, sigungu_code, deal_ym, call_counter=No
     items = []
     page_no = 1
     truncated = False
+    expected = 0
     counter = call_counter if call_counter is not None else [0]
     while True:
         counter[0] += 1   # 보내기 직전에 센다 — 실패해도 한도는 이미 소모된다
         payload = fetch_page(session, service_key, sigungu_code, deal_ym, page_no, **kwargs)
         items.extend(extract_items(payload))
         total_count = read_total_count(payload)
+        # 첫 쪽 값을 기준으로, 커지는 것만 받는다 — 뒤 쪽이 totalCount 를 빠뜨려 0 으로
+        # 읽혀도 앞 쪽이 알려 준 행 수를 잊지 않는다(덜 받음 판정이 꺼지지 않게).
+        expected = max(expected, total_count)
         if is_truncated(total_count):
             truncated = True
         if page_no >= page_count(total_count):
             break
         page_no += 1
+    # 세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지. 쪽 상한(절단)은 호출부가 경고로 남긴다.
+    # 덜 받은 달이 done 이 되면 load_transactions 의 「raw 행 수 == done row_count」 판정이
+    # 모자란 수끼리 맞아 그 달의 정상 행을 옛 행으로 지울 수 있다.
+    if not truncated and len(items) < expected:
+        raise ApiError("받은 행 {:,}개 < totalCount {:,} — 덜 받은 달이라 파일 안 씀".format(
+            len(items), expected))
+    if len(items) > expected:
+        print("  [경고] {} {}: 받은 행 {:,}개 > totalCount {:,} — 중복 의심(그대로 저장)".format(
+            sigungu_code, deal_ym, len(items), expected), flush=True)
     return items, counter[0], truncated
 
 
-def collect_one_month(session, service_key, sigungu_code, deal_ym, raw_dir, **kwargs):
+def is_recent_month(deal_ym, now_ym, months=ZERO_PENDING_RECENT_MONTHS):
+    """계약년월이 '최근 months개월'(이번 달 포함 — `--recollect-months 6 --end-ym <이번 달>` 과
+    같은 창) 안이거나 그보다 뒤인가. 0건 응답을 pending 으로 둘지 done 으로 둘지 가른다."""
+    return str(deal_ym) >= month_range(now_ym, months)[0]
+
+
+def collect_one_month(session, service_key, sigungu_code, deal_ym, raw_dir, now_ym=None, **kwargs):
     """(시군구, 계약년월) 하나를 받아 raw에 append 한다.
 
     반환 dict: status/row_count/error_msg/calls.
     raw 원자성: 그 달을 끝까지 받은 뒤에 한 번에 쓴다(중간 실패 시 raw 무기록).
     QuotaExceededError·ServiceKeyError는 잡지 않고 올려보낸다 — 안전 종료는 호출부 책임.
+
+    세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지:
+      - 0건 응답 + 최근 달(is_recent_month) → pending, raw 안 씀(신고 30일이 덜 찬 달이 0건으로 굳지 않게)
+      - 0건 응답 + 오래된 달 → done 유지 + error_msg(진짜 0건 달을 매일 다시 불러 일 한도를 먹지 않게)
+      - 덜 받음(받은 행 < totalCount) → fetch_all_pages 의 ApiError → failed
+    now_ym(YYYYMM)은 시험용 — 없으면 KST 이번 달.
     """
     counter = [0]
     try:
@@ -415,12 +443,23 @@ def collect_one_month(session, service_key, sigungu_code, deal_ym, raw_dir, **kw
                 "error_msg": mask_secret(str(e), service_key)[:500],
                 "calls": counter[0]}
 
+    if not items and is_recent_month(deal_ym, now_ym or datetime.now(KST).strftime("%Y%m")):
+        return {"status": "pending", "row_count": 0,
+                "error_msg": "0건 응답(최근 {}개월 안의 달) — 신고가 덜 찼을 수 있다. done 으로 "
+                             "굳히지 않는다(파일 안 씀)".format(ZERO_PENDING_RECENT_MONTHS),
+                "calls": calls}
+
     append_jsonl(raw_path(raw_dir, sigungu_code), sigungu_code, deal_ym,
                  items, now_kst_iso())
+    error_msg = None
+    if not items:
+        error_msg = "0건 응답(오래된 달 — 거래 없음으로 봄)"
+    elif truncated:
+        error_msg = "페이지 상한 도달 — 절단 의심"
     return {
         "status": "done",
         "row_count": len(items),
-        "error_msg": ("페이지 상한 도달 — 절단 의심" if truncated else None),
+        "error_msg": error_msg,
         "calls": calls,
     }
 

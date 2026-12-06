@@ -454,12 +454,19 @@ def fetch_all_pages(session, key, statbl_id, quarter_id_, call_counter=None, **k
         counter[0] += 1
         payload = fetch_page(session, key, statbl_id, quarter_id_, page_no, **kwargs)
         rows.extend(extract_rows(payload))
-        total_count = read_total_count(payload)
-        if is_truncated(total_count):
+        page_total = read_total_count(payload)
+        # 첫 쪽 값을 기준으로, 커지는 것만 받는다 — 뒤 쪽이 list_total_count 를 빠뜨려 0 으로
+        # 읽혀도 앞 쪽이 알려 준 행 수를 잊지 않는다(덜 받음 판정이 꺼지지 않게).
+        total_count = max(total_count, page_total)
+        if is_truncated(page_total):
             truncated = True
-        if page_no >= page_count(total_count):
+        if page_no >= page_count(page_total):
             break
         page_no += 1
+    # 세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지. 쪽 상한(절단)은 아래 경고로 남긴다.
+    if not truncated and len(rows) < total_count:
+        raise ApiError("받은 행 {:,}개 < list_total_count {:,} — 덜 받은 분기라 파일 안 씀".format(
+            len(rows), total_count))
     return rows, counter[0], truncated, total_count
 
 
@@ -467,9 +474,11 @@ def collect_one(session, key, bld_type, metric, quarter_id_, raw_dir, **kwargs):
     """(건물유형, 지표, 분기) 하나를 받아 raw에 append 한다.
 
     반환 dict: status/row_count/error_msg/calls. quiet-zero(0건)는 status를
-    'done'으로 두되(CHECK 제약이 이미 4개 값으로 고정돼 있어 새 상태값을
-    만들지 않는다) error_msg에 의심 사유를 남겨 사람이 보게 한다.
+    'pending'으로 두고 raw를 쓰지 않는다 — 아직 발표 안 된 분기가 0행으로 와서
+    '다 걷었다'로 굳는 것을 막는다(CLAUDE.md 수집 규칙 · collect_seoul_openclose 와 같은 꼴).
+    덜 받은 분기(받은 행 < list_total_count)는 fetch_all_pages 가 ApiError 로 올려 failed.
     raw 원자성: 끝까지 받은 뒤에 한 번에 쓴다(중간 실패 시 raw 무기록).
+    세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지.
     """
     statbl_id = STATBL_IDS[bld_type][metric]
     counter = [0]
@@ -483,14 +492,21 @@ def collect_one(session, key, bld_type, metric, quarter_id_, raw_dir, **kwargs):
                 "error_msg": mask_secret(str(e), key)[:500],
                 "calls": counter[0]}
 
+    if not rows and is_quiet_zero(total_count):
+        return {"status": "pending", "row_count": 0,
+                "error_msg": "0건 응답 — 아직 발표 안 된 분기로 보인다. done 으로 굳히지 않는다"
+                             "(발표 뒤 다시 돌리면 받는다)",
+                "calls": calls}
+
     append_jsonl(raw_path(raw_dir, bld_type, metric), bld_type, metric, quarter_id_,
                  rows, now_kst_iso())
 
     error_msg = None
-    if is_quiet_zero(total_count):
-        error_msg = "0건 응답 — 미공표 분기이거나 지표 없음 의심"
-    elif truncated:
+    if truncated:
         error_msg = "페이지 상한 도달 — 절단 의심"
+    elif len(rows) > total_count:
+        error_msg = "받은 행 {:,}개 > list_total_count {:,} — 중복 의심".format(
+            len(rows), total_count)
 
     return {"status": "done", "row_count": len(rows), "error_msg": error_msg, "calls": calls}
 

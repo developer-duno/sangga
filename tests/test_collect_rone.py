@@ -10,7 +10,7 @@ scripts/collectors/collect_rone.py 단위 테스트
   4. floor_bucket_key            — 7구간 매핑 + 미지원 문자열 None
   5. mask_secret                 — 'KEY=' 파라미터를 로그·DB로 새지 않게
   6. fetch_page                  — 'INFO-000' 판정·재시도
-  7. collect_one                 — raw 원자성, quiet-zero도 raw 쓰기 경로를 그대로 통과
+  7. collect_one                 — raw 원자성, quiet-zero는 pending(raw 무기록), 덜 받음은 failed
   8. parse_args
 
 conftest.py를 새로 만들지 않기 위해(다른 수집기 작업과 충돌 방지),
@@ -282,15 +282,59 @@ def test_collect_one_writes_raw_with_full_context(tmp_path):
     assert rows[0]["row"] == ROW_FLOOR_UTIL
 
 
-def test_collect_one_flags_quiet_zero_but_still_writes_raw(tmp_path):
-    """quiet-zero도 raw 쓰기 경로를 그대로 통과한다(조용히 건너뛰지 않는다)."""
+def test_collect_one_quiet_zero_stays_pending_and_writes_no_raw(tmp_path):
+    """★ 0건(미공표 분기)은 done 으로 굳히지 않는다 — pending 유지 + raw 무기록.
+
+    세션 548 정정: 옛 시험은 0건을 done 으로 단언해 CLAUDE.md 수집 규칙("0건 응답 분기는
+    done 으로 굳히지 않는다") 위반을 박제하고 있었다. 서울 수집기 3종과 같은 꼴로 맞춘다.
+    """
     s = _FakeSession([_FakeResponse(200, envelope([], total_count=0))])
     r = target.collect_one(s, "K", "집합상가", "floor_util", "202403", str(tmp_path))
-    assert r["status"] == "done"
-    assert r["row_count"] == 0
-    assert "0건" in r["error_msg"]
-    path = target.raw_path(str(tmp_path), "집합상가", "floor_util")
-    assert os.path.exists(path)
+    assert r["status"] == "pending"
+    assert r["row_count"] == 0 and r["calls"] == 1
+    assert "0건" in r["error_msg"] and "done 으로 굳히지 않는다" in r["error_msg"]
+    assert not os.path.exists(target.raw_path(str(tmp_path), "집합상가", "floor_util"))
+
+
+def test_collect_one_short_rows_fail_and_write_no_raw(tmp_path):
+    """받은 행 < list_total_count 면 done 이 아니라 failed + raw 무기록(호출 수는 다 센다)."""
+    s = _FakeSession([
+        _FakeResponse(200, envelope([ROW_FLOOR_UTIL] * 1000, total_count=1500)),
+        _FakeResponse(200, envelope([ROW_FLOOR_UTIL] * 200, total_count=1500)),
+    ])
+    r = target.collect_one(s, "K", "집합상가", "floor_util", "202602", str(tmp_path))
+    assert r["status"] == "failed" and r["calls"] == 2
+    assert "1,200" in r["error_msg"] and "1,500" in r["error_msg"]
+    assert not os.path.exists(target.raw_path(str(tmp_path), "집합상가", "floor_util"))
+
+
+def test_collect_one_short_when_later_page_drops_total(tmp_path):
+    """뒤 쪽이 list_total_count 를 0 으로 주며 비어 와도 첫 쪽의 1500 을 잊지 않는다."""
+    s = _FakeSession([
+        _FakeResponse(200, envelope([ROW_FLOOR_UTIL] * 1000, total_count=1500)),
+        _FakeResponse(200, envelope([], total_count=0)),
+    ])
+    r = target.collect_one(s, "K", "집합상가", "floor_util", "202602", str(tmp_path))
+    assert r["status"] == "failed"
+    assert not os.path.exists(target.raw_path(str(tmp_path), "집합상가", "floor_util"))
+
+
+def test_collect_one_truncated_still_done_with_warning(tmp_path):
+    """쪽 상한(절단)은 지금 동작 그대로 — done + 절단 경고(덜 받음으로 failed 하지 않는다)."""
+    huge = target.NUM_OF_ROWS * target.MAX_PAGES + 1
+    s = _FakeSession([_FakeResponse(200, envelope([ROW_FLOOR_UTIL], total_count=huge))]
+                     * target.MAX_PAGES)
+    r = target.collect_one(s, "K", "집합상가", "floor_util", "202602", str(tmp_path))
+    assert r["status"] == "done" and r["row_count"] == target.MAX_PAGES
+    assert "절단" in r["error_msg"]
+
+
+def test_collect_one_more_rows_than_total_is_done_with_warning(tmp_path):
+    """받은 행이 list_total_count 보다 많으면(중복) 지금처럼 done + 경고만."""
+    s = _FakeSession([_FakeResponse(200, envelope([ROW_FLOOR_UTIL] * 2, total_count=1))])
+    r = target.collect_one(s, "K", "집합상가", "floor_util", "202602", str(tmp_path))
+    assert r["status"] == "done" and r["row_count"] == 2
+    assert "중복" in r["error_msg"]
 
 
 def test_collect_one_writes_nothing_when_it_fails(tmp_path):

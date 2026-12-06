@@ -530,6 +530,45 @@ def test_fetch_all_pages_flags_truncation_when_over_page_cap():
     assert truncated is True
 
 
+def test_fetch_all_pages_raises_when_rows_short_of_total():
+    """받은 행 < totalCount(쪽 상한 아님)이면 ApiError — 덜 받은 응답을 done 으로 쓰지 않는다(세션 548)."""
+    session = FakeSession([FakeResponse(200, make_payload([TITLE_ITEM] * 100, total_count=150)),
+                           FakeResponse(200, make_payload([TITLE_ITEM] * 30, total_count=150))])
+    with pytest.raises(target.ApiError, match="130"):
+        target.fetch_all_pages(session, "KEY", target.ENDPOINT_TITLE, {}, sleep=_no_sleep)
+
+
+def test_fetch_all_pages_short_when_later_page_drops_total():
+    """뒤 쪽이 totalCount 를 0 으로 주며 비어 와도 첫 쪽의 150 을 잊지 않는다."""
+    session = FakeSession([FakeResponse(200, make_payload([TITLE_ITEM] * 100, total_count=150)),
+                           FakeResponse(200, make_payload(None))])
+    with pytest.raises(target.ApiError):
+        target.fetch_all_pages(session, "KEY", target.ENDPOINT_TITLE, {}, sleep=_no_sleep)
+
+
+def test_fetch_all_pages_more_rows_than_total_returns_with_warning(capsys):
+    """받은 행이 totalCount 보다 많으면(중복) 지금처럼 돌려주고 경고 줄만."""
+    session = FakeSession([FakeResponse(200, make_payload([TITLE_ITEM] * 2, total_count=1))])
+    items, calls, truncated = target.fetch_all_pages(session, "KEY", target.ENDPOINT_TITLE, {},
+                                                      sleep=_no_sleep)
+    assert len(items) == 2 and calls == 1 and truncated is False
+    assert "중복 의심" in capsys.readouterr().out
+
+
+def test_collect_one_pnu_short_endpoint_fails_and_writes_no_raw(tmp_path):
+    """표제부는 다 받고 층별개요가 덜 오면 그 PNU 는 failed + raw 세 파일 모두 무기록."""
+    session = FakeSession([
+        FakeResponse(200, make_payload([TITLE_ITEM])),
+        FakeResponse(200, make_payload([TITLE_ITEM] * 100, total_count=150)),
+        FakeResponse(200, make_payload([TITLE_ITEM] * 30, total_count=150)),
+    ])
+    result = target.collect_one_pnu(session, "KEY", PNU_LAND, str(tmp_path), sleep=_no_sleep)
+    assert result["status"] == "failed"
+    assert "덜 받은" in result["error_msg"]
+    for endpoint in target.ENDPOINTS:
+        assert not os.path.exists(target.raw_path(str(tmp_path), endpoint))
+
+
 # ── 7. collect_one_pnu (raw 원자성) ──────────────────────────────────────────
 
 
