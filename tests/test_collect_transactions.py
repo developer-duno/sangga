@@ -11,7 +11,7 @@ scripts/collectors/collect_transactions.py 단위 테스트
   6. append_jsonl       — raw append 모드(덮어쓰기 금지)
   7. fetch_page         — resultCode '000' 판정·재시도·쿼터/키 오류 분기
   8. fetch_all_pages    — 실패해도 보낸 호출 수를 센다(예산 과소집계 방지)
-  9. collect_one_month  — raw 원자성(실패 시 무기록)
+  9. collect_one_month  — raw 원자성(실패 시 무기록) · 0건(최근 달)·덜 받음은 done 금지
  10. parse_args / budget_verdict
 
 conftest.py를 새로 만들지 않기 위해(다른 수집기 작업과 충돌 방지),
@@ -354,6 +354,69 @@ def test_collect_one_month_flags_truncation(tmp_path):
     r = target.collect_one_month(s, "K", "11680", "202606", str(tmp_path))
     assert r["status"] == "done"
     assert "절단" in (r["error_msg"] or "")
+
+
+# ── 9-1. 0건·덜 받음은 done 금지 (세션 548) ──────────────────────────────────
+
+
+def test_is_recent_month_window_is_this_month_plus_five():
+    """창 = `--recollect-months 6 --end-ym <이번 달>` 과 같은 6개월(이번 달 포함)."""
+    assert target.ZERO_PENDING_RECENT_MONTHS == 6
+    assert target.is_recent_month("202612", "202612")
+    assert target.is_recent_month("202607", "202612")        # 6번째 달 — 창 안
+    assert not target.is_recent_month("202606", "202612")    # 7번째 달 — 창 밖
+    assert target.is_recent_month("202701", "202612")        # 앞선 달도 창 안(0건이 당연)
+    assert not target.is_recent_month("201001", "202612")
+
+
+def test_collect_one_month_zero_recent_month_stays_pending(tmp_path):
+    """★ 최근 달의 0건(신고 덜 참)은 done 으로 굳히지 않는다 — pending + raw 무기록."""
+    s = _FakeSession([_FakeResponse(200, envelope(None))])
+    r = target.collect_one_month(s, "K", "11680", "202607", str(tmp_path), now_ym="202612")
+    assert r["status"] == "pending" and r["row_count"] == 0 and r["calls"] == 1
+    assert "done 으로" in r["error_msg"]
+    assert not os.path.exists(target.raw_path(str(tmp_path), "11680"))
+
+
+def test_collect_one_month_zero_old_month_is_done_with_note(tmp_path):
+    """오래된 달의 0건은 거래 없음으로 보고 done — 매일 다시 불러 일 한도를 먹지 않게."""
+    s = _FakeSession([_FakeResponse(200, envelope(None))])
+    r = target.collect_one_month(s, "K", "11680", "202606", str(tmp_path), now_ym="202612")
+    assert r["status"] == "done" and r["row_count"] == 0
+    assert "오래된 달" in r["error_msg"]
+
+
+def test_collect_one_month_short_rows_fail_and_write_no_raw(tmp_path):
+    """받은 행 < totalCount 면 failed + raw 무기록 — load_transactions 의 「raw 행 수 == done
+    row_count」 판정이 모자란 수끼리 맞아 정상 행을 지우는 길을 막는다."""
+    s = _FakeSession([
+        _FakeResponse(200, envelope([ITEM_JIPHAP] * 1000, total_count=1500)),
+        _FakeResponse(200, envelope([ITEM_ILBAN] * 200, total_count=1500)),
+    ])
+    r = target.collect_one_month(s, "K", "11680", "202606", str(tmp_path), now_ym="202612")
+    assert r["status"] == "failed" and r["row_count"] is None and r["calls"] == 2
+    assert "1,200" in r["error_msg"] and "1,500" in r["error_msg"]
+    assert not os.path.exists(target.raw_path(str(tmp_path), "11680"))
+
+
+def test_collect_one_month_short_when_later_page_drops_total(tmp_path):
+    """뒤 쪽이 totalCount 를 빠뜨리고 비어 와도(0 으로 읽힘) 첫 쪽의 1500 을 잊지 않는다."""
+    s = _FakeSession([
+        _FakeResponse(200, envelope([ITEM_JIPHAP] * 1000, total_count=1500)),
+        _FakeResponse(200, {"response": {"header": {"resultCode": "000", "resultMsg": "OK"},
+                                         "body": {"items": ""}}}),
+    ])
+    r = target.collect_one_month(s, "K", "11680", "202606", str(tmp_path), now_ym="202612")
+    assert r["status"] == "failed"
+    assert not os.path.exists(target.raw_path(str(tmp_path), "11680"))
+
+
+def test_collect_one_month_more_rows_than_total_is_done_with_warning(tmp_path, capsys):
+    """받은 행이 totalCount 보다 많으면(중복) 지금처럼 done + 경고 줄만."""
+    s = _FakeSession([_FakeResponse(200, envelope([ITEM_JIPHAP, ITEM_ILBAN], total_count=1))])
+    r = target.collect_one_month(s, "K", "11680", "202606", str(tmp_path), now_ym="202612")
+    assert r["status"] == "done" and r["row_count"] == 2
+    assert "중복 의심" in capsys.readouterr().out
 
 
 # ── 10. parse_args / budget_verdict ──────────────────────────────────────────

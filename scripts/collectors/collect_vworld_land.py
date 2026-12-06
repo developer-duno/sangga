@@ -337,6 +337,15 @@ def fetch_land(session, key, pnu, domain, call_counter=None, sleep_sec=SLEEP_BET
                                 code, msg or "메시지 없음", domain))
                     if not is_ok_code(code):
                         raise ApiError("{} — {}".format(code, msg or "메시지 없음"))
+                    # 세션 548 · 2u 세션에서 고침 — 모양 모를 빈 응답을 '미보유'(skipped)로 굳히지 않는다.
+                    # 알려진 '자료 없음' 모양 = 봉투 하나 + totalCount 0(기존 시험 픽스처 기준 — 미보유
+                    # 필지 응답 원문 저장본은 없다). 봉투가 이상하거나 totalCount 가 없거나 0 이 아니면 failed.
+                    total = read_total_count(payload)
+                    if total != 0:
+                        raise ApiError("행 없는 응답인데 '자료 없음' 모양이 아님(totalCount={}, 최상위 키 {}) "
+                                       "— 미보유로 굳히지 않음".format(
+                                           total, sorted(payload)[:5] if isinstance(payload, dict)
+                                           else type(payload).__name__))
                 if sleep_sec:
                     time.sleep(sleep_sec)
                 return rows, read_total_count(payload)
@@ -351,6 +360,8 @@ def collect_one(session, key, pnu, domain, raw_dir, call_counter=None,
 
     행이 0건인 것은 실패가 아니다 — 그 필지의 토지특성이 아직 없을 수 있다.
     'skipped'로 남겨 다음 회차에 다시 묻지 않게 하되, 실패로 세지도 않는다.
+    단 '자료 없음' 모양(봉투 + totalCount 0)일 때만이다 — 모양 모를 빈 응답은 fetch_land 가
+    ApiError 로 올려 failed(세션 548 · 2u 세션에서 고침).
     """
     rows, total = fetch_land(session, key, pnu, domain,
                              call_counter=call_counter, sleep_sec=sleep_sec)

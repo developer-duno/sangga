@@ -501,17 +501,29 @@ def fetch_all_pages(session, service_key, endpoint, params, **kwargs):
     calls = 0
     page_no = 1
     truncated = False
+    expected = 0
     while True:
         payload = fetch_page(session, service_key, endpoint, params, page_no, **kwargs)
         calls += 1
         items.extend(extract_items(payload))
         total_count = read_total_count(payload)
+        # 첫 쪽 값을 기준으로, 커지는 것만 받는다 — 뒤 쪽이 totalCount 를 빠뜨려 0 으로
+        # 읽혀도 앞 쪽이 알려 준 행 수를 잊지 않는다(덜 받음 판정이 꺼지지 않게).
+        expected = max(expected, total_count)
         if is_truncated(total_count):
             truncated = True
         pages = page_count(total_count)
         if page_no >= pages:
             break
         page_no += 1
+    # 세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지. 쪽 상한(절단)은 지금처럼
+    # truncated 로 돌려주고, 그 밖에 덜 받았으면 ApiError → 호출부가 failed(raw 무기록).
+    if not truncated and len(items) < expected:
+        raise ApiError("{} 받은 행 {:,}개 < totalCount {:,} — 덜 받은 응답이라 파일 안 씀".format(
+            endpoint, len(items), expected))
+    if len(items) > expected:
+        print("  [경고] {}: 받은 행 {:,}개 > totalCount {:,} — 중복 의심(그대로 저장)".format(
+            endpoint, len(items), expected), flush=True)
     return items, calls, truncated
 
 

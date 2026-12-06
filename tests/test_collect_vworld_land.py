@@ -336,6 +336,32 @@ def test_collect_one_행이_0건이면_실패가_아니라_skipped(tmp_path):
     assert not os.path.isfile(cvl.raw_path(str(tmp_path)))   # 빈 줄을 raw에 남기지 않는다
 
 
+@pytest.mark.parametrize("payload", [
+    {"landCharacteristicss": {"field": []}},                      # 봉투는 있는데 totalCount 없음
+    {"landCharacteristicss": {"field": [], "totalCount": ""}},    # totalCount 가 숫자 아님
+    {"landCharacteristicss": {"field": [], "totalCount": "3"}},   # 3행이라면서 행 없음
+    {"a": {}, "b": {}},                                           # 최상위 키 2개(봉투 모양 모름)
+    {"landCharacteristicss": "점검 중"},                           # 봉투가 dict 아님
+    {"error": "x"},                                               # 오류 JSON 인데 resultCode 없음
+])
+def test_collect_one_모양_모를_빈_응답은_skipped가_아니라_ApiError(tmp_path, payload):
+    """★ 세션 548 — 코드 없음 + 행 없음 + '자료 없음' 표시(totalCount 0)도 없음 = 모르는 응답.
+
+    옛 동작은 is_ok_code("") 가 참이라 '토지특성 미보유'(skipped)로 영구 저장했다 — skipped 는
+    다시 묻지 않으므로 점검·오류 응답 한 번이 그 필지를 굳힌다. ApiError → main 이 failed.
+    """
+    s = _Session([_Resp(payload=payload)])
+    with pytest.raises(cvl.ApiError, match="자료 없음"):
+        cvl.collect_one(s, "KEY", "1168", "d", str(tmp_path), sleep_sec=0)
+    assert not os.path.isfile(cvl.raw_path(str(tmp_path)))
+
+
+def test_collect_one_NORMAL_SERVICE_빈_응답도_totalCount_0이면_skipped(tmp_path):
+    s = _Session([_Resp(payload=_envelope(field=[], totalCount="0", resultCode="NORMAL_SERVICE"))])
+    res = cvl.collect_one(s, "KEY", "1168", "d", str(tmp_path), sleep_sec=0)
+    assert res["status"] == "skipped"
+
+
 def test_collect_one_절단이_의심되면_경고를_남긴다(tmp_path):
     rows = [{"stdrYear": "2026"}]
     s = _Session([_Resp(payload=_envelope(field=rows, totalCount="500"))])
