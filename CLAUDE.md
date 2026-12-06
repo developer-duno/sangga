@@ -200,7 +200,7 @@ python scripts/collectors/load_nts_base_price.py                   # ★ 호실 
 python scripts/build_rone_map.py --seed scripts/seeds/district_rone_map.csv    # ★ 매핑 seed 고쳤으면 커밋 전 이 관문(exit 0)
 # ↓ 부동산원 임대동향 갱신. ⛔ **그물 6호의 '지남' 경보는 "예정일이 지났다"이지 "새 분기가 떴다"가 아니다** — R-ONE 화면에서 새 분기 게시를
 #   **먼저 눈으로 확인**하고 `--end-qid <게시된 분기>` 를 꼭 준다. 안 주면 기본값이 '지금 분기'라 아직 없는 분기까지 씨앗을 뿌리고,
-#   미공표 분기는 0건 응답이 `done` 으로 굳어(이어받기는 pending 만 본다) 나중에 판이 떠도 "이미 다 걷었습니다"가 된다(오류로 왔으면 `--retry-failed`).
+#   미공표 분기는 0건 응답이 `pending` 으로 남아(2026-12-07 수정 — 옛날엔 `done` 으로 굳었다) 실행마다 1콜씩 다시 부른다(오류·덜 받음으로 왔으면 failed → `--retry-failed`).
 python scripts/collectors/collect_rone.py --dry-run --end-qid <분기> --quarters 1   # 미리보기 — ⚠️ `--dry-run` 도 `collect_progress` 에 pending 씨앗을 쓴다(collect_transactions 와 같다)
 python scripts/collectors/collect_rone.py --end-qid <분기> --quarters 1             # R-ONE API → raw JSONL (이어받기 · 4유형×6지표)
 python scripts/collectors/load_rone.py --dry-run                   # raw → rent_stat 미리보기(DB 쓰기 0)

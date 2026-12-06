@@ -696,7 +696,7 @@ def print_run_report(processed, status_counter, session_calls, elapsed_sec, stop
     print("수집 종료 — {}".format(stop_reason))
     print("=" * 78)
     print("  처리한 (시군구, 년월) 조합 {:,}개 / 받은 거래 {:,}건".format(processed, rows))
-    for st in ("done", "failed", "skipped"):
+    for st in ("done", "pending", "failed", "skipped"):
         if status_counter.get(st):
             print("    {:<9} {:>6,}".format(st, status_counter[st]))
     print("  API 호출 {:,}건 / 소요 {:.1f}분".format(session_calls, elapsed_sec / 60))
