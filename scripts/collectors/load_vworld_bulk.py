@@ -19,6 +19,7 @@
      파일(시도) 단위 출력으로 대신한다.
   4. **덮어쓰기 안전.** 이미 값이 있는 필지도 최신 스냅샷 값으로 덮어쓴다 —
      위 교차검증 100% 일치가 근거이고, 반기 갱신 때 재실행하기 위함이다.
+     단 CSV 가 빈 값으로 준 칸은 보내지 않는다 — 빈 값으로 기존 값을 지우지 않는다.
 
 메모리: 파일(시도) 1개를 다 읽은 뒤 그 파일 몫만 배치 upsert 하고 버퍼를 비운다.
 전국 시드(parcel 110만) 뒤에도 한 번에 들고 있는 것은 시도 1개분뿐이다.
@@ -45,9 +46,14 @@ for _p in (_SCRIPTS_DIR, _COLLECTORS_DIR):
 
 from check_data_quality import PNU_RE, raise_field_size_limit  # noqa: E402
 from load_vworld_land import (  # noqa: E402
+    PRICE_PAIR,
+    STAT_NOTHING_TO_SEND,
+    STAT_PRICE_PAIR_BROKEN,
     clean_text,
+    drop_empty_cols,
     fetch_existing_parcels,
     get_supabase_config,
+    group_by_keys,
     to_float,
     to_int,
     upsert_batch,
@@ -105,11 +111,13 @@ def build_col_index(header, filename):
 
 
 def build_parcel_update(pnu, row, idx):
-    """CSV 1행 → parcel upsert용 dict.
+    """CSV 1행 → 6칸을 전부 담은 dict(값이 없으면 None).
 
-    ⚠️ 값이 없어도 키를 빼지 않는다 — PostgREST 벌크 upsert는 배치 안에서 본 키들을
-    대상 컬럼으로 삼기 때문에, 어떤 행에서만 키를 생략하면 매핑이 어긋난다
-    (`load_vworld_land.build_parcel_update`와 같은 이유).
+    ⚠️ 이 dict 를 그대로 보내지 않는다. None 을 그대로 upsert 하면 DB 에 있던 값이
+    NULL 로 덮인다 — `scan_zip_file` 이 `drop_empty_cols`(load_vworld_land)로 빈 칸의
+    키를 빼고, `main` 이 `group_by_keys` 로 키 묶음이 같은 행끼리만 한 배치로 보낸다.
+    PostgREST 벌크 upsert 는 배치 안에서 본 키들을 대상 컬럼으로 삼기 때문에, 한 배치
+    안에 키 묶음이 다른 행이 섞이면 매핑이 어긋난다(`load_vworld_land`와 같은 규칙).
 
     `bjd_code`·`sigungu_code`는 NOT NULL이라 upsert의 INSERT 경로에 필요하다.
     CSV의 법정동코드에서 자르지 않고 **DB의 기존 값을 그대로 되돌려 넣는다**
@@ -142,8 +150,11 @@ def scan_zip_file(zip_path, existing, encoding=CSV_ENCODING):
     반환 dict:
       file     파일명
       stats    Counter(rows / col_mismatch / invalid_pnu / not_in_parcel / dup_in_file)
-      updates  dict(pnu -> upsert용 rec)  — 갱신 대상만
-      filled   Counter(parcel 컬럼 -> 값이 들어간 건수)
+      updates  dict(pnu -> 6칸 전부 담은 rec, 빈 값은 None)  — parcel 에 있는 필지만
+      rows     list(보낼 행)  — updates 에서 빈 칸의 키를 뺀 것. 보낼 칸이 하나도
+               없는 필지는 빠진다(empty 에 센다)
+      filled   Counter(parcel 컬럼 -> 보낼 행에 값이 들어간 건수)
+      empty    Counter("<칸> 빈 칸(유지)" / 지가·연도 한쪽만 / 보낼 칸 없음 -> 건수)
     """
     name = os.path.basename(zip_path)
     stats = Counter()
@@ -189,13 +200,26 @@ def scan_zip_file(zip_path, existing, encoding=CSV_ENCODING):
                 rec["sigungu_code"] = sigungu_code
                 updates[pnu] = rec
 
+    rows = []
     filled = Counter()
+    empty = Counter()
     for rec in updates.values():
+        out, dropped = drop_empty_cols(rec)
+        for col in dropped:
+            empty["{} 빈 칸(유지)".format(col)] += 1
+        if (rec[PRICE_PAIR[0]] is None) != (rec[PRICE_PAIR[1]] is None):
+            empty[STAT_PRICE_PAIR_BROKEN] += 1
+        if len(dropped) == len(FILLABLE_COLS):
+            # 보낼 칸이 하나도 없다 — pnu·bjd·sigungu 만 보내 봐야 바뀌는 것이 없다.
+            empty[STAT_NOTHING_TO_SEND] += 1
+            continue
+        rows.append(out)
         for col in FILLABLE_COLS:
-            if rec[col] is not None:
+            if col in out:
                 filled[col] += 1
 
-    return {"file": name, "stats": stats, "updates": updates, "filled": filled}
+    return {"file": name, "stats": stats, "updates": updates, "rows": rows,
+            "filled": filled, "empty": empty}
 
 
 # ── 메인 ─────────────────────────────────────────────────────────────────────
@@ -222,7 +246,7 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
-def print_report(args, raw_dir, zips, totals, filled, sample, sent):
+def print_report(args, raw_dir, zips, totals, filled, empty, sample, sent):
     print("=" * 78)
     print("브이월드 전국 토지특성 일괄 적재 {}".format(
         "— dry-run (DB 쓰기 0)" if args.dry_run else ""))
@@ -237,13 +261,18 @@ def print_report(args, raw_dir, zips, totals, filled, sample, sent):
     if totals["dup_in_file"]:
         print("  ⚠️ 파일 내 중복 PNU {:,} (마지막 행이 이김)".format(totals["dup_in_file"]))
     print("  갱신 대상       {:,}".format(totals["matched"]))
+    print("  보낸(보낼) 행   {:,}".format(totals["to_send"]))
+    print("  키 묶음(배치 갈래) {:,} (파일마다 센 합)".format(totals["groups"]))
     for col in FILLABLE_COLS:
         print("    {:<18} 채움 {:>9,}".format(col, filled[col]))
+    for k in sorted(empty):
+        print("    {:<28} {:>7,}".format(k, empty[k]))
     if sample:
         print("")
         print("  [ 표본 1건 ] {}".format(sample["pnu"]))
         for col in FILLABLE_COLS:
-            print("    {:<18} {}".format(col, sample[col]))
+            print("    {:<18} {}".format(
+                col, sample[col] if col in sample else "(빈 칸 — 기존 값 유지)"))
     print("=" * 78)
     if args.dry_run:
         print("dry-run 이므로 DB에 쓰지 않았습니다.")
@@ -290,6 +319,7 @@ def main(argv=None):
 
     totals = Counter()
     filled = Counter()
+    empty = Counter()
     sample = None
     sent = 0
 
@@ -299,19 +329,24 @@ def main(argv=None):
         matched = len(result["updates"])
         totals.update(stats)
         totals["matched"] += matched
+        totals["to_send"] += len(result["rows"])
         filled.update(result["filled"])
+        empty.update(result["empty"])
         print("  {:<28} {:>10,}행  매칭 {:>8,}  특수지번 {:>6,}  미보유 {:>10,}".format(
             result["file"], stats["rows"], matched,
             stats["invalid_pnu"], stats["not_in_parcel"]), flush=True)
 
-        if sample is None and result["updates"]:
-            sample = next(iter(result["updates"].values()))
-        if not args.dry_run and result["updates"]:
+        if sample is None and result["rows"]:
+            sample = result["rows"][0]
+        # 키 묶음마다 따로 보낸다 — 한 배치 안의 모든 행이 같은 키를 갖는다.
+        groups = group_by_keys(result["rows"])
+        totals["groups"] += len(groups)
+        if not args.dry_run:
             # 파일 1개 몫만 보내고 버퍼를 비운다(전국 시드 후 메모리 폭주 방지).
-            sent += upsert_batch(base_url, headers, "parcel",
-                                 list(result["updates"].values()))
+            for rows in groups:
+                sent += upsert_batch(base_url, headers, "parcel", rows)
 
-    print_report(args, raw_dir, zips, totals, filled, sample, sent)
+    print_report(args, raw_dir, zips, totals, filled, empty, sample, sent)
 
     # 실적재 모드(dry-run 아님)인데 갱신 대상이 0건이면 조용히 성공하지 않는다.
     # [A] 전국 시드(load_sangkwon_snapshot.py) 전에 실수로 이 스크립트를 먼저
@@ -324,6 +359,15 @@ def main(argv=None):
         print("[에러] 갱신 대상이 0건입니다 — parcel에 이 CSV들의 PNU가 하나도 없습니다.")
         print("  [A] 전국 시드(load_sangkwon_snapshot.py)가 먼저 실행돼야 합니다"
               " (docs/decisions/0005 실행 순서 참조).")
+        return 1
+    # parcel 에는 있는데 전부 빈 값이라 보낸 행이 0 — 이것도 조용히 성공하지 않는다
+    # (형제 load_vworld_land.main 과 같은 규약).
+    if not args.dry_run and not totals["to_send"]:
+        print("")
+        print("[에러] 갱신 대상이 0건입니다.")
+        print("  parcel 에 있는 필지 {:,}개가 모두 보낼 칸이 없습니다(CSV 가 빈 값만 줌)."
+              .format(totals["matched"]))
+        print("  → CSV 의 칸 이름·값이 바뀌지 않았는지 먼저 확인하세요.")
         return 1
 
     return 0
