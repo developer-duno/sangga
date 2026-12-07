@@ -500,3 +500,117 @@ def test_main_보낼_칸이_하나도_없으면_1(tmp_path, monkeypatch, capsys)
     code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, [(_PNU_A, {})])
     assert code == 1 and bodies == []
     assert "보낼 칸이 없습니다" in capsys.readouterr().out
+
+
+# ── 8. 검사 🟡 후속 (2u 세션 549 · #410) ───────────────────────────────────────
+
+_PAIR_ONLY_ROW = {"pblntfPclnd": "5000000", "stdrYear": ""}   # 지가만 있고 나머지 다 빈 값
+
+
+def _count(lines, label):
+    hit = [ln for ln in lines if label in ln]
+    assert len(hit) == 1, hit
+    return int(hit[0].split()[-1].replace(",", ""))
+
+
+def test_main_쌍이_깨져_남은_칸이_0인_행은_보낼_칸_없음으로_센다(tmp_path, monkeypatch, capsys):
+    """쌍 규칙으로 지가까지 빠지면 남는 칸이 0 — pnu·bjd·sigungu 만 든 행을 보내지 않고,
+    「보낼 칸 없음」과 그중 쌍 때문에 빠진 수를 따로 센다."""
+    items = [(_PNU_A, _ROW), (_PNU_B, _PAIR_ONLY_ROW)]
+    code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, items)
+    assert code == 0
+    assert [r["pnu"] for body in bodies for r in body] == [_PNU_A]
+    lines = capsys.readouterr().out.splitlines()
+    assert _count(lines, lvl.STAT_NOTHING_TO_SEND) == 1
+    assert _count(lines, lvl.STAT_NOTHING_PAIR_ONLY) == 1
+
+
+def test_main_쌍만_깨져_0건이면_빈_값과_나눠_말한다(tmp_path, monkeypatch, capsys):
+    """옛 문구는 쌍만 깨진 경우에도 「브이월드가 빈 값만 줌」이라고 했다."""
+    items = [(_PNU_A, _PAIR_ONLY_ROW), (_PNU_B, {})]
+    code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, items)
+    assert code == 1 and bodies == []
+    out = capsys.readouterr().out
+    assert "브이월드가 빈 값만 줌 1개 · 지가·연도 한쪽만 있어 쌍 규칙으로 뺌 1개" in out
+
+
+_YEAR_WARN = "기준연도 칸이 모든 필지에서 빈 값"
+
+
+@pytest.mark.parametrize("b_year,expect_warn", [("", True), ("2026", False)])
+def test_main_기준연도가_모든_필지에서_비면만_경고(tmp_path, monkeypatch, capsys,
+                                                b_year, expect_warn):
+    """연도 칸이 통째로 비면 쌍 규칙으로 지가가 전부 안 보내져 옛 값으로 남는다 — 요약에
+    경고 한 줄(종료코드는 그대로 0). 일부 필지만 연도가 비면 경고하지 않는다."""
+    items = [(_PNU_A, dict(_ROW, stdrYear="")), (_PNU_B, dict(_ROW, stdrYear=b_year))]
+    code, _ = _run_main_capture_posts(tmp_path, monkeypatch, items)
+    assert code == 0
+    assert (_YEAR_WARN in capsys.readouterr().out) is expect_warn
+
+
+def test_main_실패_글에_묶음_번호가_있다(tmp_path, monkeypatch):
+    """키 묶음마다 배치 번호가 1부터 다시 매겨지므로, 묶음 번호가 같이 있어야 어느 묶음이
+    실패했는지 안다."""
+    _raw_many(tmp_path, [(_PNU_A, _ROW), (_PNU_B, dict(_ROW, lndcgrCodeNm=""))])
+    monkeypatch.setattr(lvl, "get_supabase_config", lambda: ("https://x.supabase.co", "k"))
+    existing = [{"pnu": p, "bjd_code": "B", "sigungu_code": "S"} for p in (_PNU_A, _PNU_B)]
+    monkeypatch.setattr(lvl.requests, "get",
+                        lambda url, headers=None, timeout=None: _FakeResp(200, existing))
+    responses = [_FakeResp(201, text="ok"), _FakeResp(400, text="bad")]
+    monkeypatch.setattr(lvl.requests, "post",
+                        lambda url, headers=None, data=None, timeout=None: responses.pop(0))
+    with pytest.raises(RuntimeError, match="묶음 2/2 · 배치 1/1 저장 실패"):
+        lvl.main(["--raw-dir", str(tmp_path)])
+
+
+def test_upsert_batch_재시도_글에도_묶음_이름이_붙는다(monkeypatch, capsys):
+    monkeypatch.setattr(
+        lvl.requests, "post",
+        lambda url, headers=None, data=None, timeout=None: _FakeResp(503, text="x"),
+    )
+    with pytest.raises(RuntimeError, match="묶음 3/4 · 배치 1/1 저장 실패 — 재시도 3회 소진"):
+        lvl.upsert_batch("https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+                         sleep=lambda s: None, label="묶음 3/4")
+    assert "[parcel] 묶음 3/4 · 배치 1/1 전송 실패(시도 1/3)" in capsys.readouterr().out
+
+
+def test_main_지가와_연도가_다_비면_연도_경고는_없다(tmp_path, monkeypatch, capsys):
+    """지가까지 비면 쌍 규칙으로 잃는 지가가 없다 — 연도 칸 경고 대상이 아니다."""
+    items = [(_PNU_A, dict(_ROW, pblntfPclnd="", stdrYear="")),
+             (_PNU_B, dict(_ROW, pblntfPclnd="", stdrYear=""))]
+    code, _ = _run_main_capture_posts(tmp_path, monkeypatch, items)
+    assert code == 0
+    assert _YEAR_WARN not in capsys.readouterr().out
+
+
+def test_main_묶음_셋_중_둘째가_실패하면_묶음_2_3(tmp_path, monkeypatch):
+    """k 와 K 가 다른 경우 — 번호 순서가 뒤바뀌면 「묶음 3/2」가 된다."""
+    _raw_many(tmp_path, [(_PNU_A, _ROW), (_PNU_B, dict(_ROW, lndcgrCodeNm="")),
+                         (_PNU_C, dict(_ROW, prposArea1Nm=""))])
+    monkeypatch.setattr(lvl, "get_supabase_config", lambda: ("https://x.supabase.co", "k"))
+    existing = [{"pnu": p, "bjd_code": "B", "sigungu_code": "S"} for p in (_PNU_A, _PNU_B, _PNU_C)]
+    monkeypatch.setattr(lvl.requests, "get",
+                        lambda url, headers=None, timeout=None: _FakeResp(200, existing))
+    responses = [_FakeResp(201, text="ok"), _FakeResp(400, text="bad"), _FakeResp(201, text="ok")]
+    monkeypatch.setattr(lvl.requests, "post",
+                        lambda url, headers=None, data=None, timeout=None: responses.pop(0))
+    with pytest.raises(RuntimeError, match="묶음 2/3 · 배치 1/1 저장 실패"):
+        lvl.main(["--raw-dir", str(tmp_path)])
+
+
+def test_upsert_batch_label_이_없으면_묶음_글자가_없다(monkeypatch, capsys):
+    """label 을 안 주는 옛 호출부의 글은 그대로 「배치 i/N」뿐이다."""
+    monkeypatch.setattr(lvl.requests, "post",
+                        lambda url, headers=None, data=None, timeout=None: _FakeResp(400, text="bad"))
+    with pytest.raises(RuntimeError) as exc:
+        lvl.upsert_batch("https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+                         sleep=lambda s: None)
+    assert "parcel 배치 1/1 저장 실패" in str(exc.value) and "묶음" not in str(exc.value)
+    monkeypatch.setattr(lvl.requests, "post",
+                        lambda url, headers=None, data=None, timeout=None: _FakeResp(503, text="x"))
+    with pytest.raises(RuntimeError) as exc:
+        lvl.upsert_batch("https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+                         sleep=lambda s: None)
+    out = capsys.readouterr().out
+    assert "[parcel] 배치 1/1 전송 실패(시도 1/3)" in out
+    assert "묶음" not in out and "묶음" not in str(exc.value)
