@@ -12,14 +12,14 @@
 - **DB 스키마** — `supabase/schema.sql`
 - **부동산 데이터 처리 규격** — 이 문서의 절대 규칙·확정 설계 + 층 정규화 정본 `scripts/normalize_floor.py`(재구현 금지) + 자료 출처 `docs/데이터백서.md`. ⛔ 옛 `budongsan-data` 스킬(2026-08-06판 · `docs/archive/`)은 **쓰지 않는다** — 임대료 역산식·층별효용비율 보정이 들어 있어 절대 규칙 5·결정 0031 과 어긋난다(레포·전역 어디에도 설치돼 있지 않다 · 2026-10-09 👤)
 - **현재 Phase** — **Phase 1 통과**(2026-08-09, 조인률 95.92%/96.86%) → 1단계 서비스범위(서울+대전) 확장 완료(결정 0006) → **Phase 2 통과**(2026-10-07 — 층별 스택 화면, 건물 10/10 원장 대조 일치 · `docs/PROGRESS.md` 「2026-10-07 (6)」). **라이브 https://sangga-one.vercel.app** (Vercel 프로젝트 `sangga`, GitHub 연결이라 **main push 가 곧 배포**. ⛔ **새 배포 주소가 생기면 카카오 콘솔에 그 주소를 등록해야 지도가 뜬다**(미분양아파트 앱 1398824 의 "플랫폼 키 > JS 키 수정 > JavaScript SDK 도메인")). 진행 기록 정본 = `docs/PROGRESS.md` · 결정 = `docs/decisions/`
-- **기능별 경위·⛔ 주의사항** = **`.claude/rules/feature-notes.md`** — 화면 코드(`src/`)·DB 정본(`supabase/`)·`e2e/`·마이그레이션 시험을 열면 자동으로 읽힌다. ⚠️ **파일을 안 열고 기능을 바꾸거나 설명하거나 DB 함수·마이그레이션을 다룰 때는 그 파일을 먼저 직접 연다** — 그 안의 ⛔ 는 어기면 에러 없이 조용히 틀리는 것들이다. 담긴 것(날짜순): 상권 경계·실거래·Stage B(0008·0011~0013) · 둘레의 업종 분포(0014) · 접히는 카드 `SECTION_PLAN` · 첫 배포 · 기본기 3종·의견함(0016·0017) · 주소로 들고 다니기(0019) · 종이로 뽑기(0020) · 국세청 기준시가(0021) · LH 상가 공고(0022) · 곧 올라오는 상가 건물(0023) · 임대 사실 카드·층별 임대료(0024·0031) · 상권→건물 다리(0025) · 성적표 공개 · 자료 신선도(0030) · 넘기기 링크 · 동네 매매 단가 흐름(0027) · 상호명 검색(0028) · 호실 구성표(0032) · 첫 방문 속도(09-27) · 서울 개업·폐업 자료·DB(0033 R1) · 분기 표지 '다 넣은 뒤 한 번에'(0035) · 개별공시지가 한 줄 · 인쇄 한 장 보강·층 차이 세 잣대(0036 1-C) · 참고 시세 같은 용도 묶음·성적표 v3(0040) · 참고 매매 시세 밴드 내림·층별 공표값 나란히(0041) · 실거래 카드 그림 — 구 층대 띠·이 땅 점그림(0038 V2) · 층 목록 업종 띠 — 대분류·층 모름·자리 없는 점포(0038 V4) · 임대 계단 막대·8분기 흐름(0038 V5) · 개업·폐업 전부 보기(0038 V6) · 대전 동네 폐업(0044) · 서울 상권 4종 자료·DB(0045 PR②) · 업종별 추정매출·상권 인구 카드(0045 PR③) · 가게 이력 — 로컬 빌드·DB + 화면(0045 PR④) · 대전 상권 인구 — 통계청 집계구 자료·DB + 화면(0045 PR⑤) · 서울 지하철 승하차 자료·DB(0045 PR⑥)
+- **기능별 경위·⛔ 주의사항** = **`.claude/rules/feature-notes.md`** — 화면 코드(`src/`)·DB 정본(`supabase/`)·`e2e/`·마이그레이션 시험을 열면 자동으로 읽힌다. ⚠️ **파일을 안 열고 기능을 바꾸거나 설명하거나 DB 함수·마이그레이션을 다룰 때는 그 파일을 먼저 직접 연다** — 그 안의 ⛔ 는 어기면 에러 없이 조용히 틀리는 것들이다. (상세: .claude/rules-detail/CLAUDE-root.md §feature-notes 에 담긴 것)
 
 ### 🔴 운영 7계명 (매 세션 확인 — 어기면 복구 불가하거나 조용히 깨진다)
 
 | | 규칙 | 어기면 |
 |---|---|---|
 | 💾 | **백업은 자동이 아니다.** 새 분기 zip을 받았거나 대량 수집을 마쳤으면 `python scripts/backup_raw.py`를 **직접** 돌린다 | 포털에서 과거분이 내려가면 **재수집 불가**(절대 규칙 6). 건축HUB 일괄 파일도 **최근 3개월치만** 남는다 |
-| 🔎 | **자료를 적재했으면 `python scripts/post_load.py` 한 번.** 이 하나에 vacuum(analyze)·요약표(정본은 스크립트의 `REFRESH_MVS` 목록) 갱신·신선도 점검이 다 들어 있다(요약표만 손으로 갱신하면 나머지가 조용히 빠진다). ⚠️ **권한 점검(공개키가 읽거나 고칠 수 있는 것)과 옛 문(public) 닫힘 유지 확인은 여기서 안 돈다 — `--check` 에서만** 돈다. 적재 뒤에는 `post_load.py` 와 `post_load.py --check` 를 **둘 다** 돌린다. **`--check` 는 그 밖에도 다섯을 더 본다**(2026-09-27 P7 · 별관은 2026-10-05) — 느려짐(지난 점검 이후 평균이 기준을 넘었나 — ⚠️ `--check` 는 돌 때마다 기준점을 그 시각으로 새로 저장한다)·정본 색인 존재/유효·정본↔라이브 함수 일치·새 요약표 낡음(2026-10-03 #199 부터 행수가 아니라 **양쪽 차집합** — 표에만 있는 필지·표에 빠진 필지를 센다 · `--check` 없는 갱신 흐름도 끝에 이 표를 다시 잰다)·**별관(TOAST) 쫓겨남**(별관을 쓰는 public·api 표에서 256바이트 미만 값이 별관에 있으면 [주의] — 큰 옆 칸 탓에 쫓겨난 작은 값이라 그 칸을 훑는 쿼리가 느려진다 · 종료 코드에 영향 없음 · 2026-09-27 #164 의 재발 감시). ✅ **정본 색인 점검은 이제 양쪽을 본다**(2026-10-02 #188) — 정본 색인이 라이브에 없거나 못 쓰거나 **INCLUDE 칸이 다르면 [사고]**, 라이브에만 남은 색인(제약이 만든 것·확장 소유 표의 것은 뺀다)은 **[주의]**(종료 코드에 영향 없음). ⚠️ 색인 열·식·WHERE 조건·색인 방식의 차이는 여전히 못 본다(이름과 INCLUDE 가 같으면 [정상]) · [주의] 줄은 종료 코드 0 이라 **눈으로 본다** · **새 상권 분기는 post_load 가 표지(`snapshot_release`)를 올려야 화면에 보인다**(결정 0035) | 새로 넣은 건물이 **검색에 안 나온다**. 지도·구 단가·각주 결측률도 옛 자료를 계속 말한다. 전부 에러가 아니라 조용한 누락이라 아무도 모른다 |
+| 🔎 | **자료를 적재했으면 `python scripts/post_load.py` 한 번.** 이 하나에 vacuum(analyze)·요약표(정본은 스크립트의 `REFRESH_MVS` 목록) 갱신·신선도 점검이 다 들어 있다(요약표만 손으로 갱신하면 나머지가 조용히 빠진다). ⚠️ **권한 점검(공개키가 읽거나 고칠 수 있는 것)과 옛 문(public) 닫힘 유지 확인은 여기서 안 돈다 — `--check` 에서만** 돈다. 적재 뒤에는 `post_load.py` 와 `post_load.py --check` 를 **둘 다** 돌린다. (상세: .claude/rules/collector-commands.md §post_load.py --check 가 더 보는 것) · [주의] 줄은 종료 코드 0 이라 **눈으로 본다** · **새 상권 분기는 post_load 가 표지(`snapshot_release`)를 올려야 화면에 보인다**(결정 0035) | 새로 넣은 건물이 **검색에 안 나온다**. 지도·구 단가·각주 결측률도 옛 자료를 계속 말한다. 전부 에러가 아니라 조용한 누락이라 아무도 모른다 |
 | 📦 | **패키지 매니저는 `pnpm`.** `npm`으로 돌리지 않는다 (`pnpm-lock.yaml`·CI 기준) | 락파일이 갈라져 CI와 로컬이 다른 의존성을 쓴다 |
 | 🔑 | **키는 `.env`.** 브라우저용 공개키는 `.env.local` — 손으로 만들지 말고 `python scripts/make_env_local.py` | 손으로 만들다 **서비스키를 브라우저에 노출**하는 사고. 이 스크립트는 공개키만 골라 쓴다 |
 | 🐍 | **파이썬 명령은 프로젝트 루트에서.** `cd D:\sangga` 후 실행. **워크트리(`.claude/worktrees/*`)·검사관 사본에는 `.env` 가 없다** — DB 를 읽거나 쓰는 명령(dbx·빌드·적재·post_load·`--check`)은 합친 뒤 **본 폴더에서**(작업반은 `--dry-run`·대조용 TSV 로 · 본 폴더 `.env` 를 셸로 읽어 넘기는 우회는 안전장치가 막는다 · dbx 가 「이 폴더에는 .env 파일이 없습니다」 힌트를 낸다 · 2026-11-01) · 워크트리 `node_modules` 는 본 폴더를 가리키는 **정션** — 지울 땐 정션부터 끊는다(따라 들어가면 본 폴더 것이 지워진다) | 상대경로(`data/raw/...`)가 어긋나 "파일 없음"으로 조용히 0건 처리된다 |
@@ -30,12 +30,14 @@
 
 > ⛔ **잠금을 잡는 DDL**(`alter table … set storage` 등 — ACCESS EXCLUSIVE)은 `set lock_timeout` 을 **begin 앞**(세션 설정)에 두고, 머리말의 잠금 수준은 공식 문서로 확인해 적는다(2026-09-27d — 처음 머리말이 "안 막음"이라 틀렸다).
 
-> ⛔ **함수를 다시 만드는 마이그레이션은 머리(`security definer`·`set search_path`·`stable`)와 `comment` 까지 정본에서 잘라 붙이고, 시험으로 정본과 글자 대조한다** — `create or replace` 는 머리 속성을 새 정의로 덮어쓰는데, 드리프트 가드는 `$$` 안 본문만, `--check` 는 언어·본문·search_path 만 본다(security definer·stable·comment 는 아무도 안 본다). 2026-10-01a 적대검증 로컬 실측: `set search_path` 가 빠지면 anon 경로가 `relation does not exist` 로 죽어 화면 표가 통째로 사라지는데 시험 1,130개가 초록이었다(본보기 = `tests/test_data_freshness_migration.py` 의 머리·comment 대조 시험). **같은 종류 — RAISE·format 글 안의 `%` 는 `%%`**: PL/pgSQL 자리표시자로 읽혀 운영 적재 SQL 이 통째로 실패하는데 글자 대조 시험은 못 잡고 **로컬 PG 실행 시험**만 잡는다(2026-10-31 PR④ G-7 — CI 엔 로컬 PG 가 없어 그 약 30개를 건너뛴다 · 적재 SQL 마다 로컬 PG 실행 시험 1건 · CI 에 PostGIS 컨테이너를 붙이는 길은 백로그). **머리말의 예시 SQL 은 본문과 글자를 다르게 둔다**(`500 /* m */` 처럼) — 시험은 `--` 주석을 걷고 세지만(`test_seoul_subway_migration.py` `code_lines`), 검사관의 바이트 치환 변이는 머리말 예시까지 바꿔 치환 개수가 2 가 된다(2026-11-02a 지하철 마이그 적대검증) · 검사관은 치환 개수가 1 인지 먼저 본다.
+> ⛔ **함수를 다시 만드는 마이그레이션은 머리(`security definer`·`set search_path`·`stable`)와 `comment` 까지 정본에서 잘라 붙이고, 시험으로 정본과 글자 대조한다** (상세: .claude/rules/guard-and-migration-notes.md §함수를 다시 만드는 마이그레이션)
 
 > ⚙️ **수집·적재·점검 명령은 Claude가 직접 돌린다** (사장님께 넘기지 않는다). 사장님 손이
 > 꼭 필요한 것은 **Supabase 대시보드 SQL Editor**(마이그레이션·`ANALYZE`)와 **외부 계정 신청**뿐이다.
 
-## 절대 규칙
+## 규칙 1~6
+
+> 다른 문서·코드 주석의 「CLAUDE.md 절대 규칙 N」은 아래 N번을 가리킨다.
 
 ### 1. 네이버·다음 부동산 크롤링 금지
 이용약관 위반 + DB제작자 권리. 크롤링 코드는 어떤 형태로도 작성하지 않는다.
@@ -77,7 +79,7 @@
 6. **조회형 먼저, 탐색형 나중** — 추정 검증 전 추천 금지
 7. **Supabase 별도 프로젝트** — 기존 mibunyang DB와 격리
 8. **토지·상권 원천 데이터는 한 서버, 서비스는 분리** — 회원·결제 등 서비스 고유 상태는 생기는 시점에 그 서비스 소유로 분리. 편입 기준 = "PNU 필지 마스터를 쓰는가"(mibunyang 격리 유지). `docs/decisions/0003-토지상권-한서버-서비스분리.md`
-9. **필지·점포는 전국, 건물·화면 오픈은 서울+대전 — 서로 다른 두 축이다** — 결정 0005의 `[A]`(parcel·상권정보 전국 시드)와 결정 0006(사용자가 실제로 볼 수 있는 지역)은 **별개 축**이라 헷갈리면 안 된다. `[A]`는 2026-08-13 전국 완주(`parcel` 1,119,149행·`unit_business` 3,388,580행(최신 스냅샷 202606분만 2,772,484)) — 이건 "데이터가 어디까지 들어왔나"다. 0006은 "건물·화면을 여는 지역은 서울+대전뿐"이다 — 이건 "사용자가 어디를 볼 수 있나"다(건물은 아직 서울·대전 30개 구 242,631동뿐, 전국 필지 위에 얹힌 상태). **화면에는 자료가 있는 지역만 보여준다**(2026-08-13 개정 — 누를 수 없는 칩을 늘어놓지 않는다). 그 목록의 진실은 **서버(`list_open_sigungu()`)뿐**이라 자료가 들어오면 화면이 저절로 따라온다. ⚠️ **열린 지역의 진실은 이제 서버**(`list_open_sigungu()` → `mv_open_sigungu`)다 — 예전엔 `src/lib/regions.ts` 였는데, 그러면 자료가 늘 때 화면 문구만 낡는 드리프트가 난다(2026-08-13 2차 검증에서 실제로 발견). `regions.ts` 는 짧은 이름표(서울/대전)를 붙이는 데만 쓴다. 검색은 고른 구 안에서만 한다(동까지는 안 좁힘 — 상권이 행정동 경계를 넘어 걸치므로). `docs/decisions/0005-전국확장-실행순서와-선행조건.md`·`docs/decisions/0006-1단계-서비스범위-서울대전.md`
+9. **필지·점포는 전국, 건물·화면 오픈은 서울+대전 — 서로 다른 두 축이다** — 결정 0005의 `[A]`(parcel·상권정보 전국 시드)와 결정 0006(사용자가 실제로 볼 수 있는 지역)은 **별개 축**이라 헷갈리면 안 된다. (상세: .claude/rules-detail/CLAUDE-root.md §확정 설계 9) **화면에는 자료가 있는 지역만 보여준다**(2026-08-13 개정 — 누를 수 없는 칩을 늘어놓지 않는다). 그 목록의 진실은 **서버(`list_open_sigungu()`)뿐**이라 자료가 들어오면 화면이 저절로 따라온다. ⚠️ **열린 지역의 진실은 이제 서버**(`list_open_sigungu()` → `mv_open_sigungu`)다 — 예전엔 `src/lib/regions.ts` 였는데, 그러면 자료가 늘 때 화면 문구만 낡는 드리프트가 난다(2026-08-13 2차 검증에서 실제로 발견). `regions.ts` 는 짧은 이름표(서울/대전)를 붙이는 데만 쓴다. 검색은 고른 구 안에서만 한다(동까지는 안 좁힘 — 상권이 행정동 경계를 넘어 걸치므로). `docs/decisions/0005-전국확장-실행순서와-선행조건.md`·`docs/decisions/0006-1단계-서비스범위-서울대전.md`
 10. **건축물대장은 API가 아니라 건축HUB 일괄 파일로 받는다** — 전국 3종 4.4GB를 5분에 받는다(로그인 불필요, 월 갱신·누적분). API 전국 수집은 211일이라 대비책으로만 남긴다. `docs/decisions/0005`
 
 ## 데이터 소스 우선순위
@@ -131,7 +133,7 @@ main → App → components → lib → types   (단방향 — 역방향 import 
 
 ## 명령
 
-**패키지 매니저는 `pnpm`이다** (`pnpm-lock.yaml`·CI 기준). `npm`으로 실행하지 말 것.
+**패키지 매니저는 `pnpm`이다** (`pnpm-lock.yaml`·CI 기준). `npm`으로 실행하지 말 것. (상세: .claude/rules-detail/CLAUDE-root.md §npm run collect 는 없다)
 
 ```bash
 pnpm dev                                        # 개발 서버 (http://localhost:5173)
@@ -142,7 +144,7 @@ pnpm exec oxlint                                # 프론트 린트
 ```
 
 ```bash
-python -m pytest tests/ -q                      # 파이썬 테스트 (6,528개(11-02 PR⑥ 판 3f4501d 수집 실측 --collect-only 6,528 · 전체 실행(0dbdc55 판) 6,522 passed · 3 skipped(워크트리 원본 없음) — 새 시험 +176(수집기 25 · 적재기 64 · 마이그 76 + 보완 3 · 손질) · vitest 88파일 2,201(전체 실행 2,201 passed) · E2E 90개 189회(187 passed · 2 skipped)) · 그 앞 6,352개(11-01 2단 마무리 판 99c09e7 수집 실측 --collect-only 6,352 · 전체 실행(1차 734e147 판) 6,348 passed · 3 skipped(워크트리 원본 없음) — 새 시험 +4(dbx .env 힌트 3 · 그물 1호 이슈 본문 1) · vitest 87파일 2,168(전체 실행 2,168 passed · `testTimeout` 15초 뒤 흔들림 0) · 그 앞 6,344개(1d4972a 수집 실측 --collect-only 6,344 · 11-01 결정 0045 PR⑤ 판 전체 실행 6,339 passed · 3 skipped 는 825afd2 판(워크트리 원본 없음) — 새 시험 +140(마이그 62·빌드 34·적재 44) · vitest 87파일 2,168(전체 실행 2,167 passed + 1 은 부하 때 흔들림 — 1차 daejeonClosure 낡은 단언 손질 뒤 2차 App.wide 커서 · 혼자 돌리면 48/48) · E2E 89개 187회(185 passed · 2 skipped) · 그 앞 6,198개(11-01 결정 0045 PR④ 보완 3 판 — 수집 6,198 · 더한 시험 +2(관문 ⒧ 경계 둘) · vitest 85파일 2,132 passed(전체 실행) · E2E 88개 185회 · 그 앞 6,196개(10-31 결정 0045 PR④ 판 전체 실행 6,193 passed · 3 skipped · vitest 85파일 2,123 passed · E2E 87개 183회(181 passed · 2 skipped) · 그 앞 5,994개(10-31 결정 0045 PR③ 판 — 파이썬 변경 0 · vitest 83파일 2,068 passed · E2E 86개 181회(179 passed · 2 skipped) · 그 앞 5,994개(10-31 결정 0045 PR② 판 전체 실행 5,986 passed · 5 failed(허용 총계 34 시험 다섯 → 보완으로 36) · 3 skipped · vitest 79파일 1,979 passed) · 그 앞 5,832개 — 10-31 결정 0044 후속(관문 · 요약 칸 8초 · 이번 더한 시험 +1 · vitest +6 — 그 앞 기록 5,820·1,969 는 #372 보완 1 전 값이라 차이가 더 크다) 판 전체 실행 5,829 passed · 3 skipped · vitest 79파일 1,979 passed · 그 앞 5,820개 — 10-29 결정 0044 대전 동네 폐업 판 전체 실행 5,817 passed · 3 skipped(워크트리 원본 없음) · vitest 79파일 1,969 passed · E2E 84개 177회(175 passed · 2 skipped) — 새 적재기·마이그 시험 +126 · 옛 시험 손질 · 그 앞 5,688개 — 10-27 검색 노출 정리(+3 · vitest +2 → 1,929) · 그 앞 5,685개 — 10-25 결정 0038 V6(개업·폐업 전부 보기) 판 전체 실행 5,682 passed · 3 skipped(워크트리 원본 없음) · vitest 1,927 = 10-26 역할 안내 태블릿(+1 · CSS 가드) · 그 앞 vitest 1,926 = 10-26 #348 재검사 🟡 둘(뒤로가기 번호 없는 칸 · +3 — 전체 실행 실측 78파일 1,925 passed(#358 합치기 전) + #358 의 1) · 그 앞 vitest 1,923 · E2E 83(175회) = 10-26 한 열 721~819 층 줄 칸 틀(CL +1 · 가드 +1 — 전체 실행 실측 78파일 1,923 passed · E2E 173 passed · 2 skipped) · 그 앞 vitest 1,922 · E2E 82(173회) = 같은 판 V6 보완 2(단추 빈 상자 · 상권 차례 대조 · 읽어 주기 문구 · CK +1 — 전체 실행 실측 78파일 1,922 passed · E2E 172 passed · 1 skipped) · 그 앞 vitest 1,913 = 같은 판 휴대폰 넓은 그림 최근 분기부터(👤 10-25 · CSS 가드 +1 — 전체 실행 실측 78파일 1,913 passed) · 그 앞 vitest 1,912 = 같은 판 보완 1(검사 🟡1 필지 바뀔 때 전부 답 비우기 시험 +1 — 표적 실행) · 그 앞 vitest 1,911 · E2E 81(171회) = 같은 판 전체 실행 실측(78파일 1,911 passed · E2E 170 passed · 1 skipped) · 그 앞 pytest 5,617 = 10-24 결정 0038 V5(임대 계단 막대 · 8분기 흐름) 판 전체 실행 5,614 passed · 3 skipped(워크트리 원본 없음) · vitest 1,896 = 같은 판 보완 1(rentViz 시험 +4 · 임대 카드 같은 조사구역 흐름 한 번 +2 · 1,890 + 6 — 표적 실행) · 그 앞 vitest 1,890 · E2E 80(169회) = 같은 판 전체 실행 실측(78파일 1,890 passed) · 그 앞 pytest 5,557 = 10-24 결정 0038 V4(층 목록 업종 띠) 판 전체 실행 5,554 passed · 3 skipped(워크트리 원본 없음) · vitest 1,845 = 같은 판 보완 2 전체 실행 실측(77파일 1,845 passed) · 그 앞 vitest 1,844 = 보완 1 · 그 앞 vitest 1,843 · E2E 79(167회) = 같은 판 전체 실행 실측(77파일 1,843 passed) · 그 앞 pytest 5,503 = 10-21 물결 2-2c PR② 판(main 합침 뒤) 전체 실행 5,500 passed · 3 skipped · vitest 1,812 · E2E 77(163회) = 10-23 방법 나 후속 PR(허점 둘) 판 전체 실행 실측 · 그 앞 vitest 1,810 · E2E 76(161회) = 10-23 PC 방법 나 보완 3 판 전체 실행 실측 · 그 앞 vitest 1,807 · E2E 76(161회) = 10-23 PC 방법 나 보완 2 판 전체 실행 실측 · 그 앞 vitest 1,802 · E2E 75(159회) = 10-22 PC 방법 나(오른쪽 목록) 판 전체 실행 실측 · 그 앞 vitest 1,792 · E2E 74(157회) = 10-22 PC 왼쪽 칸 다듬기(가) 보완 1 판 전체 실행 실측(76파일 1,792 passed · E2E 156 passed · 1 skipped · 실패 0) · 그 앞 vitest 1,790 = 같은 다듬기 첫 판(76파일 1,790 passed · E2E 156 passed · 1 skipped · 실패 0) · 그 앞 vitest 1,774 · E2E 73(155회) = 10-22 결정 0038 V3 보완 3(종이 95%) 판 전체 실행 실측(75파일 1,774 passed · E2E 154 passed · 1 skipped · 실패 0) · 그 앞 vitest 1,773 · E2E 72(153회) = 10-22 결정 0038 V3 보완 2(종이 층 목록 칸 · 칸 줄 자리 미리 잡기) 판 전체 실행 실측(75파일 1,773 passed · E2E 153 passed · 실패 0) · 그 앞 vitest 1,769 = 10-22 결정 0038 V3 보완 1(칸 줄 전체 폭 · 빈 호 이름) 판 전체 실행 실측(75파일 1,769 passed · E2E 153 passed · 실패 0) · 그 앞 vitest 1,767 = 10-21 결정 0038 V3(호실 크기 칸) 판 전체 실행 실측(75파일 1,767 passed · E2E 153 passed · 실패 0) · 그 앞 vitest 1,740 · E2E 71(151회) = 10-21 결정 0038 V2 보완 4(여러 달 글자 칸 밖 막기 · 안내 줄 문구) 판 전체 실행 실측(74파일 1,740 passed · E2E 151 passed · 실패 0) · 그 앞 vitest 1,739 = 보완 3 판(74파일 1,739 passed · E2E 151 passed · 실패 0) · 그 앞 vitest 1,733 = 보완 2 판 · 그 앞 vitest 1,729 = 보완 1 판 · 그 앞 vitest 1,717 = V2 판 전체 실행 실측(74파일 1,717 passed · E2E 151 passed · 실패 0) · 그 앞 vitest 1,681 = 같은 판 전체 실행(1,680 통과 + hubHead 1 은 부하 때 시간 초과 · 혼자 돌리면 40/40 통과) · 그 앞 5,461 = PR① 판 · 그 앞 5,403 = 10-19 noindex 판 수집 실측(--collect-only) · 10-21 W6 재실측 같음(수집 5,403 · vitest 전체 실행 1,670 · E2E 시험 70 · @onecol 9) · 그 앞 후속 묶음 판 전체 실행 5,398 passed · 3 skipped(수집 5,401) + 이번 표적 2 · vitest 1,670 = 10-21 W5 보완 1 뒤 전체 실행 1,670(73파일 전부 통과) · E2E 70 은 e2e/floor-stack.spec.ts 의 시험 수 — 10-21 W5 보완 1 뒤 149회 실행 실측(전체 149 = 70×2 + desktop-1000 9 · 149 passed · 실패 0)) · 워크트리는 원본 자료가 없어 몇 개를 건너뛴다(10-06 실측 3) · CI 는 로컬 PostgreSQL·shapely 가 없어 약 30개를 더 건너뛴다(test_district_openclose_migration 실행 시험 16 · test_industry_median_migration 실행 시험 11 · test_backtest_openclose 도형 1 등) · 지난 개수 이력은 git log -p CLAUDE.md)
+python -m pytest tests/ -q                      # 파이썬 테스트 (6,528개(11-02 PR⑥ 판 3f4501d 수집 실측 --collect-only 6,528 · 전체 실행(0dbdc55 판) 6,522 passed · 3 skipped(워크트리 원본 없음) — 새 시험 +176(수집기 25 · 적재기 64 · 마이그 76 + 보완 3 · 손질) · vitest 88파일 2,201(전체 실행 2,201 passed) · E2E 90개 189회(187 passed · 2 skipped)) · 워크트리는 원본 자료가 없어 몇 개를 건너뛴다(10-06 실측 3) · CI 는 로컬 PostgreSQL·shapely 가 없어 약 30개를 더 건너뛴다(test_district_openclose_migration 실행 시험 16 · test_industry_median_migration 실행 시험 11 · test_backtest_openclose 도형 1 등)) (상세: .claude/rules-detail/CLAUDE-root.md §시험 개수 이력)
 python scripts/check_new_sangkwon_quarter.py    # 새 분기 스냅샷이 떴나 (읽기만, 키 불필요)
 python scripts/check_district_source_update.py  # 상권 원천(서울·소진공) 수정일이 바뀌었나 (읽기만, 키 불필요)
 python scripts/check_watch_heartbeat.py         # 예약 6종이 아직 돌고 있나 (읽기만, 키 불필요 — 멈춤=exit 1 · 조회·판정 실패=2 · 결과 쓰기 실패=4)
@@ -151,106 +153,9 @@ python scripts/indexnow_ping.py                 # 첫 HTML·sitemap 이 바뀐 �
 python scripts/indexnow_ping.py --from-sitemap public/sitemap-buildings-1.xml   # 건물 주소 전부 — 1만 개씩 나눠 보낸다(400·403·422·429 면 나머지 멈춤)
 python scripts/check_lh_notices.py              # 기준선 이후 새 LH 상가 공고가 떴나 (읽기만 — .env 의 MOLIT_KEY 사용, 새 공고면 exit 1 · 조회 실패=2 · 결과 쓰기 실패=4)
 python scripts/check_data_freshness.py          # '다음 갱신 예정'이 지난 자료가 있나 (읽기만 — .env 의 공개키 사용, 지남=exit 1 · 화면 분기 섞임=exit 1 · 조회 실패=2 · 변수 없음=3 · 결과 쓰기 실패=4)
-python scripts/collectors/collect_lh_notices.py --dry-run   # LH 상가 공고 수집 미리보기 (DB 쓰기 0)
-python scripts/collectors/collect_lh_notices.py             # LH 상가 공고 적재 (upsert — 끝나면 안내대로 기준선 상수를 올릴 것)
 python scripts/feedback_digest.py               # 의견함에 뭐가 쌓였나 (숫자만 — 내용은 dbx.py 로. .env 자동 사용)
-python scripts/collectors/collect_transactions.py --sigungu-code <구> --months 216 --end-ym 202408   # 과거 백필(2006-09~2024-08) — 2026-09-09 서울·대전 30구 완료, 재실행은 이어받기
-# ⚠️ 최근 달은 신고(30일)가 덜 끝난 채 'done' 으로 굳는다 → 아래 `--recollect-months` 로 매달 다시 받는다(2026-10-14 손으로 6개월 재수집 5,323건 → 2026-10-15 F5 옵션) · 적재기 load_transactions.py 는 `--sigungu-code` 가 없으면 **강남만** 적재한다(구마다 돌릴 것)
-python scripts/collectors/collect_transactions.py --sigungu-code <구> --recollect-months 6 --end-ym <이번 달>   # ★ 매달 — 최근 6개월 중 done 칸만 pending 으로 되돌려 다시 받는다(failed 는 --retry-failed 몫 · attempts 그대로 · N 1~24 · --dry-run 은 되돌리지 않고 '다시 받을 달 N개(그중 done M개)'만 · F5 2026-10-15)
-# ⚠️ `--dry-run` 도 `collect_progress` 에 pending 시드를 **쓴다**(형제 수집기의 "DB 쓰기 0" 미리보기와 다르다 — `seed_progress` 가 dry_run 분기 **앞**에 있다, collect_transactions.py:735-746). 시드는 멱등(있는 행 보존)이라 무해하지만 미리보기에도 DB 열쇠가 필요하다.
-python scripts/backtest_openclose.py            # 결정 0033 R3 개업·폐업 정답지(소진공 202603→202606 vs 서울시 20262) — DB·외부 호출 0 · shapely 필요(`python -m pip install shapely`) → docs/backtest/개업폐업-정답지-v1.md·-상권별.csv 를 덮어쓴다(재실행하면 md 3번째 줄 생성 시각만 바뀐다)
-python -m ruff check scripts/ tests/            # 파이썬 린트
-python scripts/collectors/collect_building_ledger.py --dry-run   # 수집 예산 확인(API 0콜)
-python scripts/collectors/collect_building_ledger.py             # 건축물대장 수집 (이어받기)
-python scripts/collectors/load_building_ledger.py                # raw → DB 적재
-python scripts/collectors/collect_vworld_land.py --dry-run       # 브이월드 토지특성 예산 확인(API 0콜)
-python scripts/collectors/collect_vworld_land.py --limit 50      # 토지특성 수집 (이어받기, 필지당 1콜)
-python scripts/collectors/load_vworld_land.py --dry-run          # raw → parcel 갱신 미리보기(DB 쓰기 0)
-# ⚠️ 실적재에서 **갱신 대상 0건이면 종료코드 1**(2026-09-01 부터). 이 적재기는 "바뀐 것만"이
-#    아니라 raw 전량을 다시 올리므로 0건은 "이미 다 채웠다"가 아니라 **항상 이상 신호**다
-#    (raw 가 비었거나 [A] 전국 시드 미실행). 형제 load_vworld_bulk.py 와 같은 규약.
-python scripts/collectors/load_vworld_bulk.py --dry-run          # 전국 일괄 CSV(zip 17개) → parcel 미리보기(DB 쓰기 0)
-python scripts/collectors/load_vworld_bulk.py                    # 전국 일괄 CSV 적재 — ⚠️ parcel에 있는 PNU만 채운다
-python scripts/collectors/load_sangkwon_snapshot.py --sigungu-code all --dry-run   # 상권정보 전국 모드 미리보기
-python scripts/collectors/load_sangkwon_snapshot.py --sigungu-code all            # ★ 새 분기 적재는 전국 모드로 — 표지는 전국 모드에서만 올라간다(결정 0035 · 시·도 파일이 빠지면 안 올리고 exit 1)
-# ↑ 끝에 '다 들어온 분기' 표지를 적는다(전국 모드만 · 결정 0035) — 화면은 이어서 post_load.py 가 요약표를 구운 뒤 표지를 올려야 바뀐다
-python scripts/collectors/fetch_bldrgst_bulk.py --list             # 건축HUB 일괄 파일 목록 (다운로드 0)
-python scripts/collectors/fetch_bldrgst_bulk.py --kind title --probe  # 크기·형식만 확인 (저장 0)
-python scripts/collectors/fetch_bldrgst_bulk.py --kind title      # 표제부 zip 받기 (646MB, 로그인 불필요)
-python scripts/collectors/convert_bldrgst_bulk.py --dry-run       # zip → raw JSONL 변환 미리보기(쓰기 0)
-python scripts/collectors/convert_bldrgst_bulk.py                 # 변환 (기본 범위 11,30 = 서울+대전) — ⚠️ 기본 입력 폴더가 202606 으로 박혀 있다 → 새 판은 `--src-dir data/raw/bldrgst_bulk/<YYYYMM> --out-dir data/raw/bldrgst_bulk_converted_<YYYYMM>`(2026-10-14)
-# ↑ 변환 후에는 기존 적재기를 시군구 폴더마다 돌린다 (코드 수정 0):
-#   python scripts/collectors/load_building_ledger.py --raw-dir data/raw/bldrgst_bulk_converted/11680 --snapshot-ym 202606
-python scripts/collectors/fetch_bldrgst_bulk.py --kind permit-basis   # ★ 건축인허가 기본개요 zip 받기 (438MB, 분류 01 — 월간·3개월만 보관)
-python scripts/collectors/load_arch_permits.py --dry-run              # 인허가 → arch_permit 미리보기 (DB 쓰기 0, 관문 5종 리포트)
-python scripts/collectors/load_arch_permits.py                        # ★ 미준공+2023이후만 적재 (한 트랜잭션 — 월 1회 수동, 결정 0023)
-python scripts/collectors/fetch_seoul_district.py --probe          # 서울 상권영역 크기·좌표계만 확인(저장 0)
-python scripts/collectors/fetch_seoul_district.py                  # 상권영역 zip 받기 (2.07MB, 로그인 불필요)
-python scripts/collectors/load_seoul_district.py --dry-run         # SHP → district 미리보기 (DB 쓰기 0)
-python scripts/collectors/load_seoul_district.py                   # 적재 (1,650개, 한 트랜잭션 — 실패 시 통째 롤백)
-# ↑ pyshp 필요: python -m pip install pyshp  (순수 파이썬, GDAL 불필요. CI 에는 안 깔려 있고 안 깔아도 된다)
-python scripts/collectors/fetch_sbiz_district.py --probe           # 소진공 주요상권현황 크기·메타만 확인(저장 0)
-python scripts/collectors/fetch_sbiz_district.py                   # 전국 주요상권 CSV 받기 (30.5MB, 로그인 불필요)
-python scripts/collectors/load_sbiz_district.py --dry-run          # CSV → district 미리보기 (DB 쓰기 0, 기본 대전만)
-python scripts/collectors/load_sbiz_district.py                    # 대전 37개 적재 — ⚠️ 서울(11)은 코드가 거부한다(정본 이원화 방지)
-python scripts/collectors/load_nts_base_price.py --dry-run         # 국세청 기준시가 zip → 미리보기 (DB 쓰기 0, 관문 4종 리포트)
-python scripts/collectors/load_nts_base_price.py                   # ★ 호실 249만 행 적재 (한 트랜잭션 — 관문 걸리면 통째 롤백, 결정 0021)
-# ↑ 원본 = data/raw/nts_base_price/ zip (포털 3036455). 국세청 고시는 연 1회(다음 2027-03 예정) —
-#   자동 감시 없음(결정 0021): 매년 3월 사람이 재다운로드 → 재적재 → post_load.py
-python scripts/build_rone_map.py --seed scripts/seeds/district_rone_map.csv    # ★ 매핑 seed 고쳤으면 커밋 전 이 관문(exit 0)
-# ↓ 부동산원 임대동향 갱신. ⛔ **그물 6호의 '지남' 경보는 "예정일이 지났다"이지 "새 분기가 떴다"가 아니다** — R-ONE 화면에서 새 분기 게시를
-#   **먼저 눈으로 확인**하고 `--end-qid <게시된 분기>` 를 꼭 준다. 안 주면 기본값이 '지금 분기'라 아직 없는 분기까지 씨앗을 뿌리고,
-#   미공표 분기는 0건 응답이 `pending` 으로 남아(2026-12-07 수정 — 옛날엔 `done` 으로 굳었다) 실행마다 1콜씩 다시 부른다(오류·덜 받음으로 왔으면 failed → `--retry-failed`).
-python scripts/collectors/collect_rone.py --dry-run --end-qid <분기> --quarters 1   # 미리보기 — ⚠️ `--dry-run` 도 `collect_progress` 에 pending 씨앗을 쓴다(collect_transactions 와 같다)
-python scripts/collectors/collect_rone.py --end-qid <분기> --quarters 1             # R-ONE API → raw JSONL (이어받기 · 4유형×6지표)
-python scripts/collectors/load_rone.py --dry-run                   # raw → rent_stat 미리보기(DB 쓰기 0)
-python scripts/collectors/load_rone.py                             # rent_stat 적재 → 끝나면 post_load.py · --check (⚠️ 게시 시기 근거가 없다 — 알려진한계 §3)
-# ↓ 서울 상권 개업·폐업(결정 0033 — 서울시 공표값 그대로 · 인증키 = .env 의 SEOUL_OPENAPI_KEY). ⛔ `--end-quarter` 는 의무(기본값 없음) —
-#   게시된 분기를 dry-run 으로 먼저 확인한다(미게시 분기는 INFO-200 → done 으로 굳히지 않고 pending 유지).
-#   ⛔ 수집을 다 끝낸 뒤 **같은 날** 마이그레이션 2026-10-05b → 적재를 **한 번에**(일부 분기만 넣으면 신선도가 '지났습니다').
-python scripts/collectors/collect_seoul_openclose.py --dry-run --end-quarter <분기> --quarters 22  # API 1회로 행수 + 장부 읽기만 (DB 쓰기 0)
-python scripts/collectors/collect_seoul_openclose.py --end-quarter <분기> --quarters 22           # API → data/raw/seoul_openclose/api/ (이어받기 · 최신 분기부터 · 22분기 ≈ 1,700회)
-python scripts/collectors/load_seoul_openclose.py --dry-run        # raw(API jsonl·연도 zip) → 관문 7(⒜~⒢) 리포트 (DB·파일 쓰기 0)
-python scripts/collectors/load_seoul_openclose.py                  # district_openclose 분기 단위 교체 (한 트랜잭션) → post_load.py · --check
-# ↑ ⚠️ 약 170만 행을 지우고 다시 넣어 디스크가 한 번 크게 는다 — 적재 **전** 디스크 판정(지금 사용량 + 이번 적재 증가(표 크기만큼 · 약 +290MB) + WAL 여유 1GB 가 디스크의 85% 미만일 때만 — 넘으면 확장부터 · 분기 감시 이슈 본문과 같은 판정식 · 2026-10-13)과 앞뒤 `pg_total_relation_size('district_openclose')` 를 재서 PROGRESS 에 적는다(「2026-10-06 (8)」)
-# ↑ 키가 막힌 날의 대비책 = fetch_seoul_openclose_zip.py --year <연도> (연 1회 zip · 인증키 없음)
-# ↓ 서울 상권 4종(결정 0045 — 추정매출·길단위인구·상주인구·직장인구 · 같은 키 SEOUL_OPENAPI_KEY · 22분기 한 벌 ≈ 600회). `--end-quarter` 는 게시된 최신 분기로(신선도 13·14 줄은 개업·폐업 11번 줄과 같은 날 「지났습니다」 — 함께 받으면 같이 풀린다). ⛔ 4종 수집을 **다 끝낸 날** `load_seoul_trdar.py --dry-run`(관문 통과 확인 — 관문 ⒤ 업종 코드는 실적재 트랜잭션 안에서 본다) → **같은 날** 마이그레이션 2026-10-31a → 실적재 한 번(네 표 한 트랜잭션 · 분할 적재 금지) → post_load.py · --check(마이그를 먼저 넣고 dry-run 이 걸리면 신선도 13·14·15 줄이 「자료 없음」으로 라이브에 남는다).
-python scripts/collectors/collect_seoul_trdar.py --service all --dry-run --end-quarter <분기> --quarters 22   # 서비스마다 API 1회 + 장부 읽기만 (DB·파일 쓰기 0 · 개업·폐업 수집기와 같다)
-python scripts/collectors/collect_seoul_trdar.py --service all --end-quarter <분기> --quarters 22             # → data/raw/seoul_trdar/<service>/ (매출·길단위 = 분기 이어받기 · 상주·직장 = 서울시가 분기 인자를 무시해 쪽 이어받기 뒤 분기 파일로 나눔)
-python scripts/collectors/load_seoul_trdar.py --dry-run           # 관문 ⒜~⒣ + 서비스마다 최근 분기·값 바뀐 분기 표 (DB·파일 쓰기 0)
-python scripts/collectors/load_seoul_trdar.py                     # 네 표 분기 단위 교체 + 표지 seoul_trdar_release (한 트랜잭션) → post_load.py · --check → backup_raw.py
-# ↑ ⚠️ 적재 **전** 디스크 판정 — 지금 사용량 + 약 +310MB(추정) + WAL 여유 1GB 가 디스크의 85% 미만일 때만(넘으면 확장부터) · 상권 202609·R-ONE·개폐업·실거래·대장 적재와 **같은 날 넣지 않는다**(20263 부터 **개폐업을 먼저**, 4종은 그 다음 날 — 관문 ⒤ 가 개폐업 표의 업종 집합을 보므로 새 업종 코드가 생기면 4종이 먼저 들어갈 수 없다 · 2026-11-01 2단 맹점 검사) · 앞뒤 `pg_total_relation_size` 를 표 넷에 재서 PROGRESS 에
-# ↓ 대전 동네 폐업(결정 0044 — 대전시 상권분석 서비스 행정동 월별 폐업 · 분기마다 사람이 사이트에서 2025-01 부터 지난달까지 전부(한 달 한 파일) 받아 data/raw/daejeon_8989/<받은 날>/ 에 둔다 · 폴더 이름 = 받은 날)
-python scripts/collectors/load_daejeon8989_closure.py --raw-dir data/raw/daejeon_8989/<받은 날> --dry-run   # 관문·땅→동 지도·넣을 줄·창 미리보기 (DB·파일 쓰기 0 · openpyxl 필요)
-python scripts/collectors/load_daejeon8989_closure.py --raw-dir data/raw/daejeon_8989/<받은 날>             # 가게 업종 33종 · 2025-01 이후만 통째 교체 + 받은 날 (한 트랜잭션) → post_load.py · --check (씨앗에 없는 업종이면 멈춘다 — scripts/seeds/daejeon8989_industries.csv)
-# ↓ 이 자리 가게 이력(결정 0045 PR④ — 로컬 zip 을 읽어 굽고 DB 에는 결과표만). ⛔ 운영 순서: 상권 새 분기 전국 모드 적재 → 빌드 → 이력 적재 → post_load.py
-python scripts/build_store_history.py --reproduce-c   # 조사 C 재현(대전 42분기 · 통과/실패 · 약 3~5분 · DB 0)
-python scripts/build_store_history.py   # ★ 새 분기 전국 모드 적재 뒤 — zip 43개(202609 부터 44개)를 읽어 data/derived/store_history/<오늘>.csv(+meta · 약 15분 · DB 0 · git 에 안 넣는다)
-python scripts/collectors/load_store_history.py --dry-run   # 관문 ⒜~⒥ + 요약 (DB·파일 쓰기 0)
-python scripts/collectors/load_store_history.py             # store_history 통째 교체 + 표지 store_history_release (한 트랜잭션 · 관문 ⒦ = 결과표 마지막 분기 ≠ snapshot_release.loaded_ym 이면 롤백) → post_load.py · --check
-# ↓ 대전 상권 인구(결정 0045 PR⑤ — SGIS 집계구를 대전 상권에 면적 비율로 · 어림 C · 상권 합계만 DB). ⛔ 운영 순서: 마이그 2026-11-01b → 빌드 → 적재 --dry-run → 실적재 → post_load.py · --check
-python scripts/build_sgis_district_pop.py --dry-run   # 받은 날 폴더(data/raw/sgis_census/<요청번호>_<YYYY-MM-DD>) 를 읽어 대전 37 상권 요약만 (파일 쓰기 0 · DB 는 상권 도형 읽기만 · shapely·pyshp 필요)
-python scripts/build_sgis_district_pop.py             # → data/derived/sgis_district_pop/<받은 날 YYYYMMDD>.csv(+meta · 약 25초 · git 에 안 넣는다) · --compare-seoul <서울시 상주인구 tsv> 면 서울 1,650 대조도
-python scripts/collectors/load_sgis_district_pop.py --dry-run   # 관문 ⒜~⒣ + 요약 (DB·파일 쓰기 0)
-python scripts/collectors/load_sgis_district_pop.py             # district_census_pop 통째 교체 + 표지 sgis_census_release (한 트랜잭션 · DB 안 관문 ⒤ 상권 집합 · ⒥ 받은 날 앞으로만) → post_load.py · --check
-# ↓ 서울 지하철 승하차(결정 0045 PR⑥ — 서울시 OA-12252 승하차 + OA-21232 역사마스터 · 같은 키 SEOUL_OPENAPI_KEY). ⛔ `--end-month` 는 의무(기본값 없음) — 미게시 달은 INFO-200(0건)이라 pending 으로 남는다(done 금지). ⛔ 운영 순서: 마이그 2026-11-02a(DB 먼저) → 머지 → 디스크 판정(+약 25MB) → 수집 → 적재 → post_load.py · --check → backup_raw.py
-python scripts/collectors/collect_seoul_subway.py --dry-run --end-month <YYYYMM>   # 호출 1회(그 달 행 수) + 장부 읽기만 (DB·파일 쓰기 0) — 게시 확인
-python scripts/collectors/collect_seoul_subway.py --end-month <YYYYMM> --master-too  # → data/raw/seoul_subway/{master,ridership}/ (달 하나 = 호출 1 · 이어받기 · 처음 한 벌 202101~ ≈ 70달 + 마스터 1)
-python scripts/collectors/load_seoul_subway.py --dry-run          # 관문 ⒜~⒢ + 달마다 조인률·skip·0 값 역 리포트 (DB·파일 쓰기 0 · 짝표 씨앗 scripts/seeds/subway_*_map.csv)
-python scripts/collectors/load_seoul_subway.py                    # 마스터 upsert + 승하차 달 단위 교체 (한 트랜잭션 · DB 안 관문 ⒣) → post_load.py · --check → backup_raw.py
-python scripts/load_rone_map.py --dry-run                          # seed → district_rone_map 미리보기(DB 쓰기 0)
-python scripts/load_rone_map.py                                    # 매핑 적재 (검증 관문 3종 내장 — 걸리면 통째 롤백)
-python scripts/build_district_geojson.py --dry-run                  # 지도용 상권 파일 미리보기(행수·크기만, 파일 안 씀)
-python scripts/build_district_geojson.py                           # ★ district 를 적재했으면 → public/districts.geojson 굽고 **커밋**
-python scripts/build_sitemap.py --dry-run       # 사이트맵·구 허브 미리보기 — 대상 건물(이름(글자 하나 이상 · 10-19) + 비주거 층 · 스크립트 맨 위 TARGET_WHERE) 수·파일 수·허브 수만 (DB 읽기만 · 쓰기 0 · 결정 0037·0043)
-python scripts/build_sitemap.py                 # ★ 건축물대장·호실을 다시 적재했으면(post_load 뒤) → public/sitemap*.xml + 구 허브 public/hub/<sgg>.json(같은 대상 · 결정 0043) 다시 굽고 **함께 커밋**(시험이 허브 ↔ 사이트맵을 대조) → 배포 뒤 indexnow_ping.py --from-sitemap … (⚠️ 대상 고르기에 찬 캐시 약 10분 — 2026-10-10 실측 · 스크립트가 그 접속만 제한을 15분으로 늘린다)
 python scripts/post_load.py                     # ★ 적재 후 필수 — vacuum(analyze) + 요약표(REFRESH_MVS 목록이 정본) 갱신 (권한 점검은 안 돈다)
 python scripts/post_load.py --check              # 낡았나 + 공개 롤이 읽거나 **고칠 수** 있는 것 점검 (DB 쓰기 0, 걸리면 exit 1)
-python scripts/publish_snapshot.py --show        # 분기 표지(다 들어온 분기 · 보여 주는 분기) + 점포 표 분기별 행수 + 요약표 여섯의 분기 (읽기만)
-python scripts/publish_snapshot.py --ym <분기>   # 표지 두 칸을 그 분기로(되돌리기·RPC 실패 대응 · 점포 표에 있는 분기만) → 이어서 post_load.py
-python scripts/publish_ledger_release.py --show             # 건축물대장 판 표지(판·적은 시각) + 열린 구마다 '표지 뒤에 적재됐나' (읽기만 · 2026-10-15a)
-python scripts/publish_ledger_release.py --ym <판> --dry-run # 판정만(쓰기 0) — ⓐ 모양 ⓑ 앞으로만(같은 판이면 쓰기 0 · exit 0) ⓒ 지난달까지 ⓓ 열린 구 전부의 max(building.updated_at) 이 지금 표지를 적은 시각 뒤
-python scripts/publish_ledger_release.py --ym <판>          # ★ 대장 새 판을 30구 다 넣은 뒤 — 신선도 표 건축물대장 줄이 이 판을 말한다(판 + 3개월 − 하루). ⚠️ ⓓ 는 손대지 않은 구가 남았는지만 본다 — 한 구 도중 실패는 못 보니 30구 적재가 모두 exit 0 인지 먼저 본다(`--building-only` 칸 채우기는 적재 시각을 안 실어 ⓓ 를 지나가지 않는다 — 단 DB 에 없던 건물이 새로 들어가면 그 행엔 기본값(지금 시각)이 찍혀 그 구는 넣음으로 보인다)
 python scripts/make_env_local.py                # .env → .env.local (브라우저용 공개키만)
 python scripts/setup_git_hooks.py               # ★ 새 컴퓨터에서 한 번 — main 잠금(로컬 알람) 켜기 + 깃헙 잠금 함께 확인
 python scripts/setup_git_hooks.py --check       # 양쪽 잠금이 제자리인가 (아무것도 안 바꿈, 어긋나면 exit 1)
@@ -259,17 +164,29 @@ python scripts/backup_raw.py                    # data/raw → F:\sangga-raw-bac
 python scripts/backup_raw.py --verify           # 백업본을 다시 읽어 SHA-256 대조
 ```
 
-> 📅 **매달 할 일**(F3·F5 · 2026-10-15) — 신선도 표가 두 줄에 날짜를 건다(실거래 = 계약월 + 2개월 − 하루 · 건축물대장 = 판 + 3개월 − 하루). 넘기면 그물 6호가 이슈를 연다.
-> ① **실거래**: 30구 `collect_transactions.py --sigungu-code <구> --recollect-months 6 --end-ym <이번 달>` → 30구 `load_transactions.py --sigungu-code <구>`(⚠️ 구 인자가 없으면 강남만 적재) → `post_load.py`.
-> ② **건축물대장**: 매달 20일 무렵 새 판(N월 판 = (N+1)월 20일 게시) → 적재 **전** 디스크 판정(지금 사용량 + 약 +320MB(10-14 실측 5,464 → 5,783MB) + WAL 여유 1GB 가 디스크의 85% 미만일 때만 — 넘으면 확장부터) → `fetch_bldrgst_bulk.py --kind title` · `flr_ouln` · `expos_area` → `convert_bldrgst_bulk.py --src-dir data/raw/bldrgst_bulk/<판> --out-dir data/raw/bldrgst_bulk_converted_<판>` → 30구 `load_building_ledger.py --raw-dir …/<구> --snapshot-ym <상권 분기>`(30구 모두 exit 0 인지 본다) → `publish_ledger_release.py --ym <판>` → `post_load.py` · `post_load.py --check` → `build_sitemap.py` → 커밋 → 배포 뒤 `indexnow_ping.py --from-sitemap public/sitemap-buildings-1.xml` · 한 번 더 `indexnow_ping.py --from-sitemap public/sitemap-hubs.xml`(구 허브 · 결정 0043) → `backup_raw.py`(포털은 최근 3개월치만 남긴다).
-> ③ **지하철**(결정 0045 PR⑥ · 신선도 18번 줄 = 기준월 + 2개월의 5일): 매달 5일 무렵 서울시가 전월분 게시 → `collect_seoul_subway.py --dry-run --end-month <지난달>`(행 수 0 이면 아직 미게시 — 기다린다) → `collect_seoul_subway.py --end-month <지난달>` → `load_seoul_subway.py --dry-run` → 실적재 → `post_load.py` · `post_load.py --check` → `backup_raw.py`. ⚠️ 전월분은 3일 무렵 작업(JOB_YMD)이라 5일 전엔 미게시(INFO-200 → pending 유지)가 정상 · 관문 ⒟(조인률 90%·미매칭 ≤ 10)가 멈추면 먼저 `--master-too` 로 역사마스터를 다시 받아 dry-run(새 역·개명 역이 붙는다) · 그래도 남으면 `scripts/seeds/subway_station_map.csv` 의 skip 줄이 마스터에 새로 생긴 역을 영영 빼는지 본다(skip 씨앗이 마스터 대조보다 먼저 돈다 · 맹점 검사 11-02) · 지난 달을 다시 넣을 땐 `--months` 없이 전체(사라진 역 참조 raise 를 푼다) · `--master-too` 로 받은 새 마스터에서 역 이름이 바뀌거나 빠지면 **옛 달**(적재기는 raw 전 달을 다시 넣는다)이 관문 ⒟ 에 걸린다 → 옛 이름은 `scripts/seeds/subway_station_map.csv` 의 map 줄로 새 역에 잇는다(당고개→불암산 꼴 · 2026-11-04 적대검증 🟡).
+> ⛔ 수집·적재 운영 순서·디스크 판정 줄 — 어기면 운영 데이터·디스크가 다친다(명령 카탈로그에서 옮겨 온 원문 그대로. 「↓」「↑」는 상세 파일의 명령 카탈로그 안 자리를 가리킨다):
 
-> 📅 **분기마다**(결정 0045 PR④) — 상권 새 분기 전국 모드 적재 → `build_store_history.py`(가게 이력 빌드) → `load_store_history.py`(이력 적재) → `post_load.py` — 이 차례를 어기면 `--check` 가 [주의]·화면이 「…까지입니다」. 상권 적재와 **같은 날 이어서** 한다(「물결 3 적재는 상권 적재와 같은 날 넣지 않는다」의 예외 · 그물 1호 이슈 본문도 이 순서 · 2026-11-01 2단 맹점 검사 정정).
+```bash
+# ⚠️ 최근 달은 신고(30일)가 덜 끝난 채 'done' 으로 굳는다 → 아래 `--recollect-months` 로 매달 다시 받는다(2026-10-14 손으로 6개월 재수집 5,323건 → 2026-10-15 F5 옵션) · 적재기 load_transactions.py 는 `--sigungu-code` 가 없으면 **강남만** 적재한다(구마다 돌릴 것)
+# ⚠️ `--dry-run` 도 `collect_progress` 에 pending 시드를 **쓴다**(형제 수집기의 "DB 쓰기 0" 미리보기와 다르다 — `seed_progress` 가 dry_run 분기 **앞**에 있다, collect_transactions.py:735-746). 시드는 멱등(있는 행 보존)이라 무해하지만 미리보기에도 DB 열쇠가 필요하다.
+# ⚠️ 실적재에서 **갱신 대상 0건이면 종료코드 1**(2026-09-01 부터). 이 적재기는 "바뀐 것만"이
+#    아니라 raw 전량을 다시 올리므로 0건은 "이미 다 채웠다"가 아니라 **항상 이상 신호**다
+#    (raw 가 비었거나 [A] 전국 시드 미실행). 형제 load_vworld_bulk.py 와 같은 규약.
+# ↓ 부동산원 임대동향 갱신. ⛔ **그물 6호의 '지남' 경보는 "예정일이 지났다"이지 "새 분기가 떴다"가 아니다** — R-ONE 화면에서 새 분기 게시를
+#   **먼저 눈으로 확인**하고 `--end-qid <게시된 분기>` 를 꼭 준다. 안 주면 기본값이 '지금 분기'라 아직 없는 분기까지 씨앗을 뿌리고,
+#   미공표 분기는 0건 응답이 `pending` 으로 남아(2026-12-07 수정 — 옛날엔 `done` 으로 굳었다) 실행마다 1콜씩 다시 부른다(오류·덜 받음으로 왔으면 failed → `--retry-failed`).
+# ↓ 서울 상권 개업·폐업(결정 0033 — 서울시 공표값 그대로 · 인증키 = .env 의 SEOUL_OPENAPI_KEY). ⛔ `--end-quarter` 는 의무(기본값 없음) —
+#   게시된 분기를 dry-run 으로 먼저 확인한다(미게시 분기는 INFO-200 → done 으로 굳히지 않고 pending 유지).
+#   ⛔ 수집을 다 끝낸 뒤 **같은 날** 마이그레이션 2026-10-05b → 적재를 **한 번에**(일부 분기만 넣으면 신선도가 '지났습니다').
+# ↑ ⚠️ 약 170만 행을 지우고 다시 넣어 디스크가 한 번 크게 는다 — 적재 **전** 디스크 판정(지금 사용량 + 이번 적재 증가(표 크기만큼 · 약 +290MB) + WAL 여유 1GB 가 디스크의 85% 미만일 때만 — 넘으면 확장부터 · 분기 감시 이슈 본문과 같은 판정식 · 2026-10-13)과 앞뒤 `pg_total_relation_size('district_openclose')` 를 재서 PROGRESS 에 적는다(「2026-10-06 (8)」)
+# ↓ 서울 상권 4종(결정 0045 — 추정매출·길단위인구·상주인구·직장인구 · 같은 키 SEOUL_OPENAPI_KEY · 22분기 한 벌 ≈ 600회). `--end-quarter` 는 게시된 최신 분기로(신선도 13·14 줄은 개업·폐업 11번 줄과 같은 날 「지났습니다」 — 함께 받으면 같이 풀린다). ⛔ 4종 수집을 **다 끝낸 날** `load_seoul_trdar.py --dry-run`(관문 통과 확인 — 관문 ⒤ 업종 코드는 실적재 트랜잭션 안에서 본다) → **같은 날** 마이그레이션 2026-10-31a → 실적재 한 번(네 표 한 트랜잭션 · 분할 적재 금지) → post_load.py · --check(마이그를 먼저 넣고 dry-run 이 걸리면 신선도 13·14·15 줄이 「자료 없음」으로 라이브에 남는다).
+# ↑ ⚠️ 적재 **전** 디스크 판정 — 지금 사용량 + 약 +310MB(추정) + WAL 여유 1GB 가 디스크의 85% 미만일 때만(넘으면 확장부터) · 상권 202609·R-ONE·개폐업·실거래·대장 적재와 **같은 날 넣지 않는다**(20263 부터 **개폐업을 먼저**, 4종은 그 다음 날 — 관문 ⒤ 가 개폐업 표의 업종 집합을 보므로 새 업종 코드가 생기면 4종이 먼저 들어갈 수 없다 · 2026-11-01 2단 맹점 검사) · 앞뒤 `pg_total_relation_size` 를 표 넷에 재서 PROGRESS 에
+# ↓ 이 자리 가게 이력(결정 0045 PR④ — 로컬 zip 을 읽어 굽고 DB 에는 결과표만). ⛔ 운영 순서: 상권 새 분기 전국 모드 적재 → 빌드 → 이력 적재 → post_load.py
+# ↓ 대전 상권 인구(결정 0045 PR⑤ — SGIS 집계구를 대전 상권에 면적 비율로 · 어림 C · 상권 합계만 DB). ⛔ 운영 순서: 마이그 2026-11-01b → 빌드 → 적재 --dry-run → 실적재 → post_load.py · --check
+# ↓ 서울 지하철 승하차(결정 0045 PR⑥ — 서울시 OA-12252 승하차 + OA-21232 역사마스터 · 같은 키 SEOUL_OPENAPI_KEY). ⛔ `--end-month` 는 의무(기본값 없음) — 미게시 달은 INFO-200(0건)이라 pending 으로 남는다(done 금지). ⛔ 운영 순서: 마이그 2026-11-02a(DB 먼저) → 머지 → 디스크 판정(+약 25MB) → 수집 → 적재 → post_load.py · --check → backup_raw.py
+```
 
-> 📅 **연 1회 — SGIS**(결정 0045 PR⑤) — 신선도 17번 줄(받은 날 + 12개월)이 「지났습니다」면 SGIS 자료제공에서 집계구 통계·경계를 다시 신청 → `data/raw/sgis_census/<요청번호>_<받은 날>/` → `build_sgis_district_pop.py` → `load_sgis_district_pop.py --dry-run` → 실적재 → `post_load.py` · `--check` → `backup_raw.py`.
-
-> 💾 **원본 백업은 자동이 아니다.** 새 분기 zip을 받았거나 대량 수집을 마쳤으면 `backup_raw.py`를
-> 직접 한 번 돌린다. 과거 분기 zip은 포털에서 내려가면 **재수집이 불가능**하다(절대 규칙 6).
+> 수집기·적재기·빌드·표지 명령 전부(LH 공고·실거래·건축물대장·브이월드·상권정보·인허가·상권영역·기준시가·R-ONE·개업·폐업·상권 4종·가게 이력·SGIS·지하철·지도 파일·사이트맵·분기 표지)와 📅 매달·분기·연 갱신 절차(① 실거래 · ② 건축물대장 · ③ 지하철 · 분기마다 · 연 1회 SGIS)는 상세 파일에 있다 — `scripts/` 의 수집기·적재기·빌드·`post_load.py` 를 열면 자동으로 읽힌다. ⚠️ **파일을 안 열고 수집기·적재기를 돌리거나 📅 갱신을 시작할 때는 그 파일을 먼저 직접 연다**. (상세: .claude/rules/collector-commands.md §수집·적재·빌드·표지 명령)
 
 > ⚠️ **경로·드라이브·`os.sep`을 다루는 코드는 윈도우에서 초록이어도 CI(Ubuntu)에서 깨진다** (2026-08-13 사고).
 > `os.path`는 윈도우에선 `ntpath`, CI에선 `posixpath`라 **같은 문자열을 다르게 해석**한다 —
@@ -278,28 +195,12 @@ python scripts/backup_raw.py --verify           # 백업본을 다시 읽어 SHA
 > **이 종류는 윈도우에서 원리적으로 못 잡는다 — CI가 유일한 방어선이니 CI 빨간불을 넘기지 말 것.**
 > ⛔ **줄바꿈도 같은 종류다** — 저장소·CI 에는 LF 로 들어 있고 윈도우 작업본만 CRLF 다. "CRLF 수 = LF 수"를 단언하는 시험은 윈도우에서 초록·CI 에서 빨강이다(2026-10-01 #174 — 검사관이 LF 사본으로 흉내 내 잡음). 줄바꿈 시험은 **"섞이지 않음"**(`CRLF 수 in (0, LF 수)`)만 본다.
 
-> ⛔ **소스에 눈에 안 보이는 문자를 실제 글자로 쓰지 않는다** (2026-10-02 #186 — `tests/test_no_invisible_chars.py` 가 추적 파일 전부를 훑는다).
-> 도구가 이스케이프 표기를 **실제 문자로 바꿔 넣는** 일이 있다 — 정규식의 단어 경계 일곱 자리에 실제 백스페이스가 들어가
-> `test_api_schema_migration.py` 의 기본권한 가드가 한 달(2026-09-03 #114 ~ 10-02) **아무것도 못 잡는 채 초록**이었다(정본은 멀쩡 — 피해 없음).
-> BOM·줄 안 바꾸는 공백·폭 없는 공백이 필요하면 파이썬·JS 문자열 안의 **이스케이프 표기**로 적고, 넣은 뒤 **바이트로 센다**(화면은 근거가 아니다).
-> 새 이미지·PDF 를 추적에 넣으면 그 시험의 `BINARY` 표에, UTF-8 이 아닌 글 파일이면 `NON_UTF8` 표에 올린다(표 밖이면 빨강).
-> ⚠️ 이 가드는 **`git add` 한 파일만** 본다 — 새 파일은 올리기 전 pytest 에서는 안 걸리고 CI 에서 걸린다.
-> ⛔ **"없음"을 단언하는 시험에는 "실제로 잡는지" 보는 양성 대조를 짝으로 둔다** — 위 죽은 가드가 `assert not found` 하나뿐이었다.
-> ⛔ **탐지는 그 시험 파일 안의 작은 함수로 빼서, 가드 본체와 양성 대조가 같은 함수를 지나게 한다** (2026-10-02 #190 — 정적 가드 157개 전수 감사: 죽음 2 · 흔한 꼴만 잡는 '부분' 54).
-> 글자 통째 비교·줄머리 고정(`^create`)·맨 이름 `not in`(허용 목록은 `스키마.이름` 꼴이다)은 조금 바꾼 꼴을 놓친다 — 양성 대조에 **흔한 꼴 + 변형 꼴 하나**를 넣고,
-> 탐지가 못 보는 꼴은 그 함수 머리말 「못 보는 것」에 적는다. 넓힌 탐지가 지금 저장소에 걸리면 좁히지 말고 그 줄이 진짜 위반인지부터 본다(적용된 마이그레이션 = 원장에 걸리면 고칠 수 없으니 명시 표로 뺀다).
+> ⛔ **소스에 눈에 안 보이는 문자를 실제 글자로 쓰지 않는다** (2026-10-02 #186 — `tests/test_no_invisible_chars.py` 가 추적 파일 전부를 훑는다). (상세: .claude/rules/guard-and-migration-notes.md §눈에 안 보이는 문자 · 정적 가드 시험)
 
 > ⚠️ **화면 문구를 바꿨으면 커밋 전에 `pnpm test:e2e`를 한 번 돌린다** (2026-08-11 사고).
 > 5173 포트를 다른 프로젝트 세션이 쓰고 있으면(이 PC 는 그게 정상) 남의 서버를 죽이지 말고
 > **`E2E_PORT=5273 pnpm test:e2e`** 처럼 빈 포트로 비켜 간다(2026-08-14 — 남의 앱을
-> 재사용해 6개 전부 타임아웃 난 실측 뒤 포트 오버라이드 추가).
-> 검색창 라벨을 `건물명 또는 도로명주소` → `건물명 또는 주소`로 줄였을 때 **pytest도
-> vitest도 끝까지 초록**이었고 E2E만 CI에서 3건 터졌다. E2E는 그 둘에 안 들어 있어서
-> 로컬에선 신호가 아예 안 뜬다 — 라벨·버튼 이름·안내 문구를 건드리면 이 명령이 유일한 방어선이다.
-
-> ⚠️ **`npm run collect`는 존재하지 않는다.** 그리고 `npm`이 아니라 `pnpm`으로 돌린다.
-> (`package.json` scripts 실측 2026-08-11: dev·build·lint·typecheck·**test**·test:watch·
-> **test:e2e**·preview 8개. "test 계열이 없다"던 예전 서술은 그 뒤 도입돼 낡았다.)
+> 재사용해 6개 전부 타임아웃 난 실측 뒤 포트 오버라이드 추가). (상세: .claude/rules-detail/CLAUDE-root.md §E2E 사고 — 라벨을 줄였을 때)
 
 ## 머지 뒤 라이브 확인 (전역 CLAUDE.md §0-8 — 「합쳤습니다」로 끝내지 않는다 · 2026-11-04 실측)
 
