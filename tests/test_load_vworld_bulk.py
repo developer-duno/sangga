@@ -4,17 +4,20 @@ scripts/collectors/load_vworld_bulk.py 단위 테스트
 
 네트워크·Supabase 없이 순수 로직만 검증한다:
   1. build_col_index        — 필요한 컬럼 누락 감지 / BOM 제거
-  2. build_parcel_update    — CSV 컬럼 → parcel 컬럼 매핑, 빈 값도 키는 유지
+  2. build_parcel_update    — CSV 컬럼 → parcel 컬럼 매핑, 빈 값은 None(6칸 전부)
   3. discover_zip_files     — AL_D195_*.zip 만, 정렬해서
   4. scan_zip_file          — ★ 특수 블록 지번 스킵 / parcel 미보유 스킵 /
                                파일 내 중복 PNU 마지막 승 / 빈 값 None
   5. main()                 — dry-run 은 upsert 를 한 번도 부르지 않는다
+  6. 빈 칸은 보내지 않는다  — 보낼 행에서 빈 칸 키 빼기 / 키 묶음별 POST /
+                               보낼 칸 없는 행은 세기만 (load_vworld_land 와 같은 규칙)
 
 conftest.py를 새로 만들지 않기 위해 sys.path 조작은 이 파일 안에서만 한다.
 """
 
 import csv
 import io
+import json
 import os
 import sys
 import zipfile
@@ -31,6 +34,7 @@ for _p in (_SCRIPTS_DIR, _COLLECTORS_DIR):
         sys.path.insert(0, _p)
 
 import load_vworld_bulk as target  # noqa: E402
+import load_vworld_land as lvl  # noqa: E402  (위와 같다 — sys.path 조작 뒤라야 찾는다)
 
 
 # ── 픽스처 도우미 (2026-08-10 실측 헤더 26컬럼 그대로) ────────────────────────
@@ -121,8 +125,8 @@ def test_build_parcel_update_매핑():
 
 
 def test_build_parcel_update_빈_값이어도_키는_남긴다():
-    """PostgREST 벌크 upsert는 배치에서 본 키를 대상 컬럼으로 삼는다 —
-    어떤 행에서만 키를 빼면 매핑이 어긋난다(load_vworld_land와 같은 이유)."""
+    """build_parcel_update 는 6칸을 전부 담는다(빈 값은 None). 빈 칸의 키를 빼는 일은
+    scan_zip_file 이 drop_empty_cols 로 한다 — 아래 6절 시험."""
     idx = target.build_col_index(HEADER, "t.zip")
     row = make_row(지목명="", 용도지역명1="", 도로접면="", 공시지가="", 기준연도="", 토지면적="")
     rec = target.build_parcel_update("1111010100100010000", row, idx)
@@ -318,3 +322,153 @@ def test_parse_args_기본값():
     assert a.raw_dir is None and a.period_key is None and a.dry_run is False
     b = target.parse_args(["--dry-run", "--period-key", "202605"])
     assert b.dry_run is True and b.period_key == "202605"
+
+
+# ── 6. 빈 칸은 보내지 않는다 (load_vworld_land #410 와 같은 결함 · 2u 세션 549) ──
+# 옛 코드는 CSV 가 빈 값으로 준 칸을 None 그대로 upsert 해서 DB 에 있던 값을 NULL 로
+# 덮었다(merge-duplicates 는 보낸 칸을 바꾼다). 이제 빈 칸의 키는 빼고, 키 묶음이 같은
+# 행끼리만 한 배치(POST 한 번)로 보낸다. 함수는 load_vworld_land 것을 그대로 쓴다.
+
+_PNU_A = "1111010100100010000"
+_PNU_B = "1111010100100020000"
+_PNU_C = "1111010100100030000"
+_PNU_D = "1111010100100040000"
+_PNU_E = "1111010100100050000"
+_ALL_EMPTY = dict(지목명="", 용도지역명1="", 도로접면="", 공시지가="", 기준연도="", 토지면적="")
+
+
+def _existing(*pnus):
+    return {p: ("B" + p[:8], p[:5]) for p in pnus}
+
+
+def test_칸_이름과_지가쌍이_land_와_같다():
+    """drop_empty_cols 는 land 의 FILL_COLS·PRICE_PAIR 로 판정한다 — bulk 의 칸이 다르면
+    bulk 에만 있는 칸은 None 이어도 빠지지 않는다."""
+    assert target.FILLABLE_COLS == lvl.FILL_COLS
+    assert set(lvl.PRICE_PAIR) <= set(target.FILLABLE_COLS)
+
+
+def test_scan_zip_file_빈_칸은_보낼_행에서_키를_뺀다(tmp_path):
+    path = make_zip(tmp_path, "AL_D195_11_20260519.zip", [make_row(지목명="")])
+    res = target.scan_zip_file(path, EXISTING)
+    assert len(res["rows"]) == 1
+    sent = res["rows"][0]
+    assert "jimok" not in sent and None not in sent.values()
+    assert sent["land_price"] == 5432000                 # 값이 있는 칸은 그대로 보낸다
+    assert sent["bjd_code"] == "1111010100" and sent["sigungu_code"] == "11110"
+    assert res["filled"]["jimok"] == 0 and res["filled"]["road_contact"] == 1
+    assert res["empty"]["jimok 빈 칸(유지)"] == 1
+
+
+def test_scan_zip_file_값이_다_있는_행은_수정_전과_같다(tmp_path):
+    path = make_zip(tmp_path, "AL_D195_11_20260519.zip", [make_row()])
+    res = target.scan_zip_file(path, EXISTING)
+    assert res["rows"] == [res["updates"][_PNU_A]]       # 옛 코드가 보내던 dict 그대로
+    assert set(res["rows"][0]) == {"pnu", "bjd_code", "sigungu_code", *target.FILLABLE_COLS}
+    assert sum(res["empty"].values()) == 0
+
+
+def test_scan_zip_file_0은_값이다(tmp_path):
+    path = make_zip(tmp_path, "AL_D195_11_20260519.zip", [make_row(공시지가="0", 토지면적="0")])
+    sent = target.scan_zip_file(path, EXISTING)["rows"][0]
+    assert sent["land_price"] == 0 and sent["land_area_m2"] == 0.0
+
+
+@pytest.mark.parametrize("price,year", [("5432000", ""), ("", "2026")])
+def test_scan_zip_file_지가와_기준연도는_한_쌍(tmp_path, price, year):
+    path = make_zip(tmp_path, "AL_D195_11_20260519.zip", [make_row(공시지가=price, 기준연도=year)])
+    res = target.scan_zip_file(path, EXISTING)
+    sent = res["rows"][0]
+    assert "land_price" not in sent and "land_price_year" not in sent
+    assert sent["jimok"] == "대"                         # 다른 칸은 그대로 보낸다
+    assert res["empty"][lvl.STAT_PRICE_PAIR_BROKEN] == 1
+    assert res["filled"]["land_price"] == 0
+
+
+def test_scan_zip_file_보낼_칸이_없는_행은_안_보내고_센다(tmp_path):
+    rows = [make_row(), make_row(고유번호=_PNU_C, **_ALL_EMPTY)]
+    path = make_zip(tmp_path, "AL_D195_11_20260519.zip", rows)
+    res = target.scan_zip_file(path, _existing(_PNU_A, _PNU_C))
+    assert [r["pnu"] for r in res["rows"]] == [_PNU_A]
+    assert res["empty"][lvl.STAT_NOTHING_TO_SEND] == 1
+    assert len(res["updates"]) == 2                      # 매칭(parcel 보유)에는 센다
+
+
+def _run_main_capture_posts(tmp_path, monkeypatch, files, existing, argv_extra=()):
+    """진짜 main → scan_zip_file → upsert_batch → _post_batch_with_retry 흐름.
+    parcel 목록 읽기와 가장 아래 requests.post 만 가짜. files = [(파일명, [행…]), …]."""
+    for name, rows in files:
+        make_zip(tmp_path, name, rows)
+    monkeypatch.setattr(target, "get_supabase_config", lambda: ("https://x.supabase.co", "k"))
+    monkeypatch.setattr(target, "fetch_existing_parcels", lambda base_url, headers: dict(existing))
+    bodies = []
+
+    def fake_post(url, headers=None, data=None, timeout=None):
+        bodies.append(json.loads(data.decode("utf-8")))
+
+        class _R:
+            status_code = 201
+            text = "ok"
+        return _R()
+
+    monkeypatch.setattr(lvl.requests, "post", fake_post)
+    code = target.main(["--raw-dir", str(tmp_path), *argv_extra])
+    return code, bodies
+
+
+def test_main_보낸_본문_빈_칸_없음_배치_안_키_동일_파일_흐름(tmp_path, monkeypatch, capsys):
+    files = [
+        ("AL_D195_11_20260519.zip", [
+            make_row(고유번호=_PNU_A),                    # 6칸 다 있음
+            make_row(고유번호=_PNU_B, 지목명=""),         # 지목만 빈 값
+            make_row(고유번호=_PNU_C, **_ALL_EMPTY),      # 6칸 전부 빈 값 → 안 보냄
+            make_row(고유번호=_PNU_E, 지목명=""),         # B 와 같은 키 묶음
+        ]),
+        ("AL_D195_41_20260519.zip", [make_row(고유번호=_PNU_D)]),
+    ]
+    existing = _existing(_PNU_A, _PNU_B, _PNU_C, _PNU_D, _PNU_E)
+    code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, files, existing)
+    assert code == 0
+    # 파일 1: 키 묶음 둘 → POST 두 번([A], [B, E]) · 파일 2: POST 한 번([D])
+    assert [[r["pnu"] for r in b] for b in bodies] == [[_PNU_A], [_PNU_B, _PNU_E], [_PNU_D]]
+    for body in bodies:
+        assert len({tuple(sorted(r)) for r in body}) == 1  # 한 배치 안 키가 같다
+        for r in body:
+            assert None not in r.values()                  # None 을 보내지 않는다
+            assert (r["bjd_code"], r["sigungu_code"]) == existing[r["pnu"]]
+    rows = {r["pnu"]: r for body in bodies for r in body}
+    assert _PNU_C not in rows
+    assert "jimok" not in rows[_PNU_B] and "jimok" not in rows[_PNU_E]
+    idx = target.build_col_index(HEADER, "t.zip")
+    expected_a = dict(target.build_parcel_update(_PNU_A, make_row(고유번호=_PNU_A), idx),
+                      bjd_code=existing[_PNU_A][0], sigungu_code=existing[_PNU_A][1])
+    assert rows[_PNU_A] == expected_a                      # 다 있는 행은 수정 전과 같다
+    lines = capsys.readouterr().out.splitlines()
+    jimok = [ln for ln in lines if "jimok 빈 칸(유지)" in ln]
+    assert len(jimok) == 1 and jimok[0].split()[-1] == "3"  # B·E·C
+    nothing = [ln for ln in lines if lvl.STAT_NOTHING_TO_SEND in ln]
+    assert len(nothing) == 1 and nothing[0].split()[-1] == "1"
+    assert "parcel 갱신 완료: 4행" in lines              # 보낸 본문 합계(1+2+1) = 요약 숫자
+    assert sum(len(b) for b in bodies) == 4
+
+
+def test_main_dry_run_요약에도_빈_칸_건수가_보인다(tmp_path, monkeypatch, capsys):
+    files = [("AL_D195_11_20260519.zip", [make_row(고유번호=_PNU_A, 기준연도=""),
+                                           make_row(고유번호=_PNU_C, **_ALL_EMPTY)])]
+    code, bodies = _run_main_capture_posts(
+        tmp_path, monkeypatch, files, _existing(_PNU_A, _PNU_C), ["--dry-run"])
+    assert code == 0 and bodies == []
+    lines = capsys.readouterr().out.splitlines()
+    pair = [ln for ln in lines if lvl.STAT_PRICE_PAIR_BROKEN in ln]
+    assert len(pair) == 1 and pair[0].split()[-1] == "1"
+    nothing = [ln for ln in lines if lvl.STAT_NOTHING_TO_SEND in ln]
+    assert len(nothing) == 1 and nothing[0].split()[-1] == "1"
+    assert any("(빈 칸 — 기존 값 유지)" in ln for ln in lines)   # 표본도 보낸 행 기준
+
+
+def test_main_보낼_칸이_하나도_없으면_1(tmp_path, monkeypatch, capsys):
+    """parcel 에는 있는데 전부 빈 값이면 조용히 성공하지 않는다(land 와 같은 규약)."""
+    files = [("AL_D195_11_20260519.zip", [make_row(**_ALL_EMPTY)])]
+    code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, files, EXISTING)
+    assert code == 1 and bodies == []
+    assert "보낼 칸이 없습니다" in capsys.readouterr().out
