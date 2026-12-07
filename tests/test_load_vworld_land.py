@@ -81,8 +81,8 @@ def test_build_parcel_update_매핑():
 
 
 def test_build_parcel_update_값이_없어도_키는_남긴다():
-    """PostgREST 벌크 upsert는 배치에서 본 키를 대상 컬럼으로 삼는다 —
-    어떤 행에서만 키를 빼면 매핑이 어긋난다(load_sangkwon_snapshot과 같은 이유)."""
+    """build 단계는 6칸을 전부 담는다(빈 값은 None). 빈 칸의 키를 빼는 일은 보내기
+    직전 drop_empty_cols 몫이다 — 아래 7절 시험이 그쪽을 본다."""
     rec = lvl.build_parcel_update("1168", {})
     for col in ("jimok", "use_zone", "road_contact", "land_price",
                 "land_price_year", "land_area_m2"):
@@ -374,3 +374,129 @@ def test_main_dry_run은_갱신대상_0건이어도_0(tmp_path, monkeypatch):
     _patch_supabase(monkeypatch, {}, calls)
     assert lvl.main(["--raw-dir", str(tmp_path), "--dry-run"]) == 0
     assert calls == []
+
+
+# ── 7. 빈 칸은 보내지 않는다 (2026-12-07 · 2u 세션 549) ──────────────────────
+# 옛 코드는 브이월드가 빈 값으로 준 칸을 None 그대로 upsert 해서, DB 에 있던 값
+# (다른 적재기가 채운 지목·지가)을 NULL 로 덮었다. 이제 빈 칸의 키는 빼고, 키 묶음이
+# 같은 행끼리만 한 배치(POST 한 번)로 보낸다.
+
+_PNU_A = "1111011100100010000"
+_PNU_B = "1111011100100020000"
+_PNU_C = "1111011100100030000"
+
+
+def _sent(row):
+    rec, _ = lvl.drop_empty_cols(lvl.build_parcel_update(_PNU_A, row))
+    return rec
+
+
+def test_빈_칸은_키를_뺀다():
+    rec = _sent({"lndcgrCodeNm": "", "pblntfPclnd": "5000000", "stdrYear": "2026",
+                 "prposArea1Nm": "일반상업지역", "roadSideCodeNm": "광대소각",
+                 "lndpclAr": "493.9"})
+    assert "jimok" not in rec
+    assert rec["land_price"] == 5000000 and rec["land_price_year"] == 2026
+
+
+def test_값이_다_있는_행은_수정_전과_같다():
+    full = lvl.build_parcel_update(_PNU_A, _ROW)
+    rec, dropped = lvl.drop_empty_cols(full)
+    assert rec == full and dropped == []
+
+
+def test_0은_값이다():
+    rec = _sent(dict(_ROW, pblntfPclnd="0", lndpclAr="0"))
+    assert rec["land_price"] == 0 and rec["land_area_m2"] == 0.0
+
+
+@pytest.mark.parametrize("price,year", [("5000000", ""), ("", "2026")])
+def test_지가와_기준연도는_한_쌍(price, year):
+    rec = _sent(dict(_ROW, pblntfPclnd=price, stdrYear=year))
+    assert "land_price" not in rec and "land_price_year" not in rec
+    assert rec["jimok"] == "대"                       # 다른 칸은 그대로 보낸다
+
+
+def test_6칸이_전부_비면_보낼_칸이_없다():
+    rec, dropped = lvl.drop_empty_cols(lvl.build_parcel_update(_PNU_A, {}))
+    assert rec == {"pnu": _PNU_A}
+    assert dropped == list(lvl.FILL_COLS)
+
+
+def test_group_by_keys_키_묶음이_같은_행끼리():
+    a = {"pnu": "1", "jimok": "대"}
+    b = {"pnu": "2", "land_price": 1}
+    c = {"jimok": "답", "pnu": "3"}                    # 키 순서만 다르면 같은 묶음
+    assert lvl.group_by_keys([a, b, c]) == [[a, c], [b]]
+
+
+def _raw_many(tmp_path, items):
+    """(pnu, 원자료 1행) 여러 개를 collect_vworld_land 가 남기는 모양으로 쓴다."""
+    p = tmp_path / "land_characteristics.jsonl"
+    p.write_text("".join(
+        json.dumps({"pnu": pnu, "fetched_at": "x", "rows": [row]}, ensure_ascii=False) + "\n"
+        for pnu, row in items), encoding="utf-8")
+
+
+def _run_main_capture_posts(tmp_path, monkeypatch, items, argv_extra=()):
+    """진짜 main → upsert_batch → _post_batch_with_retry 흐름. 가장 아래 requests 만 가짜."""
+    _raw_many(tmp_path, items)
+    monkeypatch.setattr(lvl, "get_supabase_config", lambda: ("https://x.supabase.co", "k"))
+    existing = [{"pnu": pnu, "bjd_code": "B" + pnu, "sigungu_code": "11110"}
+                for pnu, _ in items]
+    monkeypatch.setattr(lvl.requests, "get",
+                        lambda url, headers=None, timeout=None: _FakeResp(200, existing))
+    bodies = []
+
+    def fake_post(url, headers=None, data=None, timeout=None):
+        bodies.append(json.loads(data.decode("utf-8")))
+        return _FakeResp(201, text="ok")
+
+    monkeypatch.setattr(lvl.requests, "post", fake_post)
+    code = lvl.main(["--raw-dir", str(tmp_path), *argv_extra])
+    return code, bodies
+
+
+def test_main_보낸_본문_빈_칸_없음_배치_안_키_동일(tmp_path, monkeypatch, capsys):
+    items = [
+        (_PNU_A, _ROW),                                   # 6칸 다 있음
+        (_PNU_B, dict(_ROW, lndcgrCodeNm="")),            # 지목만 빈 값
+        (_PNU_C, {}),                                     # 6칸 전부 빈 값
+    ]
+    code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, items)
+    assert code == 0
+    assert len(bodies) == 2                               # 키 묶음 둘 → POST 두 번
+    for body in bodies:
+        assert len({tuple(sorted(r)) for r in body}) == 1  # 한 배치 안 키가 같다
+        for r in body:
+            assert None not in r.values()                 # None 을 보내지 않는다
+            assert r["bjd_code"] == "B" + r["pnu"] and r["sigungu_code"] == "11110"
+    rows = {r["pnu"]: r for body in bodies for r in body}
+    assert _PNU_C not in rows                             # 빈 행은 안 보냄
+    assert "jimok" not in rows[_PNU_B]
+    expected_a = dict(lvl.build_parcel_update(_PNU_A, _ROW),
+                      bjd_code="B" + _PNU_A, sigungu_code="11110")
+    assert rows[_PNU_A] == expected_a                     # 다 있는 행은 수정 전과 같다
+    out = capsys.readouterr().out
+    assert "jimok 빈 칸(유지)" in out
+    assert lvl.STAT_NOTHING_TO_SEND in out
+    assert "parcel 갱신 완료: 2행" in out
+
+
+def test_main_dry_run_요약에도_빈_칸_건수가_보인다(tmp_path, monkeypatch, capsys):
+    items = [(_PNU_A, dict(_ROW, lndcgrCodeNm="")), (_PNU_B, dict(_ROW, lndcgrCodeNm="")),
+             (_PNU_C, dict(_ROW, stdrYear=""))]
+    code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, items, ["--dry-run"])
+    assert code == 0 and bodies == []
+    lines = capsys.readouterr().out.splitlines()
+    jimok = [ln for ln in lines if "jimok 빈 칸(유지)" in ln]
+    assert len(jimok) == 1 and jimok[0].split()[-1] == "2"
+    pair = [ln for ln in lines if lvl.STAT_PRICE_PAIR_BROKEN in ln]
+    assert len(pair) == 1 and pair[0].split()[-1] == "1"
+
+
+def test_main_보낼_칸이_하나도_없으면_1(tmp_path, monkeypatch, capsys):
+    """parcel 에는 있는데 전부 빈 값이면 '0건 = 이상 신호' 가드에 걸리되, 이유를 바로 말한다."""
+    code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, [(_PNU_A, {})])
+    assert code == 1 and bodies == []
+    assert "보낼 칸이 없습니다" in capsys.readouterr().out

@@ -83,12 +83,23 @@ def clean_text(value):
     return s or None
 
 
-def build_parcel_update(pnu, row):
-    """토지특성 1행 → parcel upsert용 dict.
+FILL_COLS = ("jimok", "use_zone", "road_contact", "land_price",
+             "land_price_year", "land_area_m2")
+# 지가와 그 기준연도는 한 쌍이다 — 한쪽만 보내면 옛 가격에 새 연도가(또는 그 반대가)
+# 붙는다. 둘 중 하나라도 비면 둘 다 보내지 않는다(DB 기존 쌍을 그대로 둔다).
+PRICE_PAIR = ("land_price", "land_price_year")
+STAT_NOTHING_TO_SEND = "보낼 칸 없음(안 보냄)"
+STAT_PRICE_PAIR_BROKEN = "지가·연도 한쪽만 있음(둘 다 유지)"
 
-    ⚠️ 키를 조건부로 빼지 않는다 — PostgREST 벌크 upsert는 배치 안에서 본 키들을
-    대상 컬럼으로 삼기 때문에, 어떤 행에서만 키를 생략하면 매핑이 어긋난다
-    (`load_sangkwon_snapshot.build_parcel_record`가 같은 이유로 값만 None으로 둔다).
+
+def build_parcel_update(pnu, row):
+    """토지특성 1행 → 6칸을 전부 담은 dict(값이 없으면 None).
+
+    ⚠️ 이 dict 를 그대로 보내지 않는다. None 을 그대로 upsert 하면 DB 에 있던 값
+    (다른 적재기가 채운 지목·지가 등)이 NULL 로 덮인다 — 보내기 전에 반드시
+    `drop_empty_cols` 로 빈 칸의 키를 빼고, `group_by_keys` 로 키 묶음이 같은 행끼리만
+    한 배치로 묶는다. PostgREST 벌크 upsert 는 배치 안에서 본 키들을 대상 컬럼으로
+    삼기 때문에, 한 배치 안에 키 묶음이 다른 행이 섞이면 매핑이 어긋난다.
 
     `bjd_code`·`sigungu_code`는 NOT NULL이라 upsert의 INSERT 경로에 필요하다.
     PNU에서 자르지 않고 **DB의 기존 값을 그대로 되돌려 넣는다**(호출부가 채운다) —
@@ -103,6 +114,30 @@ def build_parcel_update(pnu, row):
         "land_price_year": to_int(row.get("stdrYear")),
         "land_area_m2": to_float(row.get("lndpclAr")),
     }
+
+
+def drop_empty_cols(rec):
+    """6칸 중 값이 없는 칸의 키를 뺀 새 dict 와 뺀 칸 목록을 돌려준다.
+
+    0·0.0 은 값이다(`is None` 으로만 판정). 지가·기준연도는 한 쌍이라 한쪽만 비어도
+    둘 다 뺀다. 6칸이 아닌 키(pnu·bjd_code·sigungu_code)는 건드리지 않는다.
+    """
+    dropped = [c for c in FILL_COLS if rec.get(c) is None]
+    if any(c in dropped for c in PRICE_PAIR):
+        dropped = [c for c in FILL_COLS if c in dropped or c in PRICE_PAIR]
+    out = {k: v for k, v in rec.items() if k not in dropped}
+    return out, dropped
+
+
+def group_by_keys(rows):
+    """키 묶음이 같은 행끼리 모은다 — 한 배치 안의 모든 행이 같은 키를 갖게 한다.
+
+    처음 나온 순서를 지킨다(같은 입력이면 같은 배치 순서).
+    """
+    groups = {}
+    for r in rows:
+        groups.setdefault(tuple(sorted(r)), []).append(r)
+    return list(groups.values())
 
 
 def read_raw_records(path, counter=None):
@@ -310,18 +345,30 @@ def main(argv=None):
 
     updates = []
     stats = Counter()
+    matched = 0
     for pnu, row in sorted(best.items()):
         if pnu not in existing:
             stats["parcel에 없는 PNU(건너뜀)"] += 1
             continue
-        rec = build_parcel_update(pnu, row)
+        matched += 1
+        full = build_parcel_update(pnu, row)
+        rec, dropped = drop_empty_cols(full)
+        for col in dropped:
+            stats["{} 빈 칸(유지)".format(col)] += 1
+        if (full["land_price"] is None) != (full["land_price_year"] is None):
+            stats[STAT_PRICE_PAIR_BROKEN] += 1
+        if len(dropped) == len(FILL_COLS):
+            # 보낼 칸이 하나도 없다 — pnu·bjd·sigungu 만 보내 봐야 바뀌는 것이 없다.
+            stats[STAT_NOTHING_TO_SEND] += 1
+            continue
         bjd, sgg = existing[pnu]
         rec["bjd_code"] = bjd
         rec["sigungu_code"] = sgg
         updates.append(rec)
         for col in ("road_contact", "land_price", "use_zone", "jimok", "land_area_m2"):
-            if rec[col] is not None:
+            if col in rec:
                 stats["{} 채움".format(col)] += 1
+    groups = group_by_keys(updates)
 
     print("=" * 78)
     print("브이월드 토지특성 적재 {}".format("— dry-run (DB 쓰기 0)" if args.dry_run else ""))
@@ -332,15 +379,15 @@ def main(argv=None):
         print("  ⚠️ 깨진 줄      {:,} (건너뜀)".format(broken))
     print("  필지 수(중복 접은 뒤) {:,}".format(len(best)))
     print("  갱신 대상       {:,}".format(len(updates)))
+    print("  키 묶음(배치 갈래) {:,}".format(len(groups)))
     for k in sorted(stats):
         print("    {:<28} {:>7,}".format(k, stats[k]))
     if updates:
         s = updates[0]
         print("")
         print("  [ 표본 1건 ] {}".format(s["pnu"]))
-        for col in ("jimok", "use_zone", "road_contact", "land_price",
-                    "land_price_year", "land_area_m2"):
-            print("    {:<16} {}".format(col, s[col]))
+        for col in FILL_COLS:
+            print("    {:<16} {}".format(col, s[col] if col in s else "(빈 칸 — 기존 값 유지)"))
     print("=" * 78)
 
     if args.dry_run:
@@ -360,13 +407,20 @@ def main(argv=None):
         if not best:
             print("  raw 파일에서 읽어낸 필지가 없습니다: {}".format(path))
             print("  → 수집(collect_vworld_land.py)이 실제로 받아 왔는지 먼저 확인하세요.")
+        elif matched:
+            print("  parcel 에 있는 필지 {:,}개가 모두 보낼 칸이 없습니다(브이월드가 빈 값만 줌)."
+                  .format(matched))
+            print("  → raw 원자료의 칸 이름·값이 바뀌지 않았는지 먼저 확인하세요.")
         else:
             print("  raw 에는 필지 {:,}개가 있는데 그중 parcel 에 있는 것이 하나도 없습니다."
                   .format(len(best)))
             print("  → [A] 전국 시드(load_sangkwon_snapshot.py)가 먼저 실행돼야 합니다"
                   " (docs/decisions/0005 실행 순서 참조).")
         return 1
-    sent = upsert_batch(base_url, headers, "parcel", updates)
+    # 키 묶음마다 따로 보낸다 — 한 배치 안의 모든 행이 같은 키를 갖는다.
+    sent = 0
+    for rows in groups:
+        sent += upsert_batch(base_url, headers, "parcel", rows)
     print("parcel 갱신 완료: {:,}행".format(sent))
     return 0
 
