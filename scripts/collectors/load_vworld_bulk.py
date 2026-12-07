@@ -47,6 +47,7 @@ for _p in (_SCRIPTS_DIR, _COLLECTORS_DIR):
 from check_data_quality import PNU_RE, raise_field_size_limit  # noqa: E402
 from load_vworld_land import (  # noqa: E402
     PRICE_PAIR,
+    STAT_NOTHING_PAIR_ONLY,
     STAT_NOTHING_TO_SEND,
     STAT_PRICE_PAIR_BROKEN,
     clean_text,
@@ -57,6 +58,7 @@ from load_vworld_land import (  # noqa: E402
     to_float,
     to_int,
     upsert_batch,
+    year_missing_warning,
 )
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(_COLLECTORS_DIR))
@@ -154,7 +156,10 @@ def scan_zip_file(zip_path, existing, encoding=CSV_ENCODING):
       rows     list(보낼 행)  — updates 에서 빈 칸의 키를 뺀 것. 보낼 칸이 하나도
                없는 필지는 빠진다(empty 에 센다)
       filled   Counter(parcel 컬럼 -> 보낼 행에 값이 들어간 건수)
-      empty    Counter("<칸> 빈 칸(유지)" / 지가·연도 한쪽만 / 보낼 칸 없음 -> 건수)
+      empty    Counter("<칸> 빈 칸(유지)" / 지가·연도 한쪽만 / 보낼 칸 없음 /
+               보낼 칸 없음 중 지가·연도 한쪽만 -> 건수)
+      years    Counter(year_seen = 기준연도가 있는 필지 / price_without_year = 지가는
+               있는데 기준연도가 빈 필지) — 연도 칸이 통째로 빈 회차를 경고하는 데 쓴다
     """
     name = os.path.basename(zip_path)
     stats = Counter()
@@ -203,15 +208,23 @@ def scan_zip_file(zip_path, existing, encoding=CSV_ENCODING):
     rows = []
     filled = Counter()
     empty = Counter()
+    years = Counter()
     for rec in updates.values():
         out, dropped = drop_empty_cols(rec)
         for col in dropped:
             empty["{} 빈 칸(유지)".format(col)] += 1
-        if (rec[PRICE_PAIR[0]] is None) != (rec[PRICE_PAIR[1]] is None):
+        if rec[PRICE_PAIR[1]] is not None:
+            years["year_seen"] += 1
+        elif rec[PRICE_PAIR[0]] is not None:
+            years["price_without_year"] += 1
+        pair_broken = (rec[PRICE_PAIR[0]] is None) != (rec[PRICE_PAIR[1]] is None)
+        if pair_broken:
             empty[STAT_PRICE_PAIR_BROKEN] += 1
         if len(dropped) == len(FILLABLE_COLS):
             # 보낼 칸이 하나도 없다 — pnu·bjd·sigungu 만 보내 봐야 바뀌는 것이 없다.
             empty[STAT_NOTHING_TO_SEND] += 1
+            if pair_broken:
+                empty[STAT_NOTHING_PAIR_ONLY] += 1
             continue
         rows.append(out)
         for col in FILLABLE_COLS:
@@ -219,7 +232,7 @@ def scan_zip_file(zip_path, existing, encoding=CSV_ENCODING):
                 filled[col] += 1
 
     return {"file": name, "stats": stats, "updates": updates, "rows": rows,
-            "filled": filled, "empty": empty}
+            "filled": filled, "empty": empty, "years": years}
 
 
 # ── 메인 ─────────────────────────────────────────────────────────────────────
@@ -246,7 +259,7 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
-def print_report(args, raw_dir, zips, totals, filled, empty, sample, sent):
+def print_report(args, raw_dir, zips, totals, filled, empty, sample, sent, warning=None):
     print("=" * 78)
     print("브이월드 전국 토지특성 일괄 적재 {}".format(
         "— dry-run (DB 쓰기 0)" if args.dry_run else ""))
@@ -260,13 +273,17 @@ def print_report(args, raw_dir, zips, totals, filled, empty, sample, sent):
         print("  ⚠️ 칸 수 불일치  {:,} (건너뜀)".format(totals["col_mismatch"]))
     if totals["dup_in_file"]:
         print("  ⚠️ 파일 내 중복 PNU {:,} (마지막 행이 이김)".format(totals["dup_in_file"]))
-    print("  갱신 대상       {:,}".format(totals["matched"]))
+    # 「parcel 과 맞은 필지」= 매칭 수(보낼 칸이 없는 필지도 든다) · 「보낸(보낼) 행」= 실제로
+    # 보내는 행 수(형제 load_vworld_land 의 「갱신 대상」과 같은 뜻).
+    print("  parcel 과 맞은 필지 {:,}".format(totals["matched"]))
     print("  보낸(보낼) 행   {:,}".format(totals["to_send"]))
     print("  키 묶음(배치 갈래) {:,} (파일마다 센 합)".format(totals["groups"]))
     for col in FILLABLE_COLS:
         print("    {:<18} 채움 {:>9,}".format(col, filled[col]))
     for k in sorted(empty):
         print("    {:<28} {:>7,}".format(k, empty[k]))
+    if warning:
+        print("  " + warning)
     if sample:
         print("")
         print("  [ 표본 1건 ] {}".format(sample["pnu"]))
@@ -309,7 +326,7 @@ def main(argv=None):
 
     raise_field_size_limit()
 
-    # dry-run 이어도 parcel 목록은 읽어야 한다 — "갱신 대상"이 곧 parcel 보유 여부다.
+    # dry-run 이어도 parcel 목록은 읽어야 한다 — "parcel 과 맞은 필지"가 곧 parcel 보유 여부다.
     # (읽기만 한다. 쓰기는 --dry-run 이 아닐 때만.)
     base_url, sb_key = get_supabase_config()
     headers = {"apikey": sb_key, "Authorization": "Bearer {}".format(sb_key)}
@@ -320,6 +337,7 @@ def main(argv=None):
     totals = Counter()
     filled = Counter()
     empty = Counter()
+    years = Counter()
     sample = None
     sent = 0
 
@@ -332,10 +350,12 @@ def main(argv=None):
         totals["to_send"] += len(result["rows"])
         filled.update(result["filled"])
         empty.update(result["empty"])
+        years.update(result["years"])
         print("  {:<28} {:>10,}행  매칭 {:>8,}  특수지번 {:>6,}  미보유 {:>10,}".format(
             result["file"], stats["rows"], matched,
             stats["invalid_pnu"], stats["not_in_parcel"]), flush=True)
 
+        # 표본은 보낼 행이 있는 **첫 zip** 의 첫 행이다(뒤 zip 이 덮지 않는다).
         if sample is None and result["rows"]:
             sample = result["rows"][0]
         # 키 묶음마다 따로 보낸다 — 한 배치 안의 모든 행이 같은 키를 갖는다.
@@ -343,12 +363,14 @@ def main(argv=None):
         totals["groups"] += len(groups)
         if not args.dry_run:
             # 파일 1개 몫만 보내고 버퍼를 비운다(전국 시드 후 메모리 폭주 방지).
-            for rows in groups:
-                sent += upsert_batch(base_url, headers, "parcel", rows)
+            for k, rows in enumerate(groups, 1):
+                sent += upsert_batch(base_url, headers, "parcel", rows,
+                                     label="{} 묶음 {}/{}".format(result["file"], k, len(groups)))
 
-    print_report(args, raw_dir, zips, totals, filled, empty, sample, sent)
+    warning = year_missing_warning(years["year_seen"], years["price_without_year"])
+    print_report(args, raw_dir, zips, totals, filled, empty, sample, sent, warning=warning)
 
-    # 실적재 모드(dry-run 아님)인데 갱신 대상이 0건이면 조용히 성공하지 않는다.
+    # 실적재 모드(dry-run 아님)인데 parcel 과 맞은 필지가 0건이면 조용히 성공하지 않는다.
     # [A] 전국 시드(load_sangkwon_snapshot.py) 전에 실수로 이 스크립트를 먼저
     # 돌리면 parcel에 PNU가 하나도 없어 전량이 "미보유"로 세어지고 exit 0으로
     # 끝난다 — 다음 사람이 원인을 모른 채 "성공했는데 왜 안 채워졌지" 헤맨다
@@ -356,17 +378,19 @@ def main(argv=None):
     # "적재할 행이 없습니다" 가드와 같은 취지).
     if not args.dry_run and not totals["matched"]:
         print("")
-        print("[에러] 갱신 대상이 0건입니다 — parcel에 이 CSV들의 PNU가 하나도 없습니다.")
+        print("[에러] parcel 과 맞은 필지가 0건입니다 — parcel에 이 CSV들의 PNU가 하나도 없습니다.")
         print("  [A] 전국 시드(load_sangkwon_snapshot.py)가 먼저 실행돼야 합니다"
               " (docs/decisions/0005 실행 순서 참조).")
         return 1
     # parcel 에는 있는데 전부 빈 값이라 보낸 행이 0 — 이것도 조용히 성공하지 않는다
     # (형제 load_vworld_land.main 과 같은 규약).
     if not args.dry_run and not totals["to_send"]:
+        pair_only = empty[STAT_NOTHING_PAIR_ONLY]
         print("")
-        print("[에러] 갱신 대상이 0건입니다.")
-        print("  parcel 에 있는 필지 {:,}개가 모두 보낼 칸이 없습니다(CSV 가 빈 값만 줌)."
-              .format(totals["matched"]))
+        print("[에러] 보낼 값이 있는 필지가 0건입니다.")
+        print("  parcel 에 있는 필지 {:,}개가 모두 보낼 칸이 없습니다.".format(totals["matched"]))
+        print("    CSV 가 빈 값만 줌 {:,}개 · 지가·연도 한쪽만 있어 쌍 규칙으로 뺌 {:,}개"
+              .format(totals["matched"] - pair_only, pair_only))
         print("  → CSV 의 칸 이름·값이 바뀌지 않았는지 먼저 확인하세요.")
         return 1
 

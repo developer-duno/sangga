@@ -90,6 +90,22 @@ FILL_COLS = ("jimok", "use_zone", "road_contact", "land_price",
 PRICE_PAIR = ("land_price", "land_price_year")
 STAT_NOTHING_TO_SEND = "보낼 칸 없음(안 보냄)"
 STAT_PRICE_PAIR_BROKEN = "지가·연도 한쪽만 있음(둘 다 유지)"
+# 「보낼 칸 없음」 중 지가·연도 한쪽만 있어 쌍 규칙으로 빠진 필지 — 원자료가 빈 값만 준
+# 필지와 섞어 세면 「브이월드가 빈 값만 줬다」로 잘못 읽힌다.
+STAT_NOTHING_PAIR_ONLY = "보낼 칸 없음 중 지가·연도 한쪽만"
+
+
+def year_missing_warning(year_seen, price_without_year):
+    """한 회차에서 기준연도가 **모든 필지에서** 빈 값이고 지가는 있는 필지가 있으면 경고 한 줄.
+
+    쌍 규칙 때문에 그 지가는 전부 안 보내져 옛 값으로 남는다 — 종료코드는 0 이라 요약에서만
+    보인다. 일부 필지만 연도가 비는 것은 흔한 일이라 경고하지 않는다(None 을 돌려준다).
+    """
+    if year_seen or not price_without_year:
+        return None
+    return ("⚠️ 기준연도 칸이 모든 필지에서 빈 값입니다 — 지가 {:,}건을 쌍 규칙으로 보내지 않았습니다"
+            "(기존 지가 유지). 원자료의 연도 칸 이름·값이 바뀌지 않았는지 확인하세요."
+            .format(price_without_year))
 
 
 def build_parcel_update(pnu, row):
@@ -208,12 +224,18 @@ def get_supabase_config():
 
 def _post_batch_with_retry(base_url, table, headers, data, batch_no, total_batches,
                            retry_count=RETRY_COUNT, backoff_base=RETRY_BACKOFF_BASE_SEC,
-                           sleep=time.sleep):
+                           sleep=time.sleep, label=None):
     """배치 하나를 전송한다. 네트워크 오류·5xx는 지수 백오프로 재시도(최대
     retry_count회 시도), 4xx는 즉시 실패시킨다 — 요청 자체가 잘못된 것이라
     반복해도 같은 결과이기 때문이다(collect_building_ledger.py의 fetch_page와
     같은 구분).
+
+    `label`(예: "묶음 2/3")은 재시도·실패 글의 배치 번호 앞에 붙는다 — 키 묶음마다
+    배치 번호가 1부터 다시 매겨지므로, 없으면 어느 묶음이 실패했는지 모른다.
     """
+    where = "배치 {}/{}".format(batch_no, total_batches)
+    if label:
+        where = "{} · {}".format(label, where)
     last_err = None
     for attempt in range(1, retry_count + 1):
         try:
@@ -227,25 +249,27 @@ def _post_batch_with_retry(base_url, table, headers, data, batch_no, total_batch
             if r.status_code >= 500:
                 last_err = "HTTP {}: {}".format(r.status_code, r.text[:300])
             elif r.status_code >= 300:
-                raise RuntimeError("{} 저장 실패 (HTTP {}): {}".format(
-                    table, r.status_code, r.text[:300]))
+                raise RuntimeError("{} {} 저장 실패 (HTTP {}): {}".format(
+                    table, where, r.status_code, r.text[:300]))
             else:
                 return r
         if attempt < retry_count:
             wait = backoff_base ** attempt
-            print("  [{}] 배치 {}/{} 전송 실패(시도 {}/{}) — {}초 뒤 재시도: {}".format(
-                table, batch_no, total_batches, attempt, retry_count, wait, last_err),
+            print("  [{}] {} 전송 실패(시도 {}/{}) — {}초 뒤 재시도: {}".format(
+                table, where, attempt, retry_count, wait, last_err),
                 flush=True)
             sleep(wait)
-    raise RuntimeError("{} 배치 {}/{} 저장 실패 — 재시도 {}회 소진: {}".format(
-        table, batch_no, total_batches, retry_count, last_err))
+    raise RuntimeError("{} {} 저장 실패 — 재시도 {}회 소진: {}".format(
+        table, where, retry_count, last_err))
 
 
-def upsert_batch(base_url, headers, table, rows, batch_size=BATCH_SIZE, sleep=time.sleep):
+def upsert_batch(base_url, headers, table, rows, batch_size=BATCH_SIZE, sleep=time.sleep,
+                 label=None):
     """rows를 batch_size 단위로 table에 upsert. 실제로 보낸 행 수를 돌려준다.
 
     배치 전송은 _post_batch_with_retry가 재시도한다(네트워크 오류·5xx만 — 4xx는
     즉시 실패). `sleep`은 테스트에서 실제로 기다리지 않도록 주입할 수 있다.
+    `label` 은 재시도·실패 글에 붙일 묶음 이름(예: "묶음 2/3") — 없으면 배치 번호만.
     """
     sent = 0
     total_batches = (len(rows) + batch_size - 1) // batch_size
@@ -259,6 +283,7 @@ def upsert_batch(base_url, headers, table, rows, batch_size=BATCH_SIZE, sleep=ti
         data = json.dumps(part, ensure_ascii=False).encode("utf-8")
         _post_batch_with_retry(
             base_url, table, req_headers, data, batch_no, total_batches, sleep=sleep,
+            label=label,
         )
         sent += len(part)
     return sent
@@ -346,6 +371,8 @@ def main(argv=None):
     updates = []
     stats = Counter()
     matched = 0
+    year_seen = 0
+    price_without_year = 0
     for pnu, row in sorted(best.items()):
         if pnu not in existing:
             stats["parcel에 없는 PNU(건너뜀)"] += 1
@@ -355,11 +382,18 @@ def main(argv=None):
         rec, dropped = drop_empty_cols(full)
         for col in dropped:
             stats["{} 빈 칸(유지)".format(col)] += 1
-        if (full["land_price"] is None) != (full["land_price_year"] is None):
+        if full["land_price_year"] is not None:
+            year_seen += 1
+        elif full["land_price"] is not None:
+            price_without_year += 1
+        pair_broken = (full["land_price"] is None) != (full["land_price_year"] is None)
+        if pair_broken:
             stats[STAT_PRICE_PAIR_BROKEN] += 1
         if len(dropped) == len(FILL_COLS):
             # 보낼 칸이 하나도 없다 — pnu·bjd·sigungu 만 보내 봐야 바뀌는 것이 없다.
             stats[STAT_NOTHING_TO_SEND] += 1
+            if pair_broken:
+                stats[STAT_NOTHING_PAIR_ONLY] += 1
             continue
         bjd, sgg = existing[pnu]
         rec["bjd_code"] = bjd
@@ -382,6 +416,9 @@ def main(argv=None):
     print("  키 묶음(배치 갈래) {:,}".format(len(groups)))
     for k in sorted(stats):
         print("    {:<28} {:>7,}".format(k, stats[k]))
+    warning = year_missing_warning(year_seen, price_without_year)
+    if warning:
+        print("  " + warning)
     if updates:
         s = updates[0]
         print("")
@@ -408,8 +445,10 @@ def main(argv=None):
             print("  raw 파일에서 읽어낸 필지가 없습니다: {}".format(path))
             print("  → 수집(collect_vworld_land.py)이 실제로 받아 왔는지 먼저 확인하세요.")
         elif matched:
-            print("  parcel 에 있는 필지 {:,}개가 모두 보낼 칸이 없습니다(브이월드가 빈 값만 줌)."
-                  .format(matched))
+            pair_only = stats[STAT_NOTHING_PAIR_ONLY]
+            print("  parcel 에 있는 필지 {:,}개가 모두 보낼 칸이 없습니다.".format(matched))
+            print("    브이월드가 빈 값만 줌 {:,}개 · 지가·연도 한쪽만 있어 쌍 규칙으로 뺌 {:,}개"
+                  .format(matched - pair_only, pair_only))
             print("  → raw 원자료의 칸 이름·값이 바뀌지 않았는지 먼저 확인하세요.")
         else:
             print("  raw 에는 필지 {:,}개가 있는데 그중 parcel 에 있는 것이 하나도 없습니다."
@@ -419,8 +458,9 @@ def main(argv=None):
         return 1
     # 키 묶음마다 따로 보낸다 — 한 배치 안의 모든 행이 같은 키를 갖는다.
     sent = 0
-    for rows in groups:
-        sent += upsert_batch(base_url, headers, "parcel", rows)
+    for k, rows in enumerate(groups, 1):
+        sent += upsert_batch(base_url, headers, "parcel", rows,
+                             label="묶음 {}/{}".format(k, len(groups)))
     print("parcel 갱신 완료: {:,}행".format(sent))
     return 0
 

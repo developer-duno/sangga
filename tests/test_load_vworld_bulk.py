@@ -11,6 +11,8 @@ scripts/collectors/load_vworld_bulk.py 단위 테스트
   5. main()                 — dry-run 은 upsert 를 한 번도 부르지 않는다
   6. 빈 칸은 보내지 않는다  — 보낼 행에서 빈 칸 키 빼기 / 키 묶음별 POST /
                                보낼 칸 없는 행은 세기만 (load_vworld_land 와 같은 규칙)
+  7. 검사 후속              — 쌍 깨짐으로 0칸 / 연도 칸 통째 빈 값 경고 /
+                               실패 글의 파일·묶음 번호 / 표본은 첫 zip
 
 conftest.py를 새로 만들지 않기 위해 sys.path 조작은 이 파일 안에서만 한다.
 """
@@ -124,9 +126,10 @@ def test_build_parcel_update_매핑():
     assert rec["land_area_m2"] == pytest.approx(15622.1)
 
 
-def test_build_parcel_update_빈_값이어도_키는_남긴다():
-    """build_parcel_update 는 6칸을 전부 담는다(빈 값은 None). 빈 칸의 키를 빼는 일은
-    scan_zip_file 이 drop_empty_cols 로 한다 — 아래 6절 시험."""
+def test_build_parcel_update_중간값_updates_에는_빈_칸_키도_남는다():
+    """build_parcel_update 는 6칸을 전부 담는다(빈 값은 None) — 중간값(updates) 이야기다.
+    보내는 행(rows)에서 빈 칸의 키를 빼는 일은 scan_zip_file 이 drop_empty_cols 로 한다
+    — 아래 6절 시험."""
     idx = target.build_col_index(HEADER, "t.zip")
     row = make_row(지목명="", 용도지역명1="", 도로접면="", 공시지가="", 기준연도="", 토지면적="")
     rec = target.build_parcel_update("1111010100100010000", row, idx)
@@ -256,7 +259,7 @@ def _patch_supabase(monkeypatch, upsert_calls):
     monkeypatch.setattr(target, "get_supabase_config", lambda: ("https://x.supabase.co", "k"))
     monkeypatch.setattr(target, "fetch_existing_parcels", lambda base_url, headers: dict(EXISTING))
 
-    def fake_upsert(base_url, headers, table, rows, batch_size=500):
+    def fake_upsert(base_url, headers, table, rows, batch_size=500, **kw):
         upsert_calls.append((table, len(rows)))
         return len(rows)
 
@@ -450,6 +453,9 @@ def test_main_보낸_본문_빈_칸_없음_배치_안_키_동일_파일_흐름(t
     assert len(nothing) == 1 and nothing[0].split()[-1] == "1"
     assert "parcel 갱신 완료: 4행" in lines              # 보낸 본문 합계(1+2+1) = 요약 숫자
     assert sum(len(b) for b in bodies) == 4
+    matched = [ln for ln in lines if "parcel 과 맞은 필지" in ln]
+    assert len(matched) == 1 and matched[0].split()[-1] == "5"  # 매칭 수(보낼 칸 없는 C 포함)
+    assert not any("갱신 대상" in ln for ln in lines)     # 두 뜻으로 쓰이던 말은 bulk 에서 뺐다
 
 
 def test_main_dry_run_요약에도_빈_칸_건수가_보인다(tmp_path, monkeypatch, capsys):
@@ -471,4 +477,88 @@ def test_main_보낼_칸이_하나도_없으면_1(tmp_path, monkeypatch, capsys)
     files = [("AL_D195_11_20260519.zip", [make_row(**_ALL_EMPTY)])]
     code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, files, EXISTING)
     assert code == 1 and bodies == []
-    assert "보낼 칸이 없습니다" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "보낼 칸이 없습니다" in out
+    # 「갱신 완료: 0행」 바로 뒤에 「갱신 대상이 0건」이 오던 모순 대신, 보낼 값이 없다고 말한다
+    assert "[에러] 보낼 값이 있는 필지가 0건입니다." in out
+    assert "갱신 대상" not in out
+
+
+# ── 7. 검사 🟡 후속 (2u 세션 549 · #411) ───────────────────────────────────────
+
+
+def test_scan_zip_file_쌍이_깨져_남은_칸이_0인_행은_안_보내고_센다(tmp_path):
+    """지가만 있고 기준연도·나머지 칸이 빈 행 — 쌍 규칙으로 지가도 빠져 보낼 칸이 0 이 된다.
+    pnu·bjd·sigungu 만 든 행을 보내지 않고, 쌍 때문에 빠진 것으로 따로 센다."""
+    row = make_row(고유번호=_PNU_C, **dict(_ALL_EMPTY, 공시지가="5432000"))
+    path = make_zip(tmp_path, "AL_D195_11_20260519.zip", [make_row(), row])
+    res = target.scan_zip_file(path, _existing(_PNU_A, _PNU_C))
+    assert [r["pnu"] for r in res["rows"]] == [_PNU_A]
+    assert res["empty"][lvl.STAT_NOTHING_TO_SEND] == 1
+    assert res["empty"][lvl.STAT_NOTHING_PAIR_ONLY] == 1
+    assert res["empty"][lvl.STAT_PRICE_PAIR_BROKEN] == 1
+
+
+_YEAR_WARN = "기준연도 칸이 모든 필지에서 빈 값"
+
+
+@pytest.mark.parametrize("second_year,expect_warn", [("", True), ("2026", False)])
+def test_main_기준연도가_모든_zip_에서_비면만_경고(tmp_path, monkeypatch, capsys,
+                                                 second_year, expect_warn):
+    """연도 칸이 통째로 비면 쌍 규칙으로 지가가 전부 안 보내져 옛 값으로 남는다 — 요약에
+    경고 한 줄(종료코드는 그대로 0). 한 zip 이라도 연도가 있으면 경고하지 않는다."""
+    files = [("AL_D195_11_20260519.zip", [make_row(고유번호=_PNU_A, 기준연도="")]),
+             ("AL_D195_41_20260519.zip", [make_row(고유번호=_PNU_D, 기준연도=second_year)])]
+    code, _ = _run_main_capture_posts(tmp_path, monkeypatch, files, _existing(_PNU_A, _PNU_D))
+    assert code == 0
+    assert (_YEAR_WARN in capsys.readouterr().out) is expect_warn
+
+
+def test_main_실패_글에_파일과_묶음_번호가_있다(tmp_path, monkeypatch):
+    """키 묶음마다 배치 번호가 1부터 다시 매겨지므로, 실패 글에 파일·묶음 번호가 같이 있어야
+    어느 묶음이 실패했는지 안다."""
+    make_zip(tmp_path, "AL_D195_11_20260519.zip",
+             [make_row(고유번호=_PNU_A), make_row(고유번호=_PNU_B, 지목명="")])
+    monkeypatch.setattr(target, "get_supabase_config", lambda: ("https://x.supabase.co", "k"))
+    monkeypatch.setattr(target, "fetch_existing_parcels",
+                        lambda base_url, headers: _existing(_PNU_A, _PNU_B))
+    codes = [201, 400]                                     # 첫 묶음은 성공, 둘째 묶음은 4xx
+
+    def fake_post(url, headers=None, data=None, timeout=None):
+        class _R:
+            status_code = codes.pop(0)
+            text = "bad"
+        return _R()
+
+    monkeypatch.setattr(lvl.requests, "post", fake_post)
+    with pytest.raises(RuntimeError, match="AL_D195_11_20260519.zip 묶음 2/2 · 배치 1/1"):
+        target.main(["--raw-dir", str(tmp_path)])
+
+
+def test_main_표본은_첫_zip_의_첫_행이다(tmp_path, monkeypatch, capsys):
+    """표본은 보낼 행이 있는 첫 zip 기준이다 — 뒤 zip 이 덮지 않는다(지금 동작 고정)."""
+    files = [("AL_D195_11_20260519.zip", [make_row(고유번호=_PNU_A, 지목명="")]),
+             ("AL_D195_41_20260519.zip", [make_row(고유번호=_PNU_D)])]
+    _run_main_capture_posts(tmp_path, monkeypatch, files, _existing(_PNU_A, _PNU_D), ["--dry-run"])
+    lines = capsys.readouterr().out.splitlines()
+    sample = [ln for ln in lines if "[ 표본 1건 ]" in ln]
+    assert len(sample) == 1 and sample[0].split()[-1] == _PNU_A
+
+
+def test_main_지가와_연도가_다_비면_연도_경고는_없다(tmp_path, monkeypatch, capsys):
+    """지가까지 비면 쌍 규칙으로 잃는 지가가 없다 — 연도 칸 경고 대상이 아니다."""
+    files = [("AL_D195_11_20260519.zip", [make_row(고유번호=_PNU_A, 공시지가="", 기준연도="")]),
+             ("AL_D195_41_20260519.zip", [make_row(고유번호=_PNU_D, 공시지가="", 기준연도="")])]
+    code, _ = _run_main_capture_posts(tmp_path, monkeypatch, files, _existing(_PNU_A, _PNU_D))
+    assert code == 0
+    assert _YEAR_WARN not in capsys.readouterr().out
+
+
+def test_main_연도_경고는_회차_전체로_판정한다(tmp_path, monkeypatch, capsys):
+    """첫 zip 에만 연도가 있고 끝 zip 은 지가만 있어도, 회차 전체로는 연도가 있으니 경고 없음
+    (끝 zip 만 보고 판정하면 경고가 잘못 뜬다)."""
+    files = [("AL_D195_11_20260519.zip", [make_row(고유번호=_PNU_A)]),
+             ("AL_D195_41_20260519.zip", [make_row(고유번호=_PNU_D, 기준연도="")])]
+    code, _ = _run_main_capture_posts(tmp_path, monkeypatch, files, _existing(_PNU_A, _PNU_D))
+    assert code == 0
+    assert _YEAR_WARN not in capsys.readouterr().out
