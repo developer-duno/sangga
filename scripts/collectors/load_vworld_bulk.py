@@ -152,9 +152,10 @@ def scan_zip_file(zip_path, existing, encoding=CSV_ENCODING):
     반환 dict:
       file     파일명
       stats    Counter(rows / col_mismatch / invalid_pnu / not_in_parcel / dup_in_file)
-      updates  dict(pnu -> 6칸 전부 담은 rec, 빈 값은 None)  — parcel 에 있는 필지만
-      rows     list(보낼 행)  — updates 에서 빈 칸의 키를 뺀 것. 보낼 칸이 하나도
-               없는 필지는 빠진다(empty 에 센다)
+      matched  int  — parcel 에 있는 필지 수(파일 안 중복 PNU 는 하나로 · 보낼 칸이 없는
+               필지도 든다)
+      rows     list(보낼 행)  — 6칸 전부 담은 rec(빈 값은 None)에서 빈 칸의 키를 뺀 것.
+               보낼 칸이 하나도 없는 필지는 빠진다(empty 에 센다)
       filled   Counter(parcel 컬럼 -> 보낼 행에 값이 들어간 건수)
       empty    Counter("<칸> 빈 칸(유지)" / 지가·연도 한쪽만 / 보낼 칸 없음 /
                보낼 칸 없음 중 지가·연도 한쪽만 -> 건수)
@@ -205,11 +206,16 @@ def scan_zip_file(zip_path, existing, encoding=CSV_ENCODING):
                 rec["sigungu_code"] = sigungu_code
                 updates[pnu] = rec
 
+    # 6칸 전부 담은 rec(updates)와 보낼 행(rows)을 둘 다 끝까지 들고 있으면 큰 시도 파일에서
+    # dict 가 두 벌이 된다 — 옮기는 즉시 updates 에서 꺼내 놓는다(넣은 순서 그대로라 보낼 행의
+    # 순서·내용은 같다). 밖에는 rows 한 목록과 매칭 수(matched)만 돌려준다.
+    matched = len(updates)
     rows = []
     filled = Counter()
     empty = Counter()
     years = Counter()
-    for rec in updates.values():
+    for pnu in list(updates):
+        rec = updates.pop(pnu)
         out, dropped = drop_empty_cols(rec)
         for col in dropped:
             empty["{} 빈 칸(유지)".format(col)] += 1
@@ -231,7 +237,7 @@ def scan_zip_file(zip_path, existing, encoding=CSV_ENCODING):
             if col in out:
                 filled[col] += 1
 
-    return {"file": name, "stats": stats, "updates": updates, "rows": rows,
+    return {"file": name, "stats": stats, "matched": matched, "rows": rows,
             "filled": filled, "empty": empty, "years": years}
 
 
@@ -344,7 +350,7 @@ def main(argv=None):
     for path in zips:
         result = scan_zip_file(path, existing)
         stats = result["stats"]
-        matched = len(result["updates"])
+        matched = result["matched"]
         totals.update(stats)
         totals["matched"] += matched
         totals["to_send"] += len(result["rows"])
