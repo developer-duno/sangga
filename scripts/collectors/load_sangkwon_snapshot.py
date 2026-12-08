@@ -341,10 +341,12 @@ def build_col_index(header, filename):
 def build_parcel_record(row, idx):
     """행 하나에서 parcel 테이블 upsert용 dict를 만든다. PNU는 호출부에서 유효성 확인.
 
-    lat/lng/geom은 값이 없어도 키 자체는 항상 유지하고 값만 None으로 둔다 — 배치
-    안의 다른 행이 그 키를 갖고 있으면 PostgREST 벌크 insert는 배치 전체에서
-    본 키 컬럼을 대상으로 삼으므로, 이 행에서만 키를 통째로 생략하면 예기치
-    않은 매핑이 생길 수 있다.
+    lat/lng/geom·road_addr 는 값이 없어도 키는 남기고 값만 None 으로 둔다(중간값).
+    ⚠️ 이 dict 를 그대로 보내지 않는다. parcel 은 merge-duplicates 라 None 을 보내면 DB 에
+    있던 주소·좌표(이전 분기가 채운 값)가 NULL 로 덮인다 — 보내기 전에 `drop_empty_location`
+    으로 빈 칸의 키를 빼고, `group_by_keys` 로 키 묶음이 같은 행끼리만 한 배치로 보낸다
+    (PostgREST 벌크 upsert 는 배치 안에서 본 키들을 대상 컬럼으로 삼기 때문에, 한 배치 안에
+    키 묶음이 다른 행이 섞이면 매핑이 어긋난다 — load_vworld_land 와 같은 규칙).
     """
     pnu = row[idx["지번코드"]].strip()
     rec = {
@@ -366,6 +368,35 @@ def build_parcel_record(row, idx):
         if (lat is not None and lng is not None) else None
     )
     return rec
+
+
+# 좌표 세 칸은 한 묶음이다 — 위도·경도 중 하나라도 비면 셋 다 보내지 않는다(DB 기존 좌표를
+# 그대로 둔다). 한쪽만 보내면 옛 위도에 새 경도가 붙거나 geom 만 지워진다.
+LOCATION_COLS = ("lat", "lng", "geom")
+
+
+def drop_empty_location(rec):
+    """parcel 행에서 값이 빈 도로명주소·좌표 키를 뺀 새 dict 를 돌려준다.
+
+    0·0.0 은 값이다(`is None` 으로만 판정). 다른 키(pnu·bjd_code·시도명 등)는 건드리지 않는다.
+    """
+    dropped = set()
+    if rec.get("road_addr") is None:
+        dropped.add("road_addr")
+    if rec.get("lat") is None or rec.get("lng") is None:
+        dropped.update(LOCATION_COLS)
+    return {k: v for k, v in rec.items() if k not in dropped}
+
+
+def group_by_keys(rows):
+    """키 묶음이 같은 행끼리 모은다 — 한 배치 안의 모든 행이 같은 키를 갖게 한다.
+
+    처음 나온 순서를 지킨다(같은 입력이면 같은 배치 순서). load_vworld_land.group_by_keys 와 같다.
+    """
+    groups = {}
+    for r in rows:
+        groups.setdefault(tuple(sorted(r)), []).append(r)
+    return list(groups.values())
 
 
 def build_unit_business_record(row, idx, snapshot_ym, floor_no):
@@ -1156,7 +1187,10 @@ def main():
         if opts["dry_run"]:
             return
         if parcel_records:
-            sent["parcel"] += upsert_batch(base_url, headers, "parcel", parcel_records)
+            # 빈 주소·좌표 키를 빼고(기존 값 유지) 키 묶음마다 따로 보낸다 — drop_empty_location.
+            # 행은 하나도 빼지 않는다(새 필지는 넣어야 한다) — 보낸 행 합계 = parcel_records 수.
+            for group in group_by_keys(drop_empty_location(r) for r in parcel_records):
+                sent["parcel"] += upsert_batch(base_url, headers, "parcel", group)
         if unit_business_records:
             sent["unit_business"] += upsert_batch(
                 base_url, headers, "unit_business", unit_business_records)

@@ -13,6 +13,8 @@ scripts/collectors/load_vworld_bulk.py 단위 테스트
                                보낼 칸 없는 행은 세기만 (load_vworld_land 와 같은 규칙)
   7. 검사 후속              — 쌍 깨짐으로 0칸 / 연도 칸 통째 빈 값 경고 /
                                실패 글의 파일·묶음 번호 / 표본은 첫 zip
+  8. 한 목록만              — scan_zip_file 은 rows + matched 만 돌려준다 /
+                               보낸 본문 바이트가 줄이기 전과 같다
 
 conftest.py를 새로 만들지 않기 위해 sys.path 조작은 이 파일 안에서만 한다.
 """
@@ -165,8 +167,10 @@ def test_scan_zip_file_기본(tmp_path):
     path = make_zip(tmp_path, "AL_D195_11_20260519.zip", [make_row()])
     res = target.scan_zip_file(path, EXISTING)
     assert res["stats"]["rows"] == 1
-    assert list(res["updates"]) == ["1111010100100010000"]
-    rec = res["updates"]["1111010100100010000"]
+    assert res["matched"] == 1
+    assert [r["pnu"] for r in res["rows"]] == ["1111010100100010000"]
+    assert "updates" not in res                # 6칸 전부 담은 중간 목록은 밖에 안 내보낸다
+    rec = res["rows"][0]
     assert rec["bjd_code"] == "1111010100"     # DB 값을 그대로 되돌려 넣는다
     assert rec["sigungu_code"] == "11110"
     assert res["filled"]["road_contact"] == 1
@@ -178,7 +182,7 @@ def test_scan_zip_file_특수_블록_지번은_건너뛰고_센다(tmp_path):
     path = make_zip(tmp_path, "AL_D195_11_20260519.zip", rows)
     res = target.scan_zip_file(path, EXISTING)
     assert res["stats"]["invalid_pnu"] == 1
-    assert len(res["updates"]) == 1
+    assert res["matched"] == 1 and len(res["rows"]) == 1
 
 
 def test_scan_zip_file_19자리가_아니어도_건너뛴다(tmp_path):
@@ -186,7 +190,7 @@ def test_scan_zip_file_19자리가_아니어도_건너뛴다(tmp_path):
     path = make_zip(tmp_path, "AL_D195_11_20260519.zip", rows)
     res = target.scan_zip_file(path, EXISTING)
     assert res["stats"]["invalid_pnu"] == 1
-    assert res["updates"] == {}
+    assert res["matched"] == 0 and res["rows"] == []
 
 
 def test_scan_zip_file_parcel에_없는_PNU는_만들지_않는다(tmp_path):
@@ -195,7 +199,8 @@ def test_scan_zip_file_parcel에_없는_PNU는_만들지_않는다(tmp_path):
     path = make_zip(tmp_path, "AL_D195_41_20260519.zip", rows)
     res = target.scan_zip_file(path, EXISTING)
     assert res["stats"]["not_in_parcel"] == 1
-    assert list(res["updates"]) == ["1111010100100010000"]
+    assert res["matched"] == 1
+    assert [r["pnu"] for r in res["rows"]] == ["1111010100100010000"]
 
 
 def test_scan_zip_file_파일_내_중복은_마지막_행이_이긴다(tmp_path):
@@ -203,16 +208,18 @@ def test_scan_zip_file_파일_내_중복은_마지막_행이_이긴다(tmp_path)
     path = make_zip(tmp_path, "AL_D195_11_20260519.zip", rows)
     res = target.scan_zip_file(path, EXISTING)
     assert res["stats"]["dup_in_file"] == 1
-    assert res["updates"]["1111010100100010000"]["land_price"] == 222
+    assert res["matched"] == 1                     # 중복은 매칭 수도 부풀리지 않는다
+    assert [r["land_price"] for r in res["rows"]] == [222]
     assert res["filled"]["land_price"] == 1        # 중복이 채움 통계를 부풀리지 않는다
 
 
 def test_scan_zip_file_빈_값은_None(tmp_path):
+    """빈 값은 None 으로 읽혀(build_parcel_update — 2절) 보낼 행에서 그 키가 빠진다."""
     rows = [make_row(도로접면="", 공시지가="")]
     path = make_zip(tmp_path, "AL_D195_11_20260519.zip", rows)
     res = target.scan_zip_file(path, EXISTING)
-    rec = res["updates"]["1111010100100010000"]
-    assert rec["road_contact"] is None and rec["land_price"] is None
+    rec = res["rows"][0]
+    assert "road_contact" not in rec and "land_price" not in rec
     assert res["filled"]["road_contact"] == 0
     assert res["filled"]["jimok"] == 1
 
@@ -224,7 +231,7 @@ def test_scan_zip_file_칸_수_다른_행은_건너뛰고_센다(tmp_path):
         zf.writestr("AL_D195_11_20260519.csv", body.encode("cp949"))
     res = target.scan_zip_file(path, EXISTING)
     assert res["stats"]["col_mismatch"] == 1
-    assert len(res["updates"]) == 1
+    assert res["matched"] == 1 and len(res["rows"]) == 1
 
 
 def test_scan_zip_file_컬럼이_없으면_에러(tmp_path):
@@ -366,7 +373,10 @@ def test_scan_zip_file_빈_칸은_보낼_행에서_키를_뺀다(tmp_path):
 def test_scan_zip_file_값이_다_있는_행은_수정_전과_같다(tmp_path):
     path = make_zip(tmp_path, "AL_D195_11_20260519.zip", [make_row()])
     res = target.scan_zip_file(path, EXISTING)
-    assert res["rows"] == [res["updates"][_PNU_A]]       # 옛 코드가 보내던 dict 그대로
+    idx = target.build_col_index(HEADER, "t.zip")
+    expected = dict(target.build_parcel_update(_PNU_A, make_row(), idx),
+                    bjd_code="1111010100", sigungu_code="11110")
+    assert res["rows"] == [expected]                     # 옛 코드가 보내던 dict 그대로
     assert set(res["rows"][0]) == {"pnu", "bjd_code", "sigungu_code", *target.FILLABLE_COLS}
     assert sum(res["empty"].values()) == 0
 
@@ -394,7 +404,7 @@ def test_scan_zip_file_보낼_칸이_없는_행은_안_보내고_센다(tmp_path
     res = target.scan_zip_file(path, _existing(_PNU_A, _PNU_C))
     assert [r["pnu"] for r in res["rows"]] == [_PNU_A]
     assert res["empty"][lvl.STAT_NOTHING_TO_SEND] == 1
-    assert len(res["updates"]) == 2                      # 매칭(parcel 보유)에는 센다
+    assert res["matched"] == 2                           # 매칭(parcel 보유)에는 센다
 
 
 def _run_main_capture_posts(tmp_path, monkeypatch, files, existing, argv_extra=()):
@@ -562,3 +572,61 @@ def test_main_연도_경고는_회차_전체로_판정한다(tmp_path, monkeypat
     code, _ = _run_main_capture_posts(tmp_path, monkeypatch, files, _existing(_PNU_A, _PNU_D))
     assert code == 0
     assert _YEAR_WARN not in capsys.readouterr().out
+
+
+# ── 8. 한 목록만 들고 다닌다 (2u 세션 549 후속 · #411 검사 🟡2) ──────────────────
+# scan_zip_file 이 6칸 전부 담은 중간 목록(updates)과 보낼 행(rows)을 둘 다 돌려주던 것을
+# rows 한 목록 + 매칭 수(matched)로 줄였다. 보내는 본문은 바이트 하나 바뀌면 안 된다 —
+# 아래 기대 본문은 줄이기 전 판(6492fa1)으로 뽑아 박은 것이다.
+
+_PNU_F = "1111010100100060000"
+_TAIL = '"bjd_code": "B11110101", "sigungu_code": "11110"}'
+_KOR = '"use_zone": "제1종일반주거지역", "road_contact": "소로한면", '
+_EXPECTED_BODIES = [
+    ('[{"pnu": "1111010100100010000", "jimok": "대", ' + _KOR
+     + '"land_price": 222, "land_price_year": 2026, "land_area_m2": 15622.1, ' + _TAIL + ']'),
+    ('[{"pnu": "1111010100100020000", ' + _KOR
+     + '"land_price": 5432000, "land_price_year": 2026, "land_area_m2": 15622.1, ' + _TAIL
+     + ', {"pnu": "1111010100100050000", ' + _KOR
+     + '"land_price": 5432000, "land_price_year": 2026, "land_area_m2": 15622.1, ' + _TAIL + ']'),
+    ('[{"pnu": "1111010100100040000", "jimok": "대", ' + _KOR
+     + '"land_price": 0, "land_price_year": 2026, "land_area_m2": 0.0, ' + _TAIL + ']'),
+    ('[{"pnu": "1111010100100060000", "jimok": "대", ' + _KOR
+     + '"land_area_m2": 15622.1, ' + _TAIL + ']'),
+]
+
+
+def test_main_보낸_본문_바이트가_줄이기_전과_같다(tmp_path, monkeypatch):
+    """다 있음 · 빈 칸 · 전부 빈 값 · 파일 내 중복(마지막 행이 이김 · 자리는 처음 자리) ·
+    0 은 값 · 지가·연도 쌍 깨짐을 두 zip 에 섞어, POST 본문 바이트를 그대로 대조한다."""
+    files = [
+        ("AL_D195_11_20260519.zip", [
+            make_row(고유번호=_PNU_A, 공시지가="111"),
+            make_row(고유번호=_PNU_B, 지목명=""),
+            make_row(고유번호=_PNU_C, **_ALL_EMPTY),
+            make_row(고유번호=_PNU_E, 지목명=""),
+            make_row(고유번호=_PNU_A, 공시지가="222"),
+        ]),
+        ("AL_D195_41_20260519.zip", [
+            make_row(고유번호=_PNU_D, 공시지가="0", 토지면적="0"),
+            make_row(고유번호=_PNU_F, 기준연도=""),
+        ]),
+    ]
+    for name, rows in files:
+        make_zip(tmp_path, name, rows)
+    existing = _existing(_PNU_A, _PNU_B, _PNU_C, _PNU_D, _PNU_E, _PNU_F)
+    monkeypatch.setattr(target, "get_supabase_config", lambda: ("https://x.supabase.co", "k"))
+    monkeypatch.setattr(target, "fetch_existing_parcels", lambda base_url, headers: dict(existing))
+    datas = []
+
+    def fake_post(url, headers=None, data=None, timeout=None):
+        datas.append(data)
+
+        class _R:
+            status_code = 201
+            text = "ok"
+        return _R()
+
+    monkeypatch.setattr(lvl.requests, "post", fake_post)
+    assert target.main(["--raw-dir", str(tmp_path)]) == 0
+    assert datas == [s.encode("utf-8") for s in _EXPECTED_BODIES]

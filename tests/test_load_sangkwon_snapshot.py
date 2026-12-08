@@ -11,6 +11,7 @@ scripts/collectors/load_sangkwon_snapshot.py 단위 테스트
   6. scan_and_build — CSV 픽스처로 시군구 필터·PNU 중복제거·층 정규화 통합 동작
   7. estimate_bldrgst_scale — 건축물대장 API 호출 규모 산정(일 한도 분기)
   8. upsert_batch / rest_count — requests 흉내내어 배치·count 파싱만 검증
+  (끝) drop_empty_location — parcel 에 빈 도로명주소·좌표를 보내지 않는다(키 빼기 · 좌표 셋 한 묶음)
 
 conftest.py를 새로 만들지 않기 위해(다른 수집기 작업과 충돌 방지),
 sys.path 조작은 이 파일 안에서만 한다.
@@ -1531,3 +1532,84 @@ def test_main_null_check_skipped_for_old_quarter_and_sigungu_mode(tmp_path, monk
     monkeypatch.setattr(target, "mark_snapshot_loaded",
                         lambda *a, **k: pytest.fail("시군구 모드가 표지 RPC 를 불렀습니다"))
     assert target.main() == 0
+
+
+# ── 빈 도로명주소·좌표로 parcel 기존 값을 덮지 않는다 (2u 세션 549 후속 · 브이월드 #410 과 같은 결함) ──
+# parcel 은 merge-duplicates 라 None 을 보내면 이전 분기가 채운 주소·좌표가 NULL 로 덮인다.
+# 이제 빈 칸의 키는 빼고(좌표 세 칸은 한 묶음), 키 묶음이 같은 행끼리만 한 배치로 보낸다.
+# 행 자체는 빼지 않는다 — 새 필지는 넣어야 한다. unit_business(append-only)는 그대로다.
+
+
+def _parcel(**overrides):
+    idx = target.build_col_index(HEADER, "t.csv")
+    return target.build_parcel_record(make_row(**overrides), idx)
+
+
+def test_drop_empty_location_빈_도로명주소는_키를_뺀다():
+    out = target.drop_empty_location(_parcel(도로명주소="  "))
+    assert "road_addr" not in out
+    assert out["lat"] == pytest.approx(37.5008) and out["geom"].startswith("SRID=4326;POINT(")
+    assert out["jibun"] == "823-4" and out["sigungu_code"] == "11680"   # 다른 칸은 그대로
+
+
+def test_drop_empty_location_값이_다_있으면_그대로다():
+    rec = _parcel()
+    assert target.drop_empty_location(rec) == rec
+
+
+@pytest.mark.parametrize("lat,lng", [("", "127.0365"), ("37.5008", ""), ("", ""), ("북위", "127.0365")])
+def test_drop_empty_location_좌표는_셋이_한_묶음(lat, lng):
+    """위도·경도 중 하나라도 비면(또는 숫자가 아니면) lat·lng·geom 셋 다 뺀다 — 한쪽만 보내지 않는다."""
+    out = target.drop_empty_location(_parcel(위도=lat, 경도=lng))
+    assert not set(target.LOCATION_COLS) & set(out)
+    assert out["road_addr"] == "서울특별시 강남구 테헤란로 1"
+
+
+def test_drop_empty_location_0은_값이다():
+    out = target.drop_empty_location(_parcel(위도="0", 경도="0"))
+    assert out["lat"] == 0.0 and out["lng"] == 0.0
+    assert out["geom"] == "SRID=4326;POINT(0.0 0.0)"
+
+
+def test_main_parcel_보낸_본문에_빈_주소_좌표가_없고_배치_안_키가_같다(tmp_path, monkeypatch, capsys):
+    """진짜 main → flush_file → upsert_batch → _post_batch_with_retry. 가장 아래 requests.post 만 가짜."""
+    p = ["116801010010823{:04d}".format(i) for i in range(1, 7)]
+    write_csv(tmp_path, "소상공인시장진흥공단_상가(상권)정보_서울_202603.csv", [
+        make_row(상가업소번호="A1", 지번코드=p[0]),                         # 다 있음
+        make_row(상가업소번호="A2", 지번코드=p[1], 도로명주소=""),           # 주소만 빔
+        make_row(상가업소번호="A3", 지번코드=p[2], 위도=""),                 # 위도만 빔
+        make_row(상가업소번호="A4", 지번코드=p[3], 경도="", 도로명주소=""),  # 경도·주소 빔
+        make_row(상가업소번호="A5", 지번코드=p[4], 도로명주소=""),           # A2 와 같은 키 묶음
+        make_row(상가업소번호="A6", 지번코드=p[5], 위도="0", 경도="0"),      # 0 은 값
+    ])
+    monkeypatch.setattr(sys, "argv", ["prog", "--dir", str(tmp_path), "--sigungu-code", "11680"])
+    monkeypatch.setattr(target, "get_supabase_config", lambda: ("https://x.supabase.co", "key"))
+    monkeypatch.setattr(target, "rest_count", lambda base_url, headers, table, query: 6)
+    posts = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        posts.append((url.rsplit("/", 1)[-1], json))
+        return _FakeResponse(status_code=201)
+
+    monkeypatch.setattr(target.requests, "post", fake_post)
+    assert target.main() == 0
+
+    parcel_bodies = [body for table, body in posts if table == "parcel"]
+    # 키 묶음 넷 → POST 넷: [다 있음, 0 은 값] · [주소 빔 ×2] · [좌표 빔] · [좌표·주소 빔]
+    assert [[r["pnu"] for r in b] for b in parcel_bodies] == [
+        [p[0], p[5]], [p[1], p[4]], [p[2]], [p[3]]]
+    for body in parcel_bodies:
+        assert len({tuple(sorted(r)) for r in body}) == 1      # 한 배치 안 키가 같다
+        for r in body:
+            assert None not in r.values()                       # None 을 보내지 않는다
+            assert {"lat", "lng", "geom"} <= set(r) or not {"lat", "lng", "geom"} & set(r)
+    rows = {r["pnu"]: r for b in parcel_bodies for r in b}
+    assert rows[p[0]] == _parcel(지번코드=p[0])                  # 다 있는 행은 수정 전과 같다
+    assert "road_addr" not in rows[p[1]] and rows[p[1]]["lat"] == pytest.approx(37.5008)
+    assert not {"lat", "lng", "geom"} & set(rows[p[2]]) and rows[p[2]]["road_addr"]
+    assert not {"road_addr", "lat", "lng", "geom"} & set(rows[p[3]])
+    assert rows[p[5]]["lat"] == 0.0 and rows[p[5]]["geom"] == "SRID=4326;POINT(0.0 0.0)"
+    assert "전송 6" in capsys.readouterr().out                    # 행은 하나도 안 뺐다
+    # 점포 표는 append-only(ignore-duplicates)라 그대로 — 빈 좌표도 None 으로 간다
+    ub = [r for table, body in posts if table == "unit_business" for r in body]
+    assert len(ub) == 6 and any(r["lat"] is None for r in ub)
