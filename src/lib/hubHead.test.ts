@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SITE_NAME, SITE_ORIGIN, renderBuildingHtml, type BuildingRow, type ParcelSibling } from './buildingHead';
@@ -7,14 +8,19 @@ import {
   hubBuildingName,
   hubCanonical,
   hubEntries,
+  hubHeading,
   hubLine,
   hubPlace,
+  homeHubLinksInner,
+  homeHubsFromFiles,
   isHubData,
+  renderHomeHubLinks,
   renderHubHtml,
   type HubBuilding,
   type HubData,
 } from './hubHead';
 import { SIDOS } from './regions';
+import viteConfig, { homeHubLinksPlugin } from '../../vite.config';
 
 /*
   구 입구 허브 첫 HTML(결정 0043) — 실제 `index.html` 을 그대로 읽어 치환한다.
@@ -222,14 +228,27 @@ describe('renderHubHtml — 실제 index.html', () => {
     expect(html).not.toContain('noindex');
   });
 
-  it('JSON-LD = 첫 화면 것에서 이름·설명·주소만 허브 값(나머지 칸·종류는 그대로) · 빵부스러기 = 첫 화면 → 곳', () => {
+  it('JSON-LD = 목록 장(CollectionPage) + 사이트에 속함(건물 쪽 isPartOf 와 같은 꼴) · 칸은 화면 글뿐 · 빵부스러기 = 첫 화면 → 곳', () => {
     const blocks = [...page.querySelectorAll('script[type="application/ld+json"]')].map((s) => JSON.parse(s.textContent ?? ''));
-    const homeLd = JSON.parse(doc(HOME).querySelector('script[type="application/ld+json"]')?.textContent ?? '');
     const main = blocks[0];
     expect(main.name).toBe(page.title);
     expect(main.url).toBe('https://sangga-one.vercel.app/?sgg=11680');
     expect(main.description).toBe(page.querySelector('p.seo-intro')?.textContent);
-    expect({ ...main, name: homeLd.name, url: homeLd.url, description: homeLd.description }).toEqual(homeLd);
+    // 2u 세션 549 — 옛 판은 첫 화면의 WebApplication(applicationCategory·operatingSystem)을 이름만 바꿔 썼다.
+    expect(main).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      name: main.name,
+      url: main.url,
+      description: main.description,
+      inLanguage: 'ko',
+      isPartOf: { '@type': 'WebApplication', name: SITE_NAME, url: `${SITE_ORIGIN}/` },
+    });
+    const bldLd = JSON.parse(
+      doc(renderBuildingHtml(HOME, [{ bld_id: `${P2}_9`, pnu: P2, floor_no: 1, floor_label: null, segment_cnt: 1, main_use: '판매시설', uses: [{ use: '판매시설' }], bld_nm: '가', road_addr: null }]) as string)
+        .querySelector('script[type="application/ld+json"]')?.textContent ?? '',
+    );
+    expect(main.isPartOf).toEqual(bldLd.isPartOf);
     expect(blocks[1]).toEqual({
       '@context': 'https://schema.org',
       '@type': 'BreadcrumbList',
@@ -311,7 +330,7 @@ describe('H12 가드', () => {
   });
 
   it('허브 코드(TS·파이썬)에 지역 이름을 박지 않는다', () => {
-    for (const f of ['src/lib/hubHead.ts', 'src/lib/hubHandler.ts', 'api/hub.ts', 'src/lib/buildingRoute.ts', 'scripts/build_sitemap.py']) {
+    for (const f of ['src/lib/hubHead.ts', 'src/lib/hubHandler.ts', 'api/hub.ts', 'src/lib/buildingRoute.ts', 'scripts/build_sitemap.py', 'vite.config.ts']) {
       expect(regionWordsIn(readFileSync(resolve(ROOT, f), 'utf-8')), f).toEqual([]);
     }
   });
@@ -331,7 +350,7 @@ describe('치환 가드 — 정확히 1번(0개·2개면 throw)', () => {
     ['nav 2개', HOME.replace('</body>', '<nav class="seo-links"></nav></body>')],
     ['빵부스러기 자리 0개', HOME.replace('<!--seo-breadcrumb-->', '')],
     ['JSON-LD 2개', HOME.replace('</head>', '<script type="application/ld+json">{}</script></head>')],
-    ['JSON-LD 가 JSON 아님', HOME.replace(/(<script type="application\/ld\+json">)[\s\S]*?(<\/script>)/, '$1{x$2')],
+    ['JSON-LD 0개', HOME.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, '')],
   ])('%s', (_name, home) => {
     expect(() => renderHubHtml(home, d)).toThrow();
   });
@@ -394,5 +413,120 @@ describe('커밋된 public/hub/*.json — 실제 index.html 로 굽고 사이트
       for (const h of links) hrefs.add(`${SITE_ORIGIN}${h}`);
     }
     expect(hrefs).toEqual(sitemapLocs());
+  });
+});
+
+/* ── 첫 화면 첫 HTML 의 구 허브 링크(2u 세션 549) ─────────────────────────────── */
+
+const HUB_DIR = resolve(ROOT, 'public', 'hub');
+
+/** 사이트맵 허브 주소(정식 주소) 집합. */
+function sitemapHubLocs(): Set<string> {
+  const xml = readFileSync(resolve(ROOT, 'public', 'sitemap-hubs.xml'), 'utf-8');
+  return new Set([...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1].replace(/&amp;/g, '&')));
+}
+
+/** vite.config.ts 의 실제 플러그인으로 첫 화면을 굽는다 — 폴더를 안 주면 설정에 **등록된** 그 플러그인(빌드·dev 가 쓰는 것). */
+function buildHome(dir?: string): string {
+  const registered = (viteConfig.plugins ?? []).flat().find((p) => !!p && typeof p === 'object' && 'name' in p && p.name === 'home-hub-links');
+  expect(registered, 'vite.config.ts 의 plugins 에 home-hub-links 가 없다').toBeTruthy();
+  const plugin = (dir === undefined ? registered : homeHubLinksPlugin(dir)) as ReturnType<typeof homeHubLinksPlugin>;
+  const hook = plugin.transformIndexHtml as (html: string) => string;
+  return hook(HOME);
+}
+
+const homeLinks = (html: string) =>
+  [...doc(html).querySelectorAll('#root > nav.seo-links a')].map((a) => [a.getAttribute('href') ?? '', a.textContent ?? '']);
+
+describe('첫 화면 첫 HTML 의 구 허브 링크 — vite.config 의 home-hub-links', () => {
+  it('커밋된 public/hub 전부 = 링크 전부 · 주소는 허브 정식 주소의 경로 · 글자는 그 허브 장의 h1 · 사이트맵 허브 주소와 같은 집합', () => {
+    const files = readdirSync(HUB_DIR).filter((n) => /^\d{5}\.json$/.test(n)).sort();
+    const links = homeLinks(buildHome());
+    expect(links.length).toBe(files.length);
+    expect(links.map(([h]) => h)).toEqual(files.map((f) => `/?sgg=${f.slice(0, 5)}`));
+    expect(new Set(links.map(([h]) => `${SITE_ORIGIN}${h}`))).toEqual(sitemapHubLocs());
+    for (const [href, text] of links) {
+      const sgg = href.slice('/?sgg='.length);
+      const hub = doc(renderHubHtml(HOME, JSON.parse(readFileSync(resolve(HUB_DIR, `${sgg}.json`), 'utf-8')) as HubData));
+      expect(`${SITE_ORIGIN}${href}`).toBe(hub.querySelector('link[rel="canonical"]')?.getAttribute('href'));
+      expect(text).toBe(hub.querySelector('h1.seo-title')?.textContent);
+    }
+  });
+
+  it('허브 목록이 바뀌면 링크도 저절로 따라온다 — 하나 빼면 빠지고, 다시 넣으면 생긴다(다른 이름의 파일은 무시)', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'hub-links-'));
+    try {
+      const files = readdirSync(HUB_DIR).filter((n) => /^\d{5}\.json$/.test(n)).sort();
+      for (const f of files.slice(1)) copyFileSync(resolve(HUB_DIR, f), join(tmp, f));
+      writeFileSync(join(tmp, 'README.txt'), 'x');
+      const dropped = `/?sgg=${files[0].slice(0, 5)}`;
+      const less = homeLinks(buildHome(tmp)).map(([h]) => h);
+      expect(less.length).toBe(files.length - 1);
+      expect(less).not.toContain(dropped);
+      copyFileSync(resolve(HUB_DIR, files[0]), join(tmp, files[0]));
+      expect(homeLinks(buildHome(tmp)).map(([h]) => h)).toEqual(files.map((f) => `/?sgg=${f.slice(0, 5)}`));
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('바뀌는 곳은 nav 안뿐 — 나머지 첫 화면 글자는 그대로 · nav 1개 · 소스 index.html 의 nav 는 비어 있다', () => {
+    const built = buildHome();
+    const NAV = /<nav class="seo-links"[^>]*>[\s\S]*?<\/nav>/;
+    expect(HOME.match(NAV)?.[0]).toBe('<nav class="seo-links" aria-label="관련 페이지"></nav>');
+    expect(built.replace(NAV, '<nav class="seo-links" aria-label="관련 페이지"></nav>')).toBe(HOME);
+    expect(count(built, '<nav class="seo-links"')).toBe(1);
+    expect(count(built, '<h1')).toBe(1);
+  });
+
+  it('건물·허브 장은 이 nav 를 통째로 바꾼다 — 채운 첫 화면으로 구워도 첫 화면 허브 링크가 남지 않는다', () => {
+    const built = buildHome();
+    const homeHrefs = new Set(homeLinks(built).map(([h]) => h));
+    const hubPage = doc(renderHubHtml(built, data()));
+    const hubNav = [...hubPage.querySelectorAll('nav.seo-links a')].map((a) => a.getAttribute('href') ?? '');
+    expect(hubNav.length).toBe(data().buildings.length + 1);
+    expect(hubNav.filter((h) => homeHrefs.has(h))).toEqual([]);
+    expect(renderHubHtml(built, data())).toBe(renderHubHtml(HOME, data()));
+    const rows: BuildingRow[] = [
+      { bld_id: `${P2}_9`, pnu: P2, floor_no: 1, floor_label: null, segment_cnt: 1, main_use: '판매시설', uses: [{ use: '판매시설' }], bld_nm: '가', road_addr: null },
+    ];
+    expect(renderBuildingHtml(built, rows)).toBe(renderBuildingHtml(HOME, rows));
+  });
+
+  it('homeHubLinksInner — 구 코드 차례 · 이스케이프 · 빈 목록은 throw · 시·도 이름표가 없으면 throw', () => {
+    const x = { sgg: '30140', sido_code: '30', sigungu_nm: '중<구>' };
+    const y = { sgg: '11680', sido_code: '11', sigungu_nm: '강남구' };
+    const place = (h: typeof x) => hubPlace(h) as string;
+    expect(homeHubLinksInner([x, y])).toBe(
+      `<ul><li><a href="/?sgg=11680">${hubHeading(place(y))}</a></li><li><a href="/?sgg=30140">${hubHeading(place(x)).replace('<', '&lt;').replace('>', '&gt;')}</a></li></ul>`,
+    );
+    expect(() => homeHubLinksInner([])).toThrow(/허브 파일이 0개/);
+    expect(() => homeHubLinksInner([{ ...y, sido_code: '99' }])).toThrow();
+  });
+
+  it('허브 파일이 0개면 빌드가 멈춘다 — 빈 폴더(다른 이름 파일만)로 플러그인을 부르면 throw · 빈 nav 를 조용히 내지 않는다', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'hub-empty-'));
+    try {
+      writeFileSync(join(tmp, 'README.txt'), 'x');
+      expect(() => buildHome(tmp)).toThrow(/허브 파일이 0개/);
+      expect(() => renderHomeHubLinks(HOME, [])).toThrow(/허브 파일이 0개/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('renderHomeHubLinks — nav 가 0개·2개면 throw(빌드가 멈춘다)', () => {
+    const hubs = [{ sgg: '11680', sido_code: '11', sigungu_nm: '강남구' }];
+    expect(() => renderHomeHubLinks(HOME.replace('class="seo-links"', 'class="x"'), hubs)).toThrow(/개수가 0개/);
+    expect(() => renderHomeHubLinks(HOME.replace('</nav>', '</nav><nav class="seo-links"></nav>'), hubs)).toThrow(/개수가 2개/);
+  });
+
+  it('homeHubsFromFiles — <5자리>.json 만 · JSON 아님·모양 틀림·다른 구 파일이면 throw', () => {
+    const good = JSON.stringify(data());
+    const files: Record<string, string> = { '11680.json': good, 'a.json': '{', '11680.json.bak': '{' };
+    expect(homeHubsFromFiles(Object.keys(files), (n) => files[n]).map((h) => h.sgg)).toEqual(['11680']);
+    expect(() => homeHubsFromFiles(['11680.json'], () => '{x')).toThrow();
+    expect(() => homeHubsFromFiles(['11680.json'], () => JSON.stringify({ ...data(), buildings: [] }))).toThrow(/모양/);
+    expect(() => homeHubsFromFiles(['30140.json'], () => good)).toThrow(/모양/);
   });
 });
