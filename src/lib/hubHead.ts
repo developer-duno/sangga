@@ -11,6 +11,10 @@
   재료 = `scripts/build_sitemap.py` 가 빌드 때 굽는 `public/hub/<sgg>.json`(사이트맵과 같은 대상 · 요청 때 DB 0).
   이름 글은 건물 쪽 h1 과 **같은 함수·같은 재료**로 만든다(`dongSuffix` — 같은 땅 여러 동이면 동 구분).
 
+  첫 화면(`/`) 첫 HTML 의 구 허브 링크(2u 세션 549)도 여기서 만든다 — 빌드 때 `vite.config.ts` 의 `home-hub-links`
+  가 `public/hub/*.json` 목록을 읽어 `renderHomeHubLinks` 로 `nav.seo-links` 를 채운다(손으로 적지 않는다 · 허브 파일이
+  늘고 줄면 링크도 따라간다). 건물·허브 장은 이 nav 를 통째로 바꾸므로 영향 0, 사람 화면은 React 가 덮는다.
+
   ⛔ 이 파일은 함수 런타임에서도 돈다 — React·import.meta 0 · import 는 `.js` 확장자(buildingHead·regions 는 혼자 서는 파일).
   ⛔ 재료(허브 파일)에 있는 사실만 쓴다 — 지어낸 숫자·금지어(절대 규칙 2)·판단 낱말 0 · 지역 이름은 `SIDOS` 와 구운 구 이름만.
   ⛔ 치환은 태그마다 **정확히 1번**(buildingHead.ts 의 `replaceExactlyOnce`) — 0개·2개면 throw(핸들러가 첫 화면을 no-store 로).
@@ -201,16 +205,21 @@ export function hubBreadcrumbJsonLd(place: string, sgg: string): string {
 const LD_RE = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g;
 
 /**
- * 첫 화면 JSON-LD 를 읽어 이름·설명·주소만 허브 값으로 바꾼 글(종류·나머지 칸은 첫 화면 그대로 — 새 사실 0).
- * 덩어리가 정확히 1개가 아니거나 JSON 이 아니면 throw.
+ * 허브 JSON-LD = 목록 장(`CollectionPage` — schema.org WebPage 의 하위 종류) + 사이트에 속함(`isPartOf` — 건물 쪽
+ * `buildingJsonLd` 와 같은 꼴). 칸은 화면에 보이는 것뿐(제목·소개문·정식 주소 · 2u 세션 549 — 옛 판은 첫 화면의
+ * `WebApplication` 을 이름만 바꿔 썼다). 구글 구조화 데이터 일반 지침: "Don't mark up content that is not visible to readers".
  */
-export function hubJsonLd(homeHtml: string, name: string, description: string, url: string): string {
-  const found = [...homeHtml.matchAll(LD_RE)];
-  if (found.length !== 1) throw new Error(`첫 HTML 의 JSON-LD 개수가 ${found.length}개 — 정확히 1개여야 바꿀 수 있습니다`);
-  const ld: unknown = JSON.parse(found[0][1]);
-  if (typeof ld !== 'object' || ld === null || Array.isArray(ld)) throw new Error('첫 HTML 의 JSON-LD 가 객체가 아닙니다');
-  const out = { ...(ld as Record<string, unknown>), name, url, description };
-  return JSON.stringify(out).replace(/</g, '\\u003c');
+export function hubJsonLd(name: string, description: string, url: string): string {
+  const ld = {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    name,
+    url,
+    description,
+    inLanguage: 'ko',
+    isPartOf: { '@type': 'WebApplication', name: SITE_NAME, url: `${SITE_ORIGIN}/` },
+  };
+  return JSON.stringify(ld).replace(/</g, '\\u003c');
 }
 
 function metaPattern(attr: 'name' | 'property', key: string): RegExp {
@@ -237,7 +246,7 @@ export function renderHubHtml(homeHtml: string, data: HubData): string {
   const links = `<ul>${items}</ul><p><a href="/">첫 화면</a></p>`;
 
   let html = homeHtml;
-  const ld = hubJsonLd(html, titleRaw, introRaw, urlRaw);
+  const ld = hubJsonLd(titleRaw, introRaw, urlRaw);
   html = replaceExactlyOnce(html, /<title>[^<]*<\/title>/g, `<title>${title}</title>`, '<title>');
   html = replaceExactlyOnce(html, metaPattern('name', 'description'), `<meta name="description" content="${desc}"`, 'description');
   html = replaceExactlyOnce(html, /<link rel="canonical" href="[^"]*"/g, `<link rel="canonical" href="${url}"`, 'canonical');
@@ -263,4 +272,55 @@ export function renderHubHtml(homeHtml: string, data: HubData): string {
     '내부 링크 자리',
   );
   return html;
+}
+
+// ── 첫 화면 첫 HTML 의 구 허브 링크(2u 세션 549) ──────────────────────────────────
+
+const HUB_FILE_RE = /^(\d{5})\.json$/;
+
+/**
+ * 허브 파일 이름 목록 + 읽기 함수 → 허브 재료(구 코드 차례). 이름이 `<5자리>.json` 이 아닌 것은 건너뛴다.
+ * JSON 이 아니거나 모양(`isHubData`)이 틀리면 throw — 링크를 걸 허브 장이 실제로는 첫 화면 사본이 되는 일을 빌드에서 막는다.
+ * ⓘ 파일 읽기는 호출부(`vite.config.ts`)가 한다 — 이 파일은 함수 런타임·화면 묶음에도 들어가 `node:fs` 를 쓰지 않는다.
+ */
+export function homeHubsFromFiles(names: readonly string[], read: (name: string) => string): HubData[] {
+  const out: HubData[] = [];
+  for (const name of [...names].sort()) {
+    const m = HUB_FILE_RE.exec(name);
+    if (!m) continue;
+    const x: unknown = JSON.parse(read(name));
+    if (!isHubData(x, m[1])) throw new Error(`허브 파일 ${name} 의 모양이 틀렸습니다`);
+    out.push(x);
+  }
+  return out;
+}
+
+/**
+ * 첫 화면 `nav.seo-links` 안 글 — 허브마다 한 줄, 구 코드 차례.
+ * 주소 = 허브 정식 주소(`hubCanonical`)의 경로 부분(`/?sgg=<5자리>` · 건물 쪽 「○○구 상가 건물 찾기」와 같은 꼴) ·
+ * 글자 = 그 허브 장의 h1(`hubHeading`). 곳 이름을 못 만들면 throw(지어내지 않는다).
+ * 허브가 0개면 throw — 빈 nav 가 조용히 배포되지 않게 빌드를 멈춘다(첫 화면을 채우는 길은 전부 이 함수를 지난다).
+ */
+export function homeHubLinksInner(hubs: readonly Pick<HubData, 'sgg' | 'sido_code' | 'sigungu_nm'>[]): string {
+  if (hubs.length === 0) throw new Error('허브 파일이 0개입니다 — public/hub 를 확인하세요(python scripts/build_sitemap.py 로 굽고 커밋)');
+  const items = [...hubs]
+    .sort((a, b) => (a.sgg < b.sgg ? -1 : a.sgg > b.sgg ? 1 : 0))
+    .map((h) => {
+      const place = hubPlace(h);
+      if (!place) throw new Error(`시·도 코드 ${h.sido_code} 의 이름표가 없습니다`);
+      const href = hubCanonical(h.sgg).slice(SITE_ORIGIN.length);
+      return `<li><a href="${escapeHtml(href)}">${escapeHtml(hubHeading(place))}</a></li>`;
+    })
+    .join('');
+  return `<ul>${items}</ul>`;
+}
+
+/** 첫 화면 HTML 의 빈 `nav.seo-links` 를 구 허브 링크로 채운다 — nav 가 정확히 1개가 아니면 throw(빌드 실패). */
+export function renderHomeHubLinks(homeHtml: string, hubs: readonly Pick<HubData, 'sgg' | 'sido_code' | 'sigungu_nm'>[]): string {
+  return replaceExactlyOnce(
+    homeHtml,
+    /<nav class="seo-links"[^>]*>[\s\S]*?<\/nav>/g,
+    `<nav class="seo-links" aria-label="관련 페이지">${homeHubLinksInner(hubs)}</nav>`,
+    '내부 링크 자리',
+  );
 }

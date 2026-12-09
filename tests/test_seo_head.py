@@ -407,7 +407,9 @@ def placeholder_problems(html):
     """결정 0042 치환 자리의 문제를 글 목록으로 낸다(빈 목록 = 정상) — 서버 조각(`buildingHead.ts`)이 건물 주소에서
     정확히 1번씩 바꾸는 자리라 첫 화면 HTML 에 **하나씩 · 비어 있게** 있어야 한다.
     - h1.seo-title 1개 · 글자 = 첫 화면 제목(TITLE)
-    - #root 안 nav.seo-links 1개 · 안이 비었음(첫 화면엔 서버가 없다 — 지역 링크는 화면이 그린다)
+    - #root 안 nav.seo-links 1개 · 안이 비었음 — 첫 화면의 구 허브 링크는 **빌드가** 채운다(`vite.config.ts` 의
+      `home-hub-links` 가 `public/hub/*.json` 목록으로 · 2u 세션 549). 소스에 손으로 적으면 허브가 늘고 줄 때 낡으므로
+      여기서 막는다(채워진 결과의 짝 시험 = `src/lib/hubHead.test.ts` 「첫 화면 첫 HTML 의 구 허브 링크」)
     - 머리(head) 안 빵부스러기 자리 주석 1개(첫 화면엔 JSON-LD 를 더 두지 않는다 — 빈 JSON-LD 는 구글이 오류로 본다)
     ⚠️ 못 보는 것: 주석 안의 태그 · 치환 자리의 뜻(글자만 본다)."""
     problems = []
@@ -421,7 +423,7 @@ def placeholder_problems(html):
     if len(navs) != 1 or not root or len(_NAV_RE.findall(root.group(1))) != 1:
         problems.append(f"#root 안 seo-links 개수 {len(navs)}")
     elif navs[0].strip():
-        problems.append("seo-links 가 비어 있지 않음")
+        problems.append("seo-links 가 비어 있지 않음")  # 허브 링크는 빌드(vite.config.ts)가 채운다
     head = html.split("</head>", 1)[0]
     if html.count(_CRUMB) != 1 or head.count(_CRUMB) != 1:
         problems.append(f"빵부스러기 자리 개수 {html.count(_CRUMB)}")
