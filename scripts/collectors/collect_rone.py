@@ -237,7 +237,10 @@ def statbl_id_for(bld_type, metric, quarter_id_):
 
 
 def is_no_data_result(result):
-    """collect_one 결과가 'INFO-200 해당하는 데이터가 없습니다' 때문에 failed 인가."""
+    """collect_one 결과가 'INFO-200 해당하는 데이터가 없습니다' 때문에 failed 인가.
+
+    1쪽에서 온 INFO-200 만 이것이다 — 2쪽째부터 온 것은 fetch_all_pages 가 'N쪽째: ' 를 앞에 단다.
+    """
     return str(result.get("error_msg") or "").startswith("CODE={} ".format(RESULT_CODE_NO_DATA))
 
 
@@ -547,7 +550,15 @@ def fetch_all_pages(session, key, statbl_id, quarter_id_, call_counter=None, **k
     counter = call_counter if call_counter is not None else [0]
     while True:
         counter[0] += 1
-        payload = fetch_page(session, key, statbl_id, quarter_id_, page_no, **kwargs)
+        try:
+            payload = fetch_page(session, key, statbl_id, quarter_id_, page_no, **kwargs)
+        except ApiError as e:
+            if page_no == 1:
+                raise
+            # 1쪽에 자료가 온 분기에서 2쪽째부터 INFO-200 이 오면 공표 전이 아니라 진짜 실패다.
+            # 쪽 번호를 앞에 달아 is_no_data_result 가 「기다리면 나올 자료 없음」으로 보지 않게 한다
+            # → 시도로 세어 MAX_ATTEMPTS 에 잠긴다(안 세면 --retry-failed 때마다 영영 되풀이된다).
+            raise ApiError("{}쪽째: {}".format(page_no, e)) from e
         rows.extend(extract_rows(payload))
         page_total = read_total_count(payload)
         # 첫 쪽 값을 기준으로, 커지는 것만 받는다 — 뒤 쪽이 list_total_count 를 빠뜨려 0 으로
@@ -740,10 +751,16 @@ def fetch_failed(base_url, headers, bld_type=None, metric=None):
     return out
 
 
-def retry_failed(base_url, headers, bld_type=None, metric=None, max_attempts=MAX_ATTEMPTS):
-    """failed를 pending으로 되돌린다 (can_retry 인 것만 — 무한 재시도 방지)."""
+def retry_failed(base_url, headers, bld_type=None, metric=None, quarters=None,
+                 max_attempts=MAX_ATTEMPTS):
+    """failed를 pending으로 되돌린다 (can_retry 인 것만 — 무한 재시도 방지).
+
+    quarters 를 주면 그 분기의 failed 만 되돌린다 — 요청 밖 분기는 이번 실행이 받지도 않으면서
+    pending 으로 바뀌어 다음 실행의 말(「failed N개」)에서 빠져 버린다.
+    """
     targets = [r for r in fetch_failed(base_url, headers, bld_type, metric)
-               if can_retry(r, max_attempts)]
+               if can_retry(r, max_attempts)
+               and (quarters is None or r["period_key"] in quarters)]
     if not targets:
         return 0
     upsert_batch(base_url, headers, "collect_progress", [
@@ -957,7 +974,7 @@ def main():
 
     if opts["retry_failed"]:
         print("--retry-failed 지정 — failed 상태를 pending으로 되돌리는 중...", flush=True)
-        n = retry_failed(base_url, headers, opts["bld_type"], opts["metric"])
+        n = retry_failed(base_url, headers, opts["bld_type"], opts["metric"], quarters=set(quarters))
         print("  되돌림: {}건".format(n))
 
     print("collect_progress 시드 중... ({}유형 x {}지표 x {}분기, 이미 있는 행은 보존)".format(
