@@ -296,6 +296,26 @@ describe('cardSourceLine — 카드 제목 아래 날짜 줄 (S3)', () => {
     );
   });
 
+  it('★ 카드가 아는 기준 글(basisOverride · 결정 0046) — 그 조각만 서버 값 대신 · 다른 조각·차례는 그대로', () => {
+    const q3 = rows1016().map((r) => (r.src === '상권 임대 동향 (부동산원)' ? { ...r, basis: '2026Q3' } : r));
+    const own = { rone: '2026년 2분기 조사' } as const;
+    // 서버 표는 전체 최댓값(3분기) — 카드 줄이 2분기뿐이면 카드 글을 쓴다.
+    expect(cardSourceLine(SECTION_PLAN.rent.sources, q3)).toBe('자료: 부동산원 2026년 3분기 조사');
+    expect(cardSourceLine(SECTION_PLAN.rent.sources, q3, own)).toBe('자료: 부동산원 2026년 2분기 조사');
+    expect(cardSourceLine(SECTION_PLAN.rent.sources, q3, { rone: '2026년 3분기 조사 (오피스 2026년 2분기)' })).toBe(
+      '자료: 부동산원 2026년 3분기 조사 (오피스 2026년 2분기)',
+    );
+    expect(cardSourceLine(SECTION_PLAN.floorgap.sources, q3, own)).toBe(
+      `자료: 국세청 기준시가 2026년 1월 1일 고시 · ${TX_PIECE} · 부동산원 2026년 2분기 조사`,
+    );
+    // 빈 글 · 다른 카드의 자료 갈래면 없는 것과 같다(서버 값).
+    expect(cardSourceLine(SECTION_PLAN.rent.sources, q3, { rone: '  ' })).toBe('자료: 부동산원 2026년 3분기 조사');
+    expect(cardSourceLine(SECTION_PLAN.floors.sources, q3, own)).toBe(EXPECTED_LINES.floors);
+    // ⛔ 표를 못 받았거나 그 자료 줄이 없으면 줄·조각 규칙 그대로(카드 글이 있어도 지어내지 않는다).
+    expect(cardSourceLine(SECTION_PLAN.rent.sources, null, own)).toBeNull();
+    expect(cardSourceLine(SECTION_PLAN.rent.sources, q3.filter((r) => r.src !== '상권 임대 동향 (부동산원)'), own)).toBeNull();
+  });
+
   it('⛔ 표를 못 받았으면(null) 줄이 없다 — 모르는 것을 \'자료 없음\'이라 적지 않는다', () => {
     expect(cardSourceLine(SECTION_PLAN.floors.sources, null)).toBeNull();
     // 양성 대조 — 같은 카드가 표를 받으면 줄이 있다(위 null 이 '늘 null' 이라서가 아니다).

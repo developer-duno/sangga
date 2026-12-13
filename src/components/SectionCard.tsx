@@ -52,6 +52,11 @@ type Props = {
    * 끌어올리지 않고 **알려 주기만** 한다.
    */
   onToggle?: (open: boolean) => void;
+  /**
+   * 날짜 줄의 자료 조각 중 **카드가 제 줄들로 아는 기준 글**(이름 뒤 글 전체 · `cardSourceLine` 의 `basisOverride`).
+   * 지금은 부동산원 조각만(결정 0046 — 임대 동향 · 층별 공표값 카드). 안 주면 서버 표 값 그대로.
+   */
+  sourceBasis?: Partial<Record<CardSourceKey, string>>;
 };
 
 export function SectionCard({
@@ -61,6 +66,7 @@ export function SectionCard({
   children,
   openSignal,
   onToggle,
+  sourceBasis,
 }: Props) {
   const [open, setOpen] = useState(plan.defaultOpen);
   const bodyId = useId();
@@ -126,7 +132,7 @@ export function SectionCard({
         )}
       </h3>
 
-      {plan.sources && plan.sources.length > 0 && <CardSourceLine sources={plan.sources} />}
+      {plan.sources && plan.sources.length > 0 && <CardSourceLine sources={plan.sources} basis={sourceBasis} />}
 
       {summary !== null && summary !== undefined && <p className="card__summary">{summary}</p>}
 
@@ -162,7 +168,13 @@ export function SectionCard({
  * ⛔ 표를 못 받았거나 그 자료 줄이 없으면 **그리지 않는다**(카드는 그대로 — 맨 아래 표가 실패를 따로 안내한다).
  * ⓘ 접혀 있어도 보인다(요약 줄과 같은 자리 성격) · 종이에도 나온다. 13px 은 `@media screen` 묶음에만 있다.
  */
-function CardSourceLine({ sources }: { sources: readonly CardSourceKey[] }) {
+function CardSourceLine({
+  sources,
+  basis,
+}: {
+  sources: readonly CardSourceKey[];
+  basis?: Partial<Record<CardSourceKey, string>>;
+}) {
   const [rows, setRows] = useState<DataFreshnessRow[] | null>(null);
 
   useEffect(() => {
@@ -175,6 +187,6 @@ function CardSourceLine({ sources }: { sources: readonly CardSourceKey[] }) {
     };
   }, []);
 
-  const line = cardSourceLine(sources, rows);
+  const line = cardSourceLine(sources, rows, basis);
   return line === null ? null : <p className="card__src">{line}</p>;
 }

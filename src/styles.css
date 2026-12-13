@@ -3206,6 +3206,53 @@ body {
   line-height: 1.5;
 }
 
+/*
+   부동산원 새 표(결정 0046 · 👤 2026-12-14 그림 2 「가」) — 창이 옛 표·새 표에 걸칠 때만 선다.
+   안내 한 줄은 그림 머리 아래 옅은 상자 · 점선은 첫 새 표 칸의 왼쪽 틈(칸 틈 3px 가운데) · 「새 표 →」는 그림 아래.
+   ⓘ 점선·글은 막대(호박 --fact-*)와 다른 갈색(--under)이라 값 막대로 안 읽힌다. 테두리라 종이에도 그대로 나온다.
+*/
+.rent-trend__break-note {
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--warn-line);
+  border-radius: 6px;
+  background: var(--warn-bg);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.rent-trend__break {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  left: -2.5px;
+  border-left: 2px dashed var(--under);
+}
+
+.rent-trend__tags {
+  display: grid;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.rent-trend__tag {
+  min-width: 0;
+  color: var(--under);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.rent-trend__tag--before {
+  padding-right: 4px;
+  text-align: right;
+}
+
+.rent-trend__tag--after {
+  padding-left: 4px;
+  text-align: left;
+}
+
 /* ── 상권 개업·폐업 (서울시 공표 · 결정 0033) ─────────────────────────────── */
 
 /*

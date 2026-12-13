@@ -7,12 +7,15 @@ import {
   defaultBldType,
   isRentStatList,
   RENT_NO_COORD_TEXT,
+  rentSourceBasis,
   rentSummary,
   toRentRows,
   typeOptions,
 } from '../lib/rentStats';
 import {
   isRentHistoryList,
+  RENT_NEW_TABLE_NOTE,
+  RENT_NEW_TABLE_TAG,
   RENT_TREND_QUARTERS,
   rentStepWidths,
   rentTrend,
@@ -190,9 +193,16 @@ export function RentStatSection({
   const isOffice = bldType === '오피스';
   // 카드 줄 → 그 줄의 원본(최신 한 줄). 같은 조사구역·같은 종류면 값도 같다(상권이 둘이어도 조사구역 값은 하나).
   const statOf = (regionNm: string) => rows.find((s) => s.bld_type === bldType && s.rone_region_nm === regionNm);
+  // 날짜 줄의 부동산원 조각 = 이 카드 줄들의 분기(결정 0046) — 고르개와 무관하게 카드 전체 줄(네 종류)로 센다(요약 줄과 같은 범위).
+  const roneBasis = rentSourceBasis(rows);
 
   return (
-    <SectionCard plan={plan} className="rent" summary={summary}>
+    <SectionCard
+      plan={plan}
+      className="rent"
+      summary={summary}
+      sourceBasis={roneBasis === null ? undefined : { rone: roneBasis }}
+    >
       <p className="rent__lead">
         <strong>이 건물의 임대료가 아니라 이 건물이 속한 상권의 조사값입니다.</strong> 한국부동산원이
         분기마다 표본을 조사해 공표한 값을 그대로 옮겨 적었습니다.
@@ -380,6 +390,8 @@ function RentTrendFigure({ trend }: { trend: RentTrend }) {
         {`최근 ${RENT_TREND_QUARTERS}분기 흐름 — 조사 상권 평균, 이 건물 값이 아님`}
         <span className="rent-trend__dir">{`왼쪽 ${trend.first} → 오른쪽 ${trend.last}`}</span>
       </figcaption>
+      {/* 창이 옛 표·새 표에 걸칠 때만(결정 0046 · 👤 그림 2 「가」) — 표가 바뀐 곳을 시세 변화로 읽지 않게. */}
+      {trend.newTableAt !== null && <p className="rent-trend__break-note">{RENT_NEW_TABLE_NOTE}</p>}
       <div className="rent-trend__charts">
         {trend.charts.map((c) => (
           <div className="rent-trend__chart" key={c.key} data-metric={c.key} role="img" aria-label={c.aria}>
@@ -393,13 +405,15 @@ function RentTrendFigure({ trend }: { trend: RentTrend }) {
                 className="rent-trend__cols"
                 style={{ gridTemplateColumns: `repeat(${c.bars.length}, minmax(0, 1fr))` }}
               >
-                {c.bars.map((b) => (
+                {c.bars.map((b, i) => (
                   <span
                     className="rent-trend__col"
                     key={b.quarter}
                     data-quarter={b.quarter}
                     title={`${b.label} ${b.text ?? '공표값 없음'}`}
                   >
+                    {/* 첫 새 표 칸의 왼쪽 틈에 세로 점선(칸 틈 3px 가운데 · CSS). */}
+                    {i === trend.newTableAt && <span className="rent-trend__break" />}
                     {b.geom ? (
                       <span
                         className={`rent-trend__bar${b.geom.neg ? ' rent-trend__bar--neg' : ''}`}
@@ -412,10 +426,31 @@ function RentTrendFigure({ trend }: { trend: RentTrend }) {
                 ))}
               </div>
             </div>
+            {trend.newTableAt !== null && <NewTableTag at={trend.newTableAt} n={c.bars.length} />}
           </div>
         ))}
       </div>
       {trend.hasGap && <p className="rent-trend__note">{TREND_GAP_NOTE}</p>}
     </figure>
+  );
+}
+
+/**
+ * 그림 아래 「새 표 →」(결정 0046) — 막대 칸과 같은 칸 나눔 위에서 점선 옆에 붙는다.
+ * ⓘ 칸 하나(휴대폰 약 44px · 넓은 화면 약 37px)엔 글이 안 들어갈 수 있어, 점선의 **넓은 쪽**에 둔다 —
+ *   새 표 칸이 창의 뒤 절반이면 점선 왼쪽에 오른쪽 맞춤(화살표 끝이 점선에 닿는다), 앞 절반이면 점선 오른쪽에 왼쪽 맞춤.
+ * ⓘ 뜻은 그림 이름(aria-label)이 이미 말한다 — 이 글은 눈으로 보는 사람 몫(그림 안이라 읽는 기기엔 안 읽힌다).
+ */
+function NewTableTag({ at, n }: { at: number; n: number }) {
+  const before = at >= n / 2;
+  return (
+    <div className="rent-trend__tags" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
+      <span
+        className={`rent-trend__tag ${before ? 'rent-trend__tag--before' : 'rent-trend__tag--after'}`}
+        style={{ gridColumn: before ? `1 / ${at + 1}` : `${at + 1} / -1` }}
+      >
+        {RENT_NEW_TABLE_TAG}
+      </span>
+    </div>
   );
 }

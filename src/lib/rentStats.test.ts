@@ -11,6 +11,7 @@ import {
   lacksCoord,
   quarterLabel,
   RENT_NO_COORD_SUMMARY,
+  rentSourceBasis,
   rentSummary,
   toRentRows,
   typeOptions,
@@ -415,5 +416,53 @@ describe('lacksCoord — 좌표 없는 건물 (2026-10-06)', () => {
   it('좌표가 있으면 거짓이다 (0 도 좌표다)', () => {
     expect(lacksCoord({ lat: 37.5, lng: 127.03 })).toBe(false);
     expect(lacksCoord({ lat: 0, lng: 0 })).toBe(false);
+  });
+});
+
+/**
+ * 날짜 줄의 부동산원 조각(결정 0046 · 👤 2026-12-14 그림 1 「가」) — 서버 표 전체 최댓값이 아니라 **카드 줄들의 분기**.
+ */
+describe('rentSourceBasis — 카드 날짜 줄의 부동산원 조각 (결정 0046)', () => {
+  it('★ 섞임 — 상가 2026Q3 · 오피스 2026Q2 → 머리 3분기 · 다른 분기인 종류만 괄호', () => {
+    const rows = [
+      stat({ quarter: '2026Q3' }),
+      stat({ bld_type: '중대형상가', quarter: '2026Q3' }),
+      stat({ bld_type: '오피스', quarter: '2026Q2' }),
+    ];
+    expect(rentSourceBasis(rows)).toBe('2026년 3분기 조사 (오피스 2026년 2분기)');
+  });
+
+  it('★ 한 분기뿐(2분기만 받은 상권) → 괄호 없이 그 분기 — 표 전체가 3분기여도 이 카드는 2분기', () => {
+    expect(rentSourceBasis([stat(), stat({ bld_type: '오피스' })])).toBe('2026년 2분기 조사');
+  });
+
+  it('전부 같은 분기 → 괄호 없음', () => {
+    const rows = ['집합상가', '중대형상가', '소규모상가', '오피스'].map((t) => stat({ bld_type: t, quarter: '2026Q3' }));
+    expect(rentSourceBasis(rows)).toBe('2026년 3분기 조사');
+  });
+
+  it('★ 줄 없음 → null(날짜 줄은 서버 값 그대로) · 값이 하나도 없는 줄(화면에 없는 줄)·못 읽는 분기는 안 센다', () => {
+    expect(rentSourceBasis([])).toBeNull();
+    const empty = stat({ quarter: '2026Q3', vacancy_rate: null, rent_per_m2: null, yield_rate: null });
+    expect(rentSourceBasis([empty])).toBeNull();
+    expect(rentSourceBasis([empty, stat({ bld_type: '오피스' })])).toBe('2026년 2분기 조사');
+    expect(rentSourceBasis([stat({ quarter: '2026-3' }), stat({ bld_type: '오피스' })])).toBe('2026년 2분기 조사');
+  });
+
+  it('머리 = 줄이 가장 많은 분기 · 같으면 더 새 분기 · 한 종류에 다른 분기가 여럿이면 새 분기부터', () => {
+    // 2분기 줄 둘 vs 3분기 줄 하나 → 머리 2분기 · 3분기인 집합상가가 괄호.
+    const more = [stat({ quarter: '2026Q3' }), stat({ bld_type: '오피스' }), stat({ bld_type: '중대형상가' })];
+    expect(rentSourceBasis(more)).toBe('2026년 2분기 조사 (집합상가 2026년 3분기)');
+    // 하나씩 → 새 분기(3분기)가 머리.
+    expect(rentSourceBasis([stat({ bld_type: '오피스' }), stat({ quarter: '2026Q3' })])).toBe(
+      '2026년 3분기 조사 (오피스 2026년 2분기)',
+    );
+    const many = [
+      stat({ quarter: '2026Q3' }),
+      stat({ quarter: '2026Q3', rone_region_nm: '서울>강남>신사역' }),
+      stat({ bld_type: '오피스', quarter: '2026Q1', rone_region_nm: 'a' }),
+      stat({ bld_type: '오피스', quarter: '2026Q2', rone_region_nm: 'b' }),
+    ];
+    expect(rentSourceBasis(many)).toBe('2026년 3분기 조사 (오피스 2026년 2분기·2026년 1분기)');
   });
 });
