@@ -404,6 +404,61 @@ def test_statbl_ids_cover_every_bld_type_and_metric():
             assert metric in target.STATBL_IDS[bt], (bt, metric)
 
 
+def _all_ids(tables):
+    return [tables[bt][m] for bt in target.BLD_TYPES for m in target.METRICS]
+
+
+# 2026-12-13 라이브 실측으로 받은 새 표 번호(차례 = floor_util, region_rent, vacancy, rent_price_index,
+# yield, conversion). 코드에 옮겨 적은 것과 글자로 대조한다.
+NEW_IDS_2026Q3 = {
+    "집합상가": "T265223143706844 T265403143656863 T267763143643502 "
+                "T263223143803944 T265693143819594 T269083143829036",
+    "중대형상가": "T261943143757415 T269343143745470 T267693143622612 "
+                  "T261873143732011 T263423143761263 T269993143631935",
+    "소규모상가": "T265443143777773 T269273143698159 T262053143683833 "
+                  "T266483143672471 T263433143798468 T265023143785924",
+    "오피스": "T264253143848552 T264053143882231 T266043143871521 "
+              "T261343143863762 T266013143663322 T269683143851903",
+}
+
+
+def test_new_table_ids_match_the_measured_list_letter_by_letter():
+    order = ("floor_util", "region_rent", "vacancy", "rent_price_index", "yield", "conversion")
+    for bt, ids in NEW_IDS_2026Q3.items():
+        assert target.STATBL_IDS_2026Q3[bt] == dict(zip(order, ids.split(), strict=True)), bt
+    assert set(target.STATBL_IDS_2026Q3) == set(target.BLD_TYPES)
+
+
+def test_table_ids_never_repeat_within_or_across_series():
+    """번호 하나가 두 자리에 있으면 다른 지표·다른 종류의 값이 에러 없이 들어온다."""
+    old, new = _all_ids(target.STATBL_IDS), _all_ids(target.STATBL_IDS_2026Q3)
+    assert len(old) == len(set(old)) == 24
+    assert len(new) == len(set(new)) == 24
+    assert not set(old) & set(new)
+
+
+@pytest.mark.parametrize("qid,series", [
+    ("202403", "old"), ("202504", "old"), ("202601", "old"), ("202602", "old"),
+    ("202603", "new"), ("202604", "new"), ("202701", "new"),
+])
+def test_statbl_id_switches_at_2026q3(qid, series):
+    tables = target.STATBL_IDS if series == "old" else target.STATBL_IDS_2026Q3
+    for bt in target.BLD_TYPES:
+        for metric in target.METRICS:
+            assert target.statbl_id_for(bt, metric, qid) == tables[bt][metric]
+
+
+@pytest.mark.parametrize("qid,expected", [
+    ("202602", "TT244763134428698"),     # 지난 분기를 다시 받을 때는 옛 표
+    ("202603", "T266043143871521"),
+])
+def test_collect_one_asks_the_table_of_that_quarter(tmp_path, qid, expected):
+    s = _FakeSession([_FakeResponse(200, envelope([ROW_REGION_RENT]))])
+    assert target.collect_one(s, "K", "오피스", "vacancy", qid, str(tmp_path))["status"] == "done"
+    assert s.calls[0]["params"]["STATBL_ID"] == expected
+    assert s.calls[0]["params"]["WRTTIME_IDTFR_ID"] == qid
+
+
 def test_bld_type_slug_covers_every_bld_type():
     for bt in target.BLD_TYPES:
         assert bt in target.BLD_TYPE_SLUG, bt
@@ -521,3 +576,66 @@ def test_main_중간_기록이_실패해도_수집은_계속되고_경고를_남
     # 100에서 실패 → 기준점이 안 밀리므로 **다음 호출(101)에서 곧바로 재시도**한다.
     # 값이 누적치라 한 번만 성공해도 그때까지의 호출이 전부 장부에 들어간다(손실 0).
     assert flushed == [101, 201, 250]
+
+
+# ── 10. 최신 분기가 전부 INFO-200 — 까닭 후보 한 줄 ───────────────────────────
+
+
+NO_DATA = {"status": "failed", "row_count": None, "calls": 1,
+           "error_msg": "CODE=INFO-200 해당하는 데이터가 없습니다."}
+DONE = {"status": "done", "row_count": 1, "error_msg": None, "calls": 1}
+
+
+def test_collect_one_info_200_is_recognised_as_no_data(tmp_path):
+    """진짜 응답 → collect_one → 판정까지 한 줄로 잇는다(문구가 어긋나면 안내가 영영 안 뜬다)."""
+    body = {"RESULT": {"CODE": "INFO-200", "MESSAGE": "해당하는 데이터가 없습니다."}}
+    r = target.collect_one(_FakeSession([_FakeResponse(200, body)]), "K", "오피스", "vacancy",
+                           "202604", str(tmp_path))
+    assert r["status"] == "failed" and target.is_no_data_result(r)
+
+
+@pytest.mark.parametrize("msg", [None, "", "CODE=ERROR-500 INFO-200 아님", "HTTP 503",
+                                 "0건 응답 — 아직 발표 안 된 분기로 보인다"])
+def test_other_failures_are_not_no_data(msg):
+    assert not target.is_no_data_result({"error_msg": msg})
+
+
+def test_all_no_data_needs_at_least_one_and_every_one():
+    assert target.all_no_data([NO_DATA, NO_DATA])
+    assert not target.all_no_data([NO_DATA, DONE])
+    assert not target.all_no_data([DONE])
+    assert not target.all_no_data([])
+
+
+def _run_main_with(monkeypatch, result_of, quarters=("202602", "202603")):
+    """main() 을 (종류, 지표, 분기) → 결과 함수로 돌린다. 끝 분기는 202603."""
+    pending = [(bt, m, q, 0) for q in quarters for bt in target.BLD_TYPES for m in target.METRICS]
+    _stub_main_deps(monkeypatch, pending, [])
+    monkeypatch.setattr(target, "collect_one",
+                        lambda _s, _k, bt, m, q, _d, **_kw: dict(result_of(bt, m, q)))
+    monkeypatch.setattr(sys, "argv", ["prog", "--end-qid", "202603", "--quarters", "2"])
+    return target.main()
+
+
+def test_main_prints_the_hint_when_the_latest_quarter_is_all_no_data(monkeypatch, capsys):
+    """지난 분기를 잘 받았어도, 최신 분기가 전부 INFO-200 이면 한 줄이 뜬다."""
+    assert _run_main_with(monkeypatch, lambda bt, m, q: NO_DATA if q == "202603" else DONE) == 0
+    out = capsys.readouterr().out
+    assert out.count("[확인] 202603 은 받은 24개 조합이 전부 INFO-200") == 1
+    assert "표 번호를 또 바꿨을 수 있습니다" in out and "SttsApiTbl.do" in out and "(YYYY년N분기~)" in out
+
+
+@pytest.mark.parametrize("label,result_of", [
+    ("최신 분기 하나만 받아도", lambda bt, m, q: DONE if (bt, m) == ("오피스", "yield") else NO_DATA),
+    ("지난 분기만 INFO-200", lambda bt, m, q: NO_DATA if q == "202602" else DONE),
+    ("전부 받음", lambda bt, m, q: DONE),
+])
+def test_main_stays_quiet_otherwise(monkeypatch, capsys, label, result_of):
+    assert _run_main_with(monkeypatch, result_of) == 0
+    assert "[확인]" not in capsys.readouterr().out, label
+
+
+def test_main_stays_quiet_when_the_latest_quarter_was_not_fetched(monkeypatch, capsys):
+    """예산이 끝나 최신 분기를 하나도 안 물었으면 아무 말도 하지 않는다."""
+    assert _run_main_with(monkeypatch, lambda bt, m, q: NO_DATA, quarters=("202602",)) == 0
+    assert "[확인]" not in capsys.readouterr().out

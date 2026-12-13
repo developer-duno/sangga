@@ -60,8 +60,8 @@ python scripts/collectors/load_nts_base_price.py                   # ★ 호실 
 #   자동 감시 없음(결정 0021): 매년 3월 사람이 재다운로드 → 재적재 → post_load.py
 python scripts/build_rone_map.py --seed scripts/seeds/district_rone_map.csv    # ★ 매핑 seed 고쳤으면 커밋 전 이 관문(exit 0)
 python scripts/collectors/collect_rone.py --dry-run --end-qid <분기> --quarters 1   # 미리보기 — ⚠️ `--dry-run` 도 `collect_progress` 에 pending 씨앗을 쓴다(collect_transactions 와 같다)
-python scripts/collectors/collect_rone.py --end-qid <분기> --quarters 1             # R-ONE API → raw JSONL (이어받기 · 4유형×6지표)
-python scripts/collectors/load_rone.py --dry-run                   # raw → rent_stat 미리보기(DB 쓰기 0)
+python scripts/collectors/collect_rone.py --end-qid <분기> --quarters 1             # R-ONE API → raw JSONL (이어받기 · 4유형×6지표 · 표 번호는 분기마다 고른다 — 202602 까지 옛 표 · 202603 부터 새 표(`statbl_id_for`) · 장부에 failed 로 남은 분기는 `--retry-failed` 를 붙인다(시도 5번 미만만) · 끝에 `[확인] … 전부 INFO-200` 이 뜨면 공표 전이거나 표 번호가 또 바뀐 것)
+python scripts/collectors/load_rone.py --dry-run                   # raw → rent_stat 미리보기(DB 쓰기 0) — 종류마다 「짝 표 이름 중 최신 분기에 없는 것 N개」를 본다(그 상권은 화면에 앞 분기 값이 남는다)
 python scripts/collectors/load_rone.py                             # rent_stat 적재 → 끝나면 post_load.py · --check (⚠️ 게시 시기 근거가 없다 — 알려진한계 §3)
 python scripts/collectors/collect_seoul_openclose.py --dry-run --end-quarter <분기> --quarters 22  # API 1회로 행수 + 장부 읽기만 (DB 쓰기 0)
 python scripts/collectors/collect_seoul_openclose.py --end-quarter <분기> --quarters 22           # API → data/raw/seoul_openclose/api/ (이어받기 · 최신 분기부터 · 22분기 ≈ 1,700회)

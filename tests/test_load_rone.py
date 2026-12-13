@@ -3,7 +3,7 @@
 scripts/collectors/load_rone.py 단위 테스트
 
 라이브 Supabase 없이 검증한다:
-  1. build_name_lookup            — {GRP_NM: GRP_ID} 조회표 + 이름 충돌 감지
+  1. build_name_lookup            — {GRP_FULLNM: GRP_ID} 조회표 + 이름 충돌 감지
   2. api_quarter_to_db_quarter    — '202602' -> '2026Q2', 이상 형식은 None
   3. build_floor_util_ratio       — null 키 생략 / '임대료' 행 배제
   4. resolve_region_code          — 이름 매칭·미매칭
@@ -46,11 +46,12 @@ FU_GANGNAM_NULLVAL = {"GRP_ID": "1168000000", "GRP_NM": "강남", "GRP_FULLNM": 
 FU_TEHERAN_1F = {"GRP_ID": "1168000001", "GRP_NM": "테헤란로", "GRP_FULLNM": "서울>강남>테헤란로",
                  "CLS_NM": "1층", "ITM_NM": "효용비율", "DTA_VAL": "74.6"}
 
-REGION_RENT_GANGNAM = {"CLS_NM": "강남", "ITM_NM": "임대료", "DTA_VAL": "54.11"}
-VACANCY_GANGNAM = {"CLS_NM": "강남", "ITM_NM": "공실률", "DTA_VAL": "3.2"}
-YIELD_GANGNAM_OK = {"CLS_NM": "강남", "ITM_NM": "투자수익률", "DTA_VAL": "4.5"}
-YIELD_GANGNAM_OTHER = {"CLS_NM": "강남", "ITM_NM": "소득수익률", "DTA_VAL": "99.9"}
-REGION_RENT_UNKNOWN = {"CLS_NM": "존재하지않는상권", "ITM_NM": "임대료", "DTA_VAL": "10.0"}
+REGION_RENT_GANGNAM = {"CLS_NM": "강남", "CLS_FULLNM": "서울>강남", "ITM_NM": "임대료", "DTA_VAL": "54.11"}
+VACANCY_GANGNAM = {"CLS_NM": "강남", "CLS_FULLNM": "서울>강남", "ITM_NM": "공실률", "DTA_VAL": "3.2"}
+YIELD_GANGNAM_OK = {"CLS_NM": "강남", "CLS_FULLNM": "서울>강남", "ITM_NM": "투자수익률", "DTA_VAL": "4.5"}
+YIELD_GANGNAM_OTHER = {"CLS_NM": "강남", "CLS_FULLNM": "서울>강남", "ITM_NM": "소득수익률", "DTA_VAL": "99.9"}
+REGION_RENT_UNKNOWN = {"CLS_NM": "존재하지않는상권", "CLS_FULLNM": "서울>존재하지않는상권",
+                       "ITM_NM": "임대료", "DTA_VAL": "10.0"}
 
 
 # ── 1. build_name_lookup ─────────────────────────────────────────────────────
@@ -58,20 +59,20 @@ REGION_RENT_UNKNOWN = {"CLS_NM": "존재하지않는상권", "ITM_NM": "임대�
 
 def test_build_name_lookup_maps_name_to_id():
     lookup, conflicts = target.build_name_lookup([FU_GANGNAM_1F, FU_TEHERAN_1F])
-    assert lookup == {"강남": "1168000000", "테헤란로": "1168000001"}
+    assert lookup == {"서울>강남": "1168000000", "서울>강남>테헤란로": "1168000001"}
     assert not conflicts
 
 
-def test_build_name_lookup_flags_conflicting_ids_without_crashing():
-    """같은 이름·다른 GRP_ID가 나오면 죽이지 않고 conflicts에 기록만 한다."""
+def test_build_name_lookup_drops_a_full_name_that_has_two_ids():
+    """전체 이름까지 같은데 GRP_ID가 다르면 어느 쪽에도 값을 안 붙인다(먼저 온 쪽을 고르지 않는다)."""
     conflicting = dict(FU_GANGNAM_1F, GRP_ID="9999999999")
-    lookup, conflicts = target.build_name_lookup([FU_GANGNAM_1F, conflicting])
-    assert lookup["강남"] == "1168000000", "먼저 온 값을 유지한다"
-    assert conflicts["강남"] == 1
+    lookup, conflicts = target.build_name_lookup([FU_GANGNAM_1F, conflicting, FU_TEHERAN_1F])
+    assert lookup == {"서울>강남>테헤란로": "1168000001"}
+    assert conflicts == {"서울>강남": 2}
 
 
 def test_build_name_lookup_skips_blank_name_or_id():
-    rows = [dict(FU_GANGNAM_1F, GRP_NM=""), dict(FU_GANGNAM_1F, GRP_ID=None)]
+    rows = [dict(FU_GANGNAM_1F, GRP_FULLNM=""), dict(FU_GANGNAM_1F, GRP_ID=None)]
     lookup, _ = target.build_name_lookup(rows)
     assert lookup == {}
 
@@ -121,7 +122,7 @@ def test_build_floor_util_ratio_empty_when_no_matching_rows():
 
 def test_resolve_region_code_matches_by_name():
     lookup, _ = target.build_name_lookup([FU_GANGNAM_1F])
-    assert target.resolve_region_code("강남", lookup) == "1168000000"
+    assert target.resolve_region_code("서울>강남", lookup) == "1168000000"
 
 
 def test_resolve_region_code_unmatched_is_none():
@@ -151,7 +152,7 @@ def test_build_metric_by_region_counts_unmatched_names():
     lookup, _ = target.build_name_lookup([FU_GANGNAM_1F])
     by_region, unmatched = target.build_metric_by_region([REGION_RENT_UNKNOWN], lookup)
     assert by_region == {}
-    assert unmatched["존재하지않는상권"] == 1
+    assert unmatched["서울>존재하지않는상권"] == 1
 
 
 def test_build_metric_by_region_yield_accepts_only_investment_return_item():
@@ -469,8 +470,8 @@ def _seed(raw_dir, rent_item="임대료", income_item="소득수익률"):
     _write_raw(raw_dir, "집합상가", "floor_util",
                [_fu("1층", "효용비율", 100.0), _fu("1층", rent_item, 74.6)])
     _write_raw(raw_dir, "집합상가", "yield",
-               [{"CLS_NM": "테헤란로", "ITM_NM": "투자수익률", "DTA_VAL": 1.9},
-                {"CLS_NM": "테헤란로", "ITM_NM": income_item, "DTA_VAL": 0.9}])
+               [{"CLS_FULLNM": "서울>강남>테헤란로", "ITM_NM": "투자수익률", "DTA_VAL": 1.9},
+                {"CLS_FULLNM": "서울>강남>테헤란로", "ITM_NM": income_item, "DTA_VAL": 0.9}])
 
 
 def test_main_returns_0_when_both_new_columns_are_filled(monkeypatch, tmp_path, capsys):
@@ -510,7 +511,7 @@ def test_unknown_rent_buckets_are_counted_and_left_out(tmp_path, capsys):
 
     _write_raw(tmp_path, "집합상가", "floor_util", rows + [_fu("1층", "효용비율", 100.0)])
     _write_raw(tmp_path, "집합상가", "yield",
-               [{"CLS_NM": "테헤란로", "ITM_NM": "소득수익률", "DTA_VAL": 0.9}])
+               [{"CLS_FULLNM": "서울>강남>테헤란로", "ITM_NM": "소득수익률", "DTA_VAL": 0.9}])
     records, stats, _ = target.process_bld_type(str(tmp_path), "집합상가")
     assert sum(stats["floor_rent_unknown_bucket"].values()) == 2
     assert records[0]["floor_rent"] == {"1": 74.6}
@@ -541,8 +542,8 @@ def _write_quarters(raw_dir, bld_type, rent_items, income_items):
             lines["floor_util"].append({"bld_type": bld_type, "metric": "floor_util",
                                         "quarter_id": quarter, "fetched_at": "x", "row": row})
     for quarter, income_item in income_items.items():
-        for row in ({"CLS_NM": "테헤란로", "ITM_NM": "투자수익률", "DTA_VAL": 1.9},
-                    {"CLS_NM": "테헤란로", "ITM_NM": income_item, "DTA_VAL": 0.9}):
+        for row in ({"CLS_FULLNM": "서울>강남>테헤란로", "ITM_NM": "투자수익률", "DTA_VAL": 1.9},
+                    {"CLS_FULLNM": "서울>강남>테헤란로", "ITM_NM": income_item, "DTA_VAL": 0.9}):
             lines["yield"].append({"bld_type": bld_type, "metric": "yield",
                                    "quarter_id": quarter, "fetched_at": "x", "row": row})
     for metric, rows in lines.items():
@@ -611,3 +612,108 @@ def test_process_bld_type_puts_each_yield_in_its_own_column(tmp_path):
     assert r["floor_rent"] == {"1": 74.6}
     assert r["floor_util_ratio"] == {"1": 100.0}
     assert (stats["floor_rent_filled"], stats["income_yield_filled"]) == (1, 1)
+
+
+# ── 13. 2026년 3분기 새 표 — 겹치는 잎 이름 · 짝 표에서 끊긴 이름 ─────────────────
+
+
+def _raw(raw_dir, bld_type, metric, rows_by_quarter):
+    """{분기: [row…]} 를 원본 파일 하나로 쓴다."""
+    import json
+    path = target.raw_path(str(raw_dir), bld_type, metric)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fp:
+        for quarter, rows in rows_by_quarter.items():
+            for row in rows:
+                fp.write(json.dumps({"bld_type": bld_type, "metric": metric, "quarter_id": quarter,
+                                     "fetched_at": "x", "row": row}, ensure_ascii=False) + "\n")
+
+
+def _metric(full, itm_nm, val):
+    return {"CLS_NM": full.split(">")[-1], "CLS_FULLNM": full, "ITM_NM": itm_nm, "DTA_VAL": val}
+
+
+def _office_quarter(regions):
+    """{전체 이름: (GRP_ID, 공실률)} → 오피스 한 분기의 (floor_util, vacancy, yield) 줄들."""
+    fu, vac, yld = [], [], []
+    for full, (gid, vacancy) in regions.items():
+        fu.append(_fu("1층", "임대료", 20.0, gid=gid, nm=full.split(">")[-1], full=full))
+        vac.append(_metric(full, "공실률", vacancy))
+        yld += [_metric(full, "투자수익률", 1.5), _metric(full, "소득수익률", 0.9)]
+    return fu, vac, yld
+
+
+def _write_office(raw_dir, by_quarter):
+    parts = {q: _office_quarter(regions) for q, regions in by_quarter.items()}
+    for i, metric in enumerate(("floor_util", "vacancy", "yield")):
+        _raw(raw_dir, "오피스", metric, {q: p[i] for q, p in parts.items()})
+
+
+def test_same_leaf_names_do_not_mix_between_regions(tmp_path):
+    """★ 새 오피스 표는 잎 이름 "기타"가 여덟 곳이다 — 지역마다 제 값이 제 줄에 서야 한다.
+
+    옛 코드는 잎 이름으로 이어, 맨 먼저 나온 "기타" 한 줄에 여덟 지역 값이 차례로 덮어써지고
+    (마지막 지역 값이 남음) 나머지 일곱 줄은 비었다.
+    """
+    regions = {"부산>기타": (101, 11.0), "대구>기타": (102, 22.0), "서울>기타지역>기타": (103, 33.0),
+               "서울>도심지역>도심지역": (104, 44.0), "서울>도심지역": (105, 55.0)}
+    _write_office(tmp_path, {"202603": regions})
+    records, stats, _ = target.process_bld_type(str(tmp_path), "오피스")
+    got = {r["region_nm"]: (r["region_code"], r["vacancy_rate"], r["quarter"]) for r in records}
+    assert got == {nm: (str(gid), vac, "2026Q3") for nm, (gid, vac) in regions.items()}
+    assert not stats["unmatched"] and not stats["conflicts"]
+
+
+def test_region_missing_from_floor_util_does_not_borrow_a_same_leaf(tmp_path):
+    """floor_util 에 없는 "대구>기타" 값이, 잎 이름이 같은 "부산>기타" 줄로 새지 않는다."""
+    _write_office(tmp_path, {"202603": {"부산>기타": (101, 11.0)}})
+    _raw(tmp_path, "오피스", "vacancy", {"202603": [_metric("부산>기타", "공실률", 11.0),
+                                                _metric("대구>기타", "공실률", 99.0)]})
+    records, stats, _ = target.process_bld_type(str(tmp_path), "오피스")
+    assert [(r["region_nm"], r["vacancy_rate"]) for r in records] == [("부산>기타", 11.0)]
+    assert stats["unmatched"] == {"대구>기타": 1}
+
+
+def test_main_1_when_one_full_name_has_two_region_ids(monkeypatch, tmp_path, capsys):
+    """화면은 전체 이름으로 읽는다 — 이름 하나에 번호 둘이면 두 지역이 한 상권으로 서므로 멈춘다."""
+    _write_office(tmp_path, {"202603": {"부산>기타": (101, 11.0)}})
+    fu = _office_quarter({"부산>기타": (101, 0)})[0] + _office_quarter({"부산>기타": (102, 0)})[0] \
+        + _office_quarter({"대구>기타": (103, 0)})[0]
+    _raw(tmp_path, "오피스", "floor_util", {"202603": fu})
+    _raw(tmp_path, "오피스", "yield", {"202603": [_metric("대구>기타", "소득수익률", 0.9)]})
+    assert _run_all_types(monkeypatch, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "지역 번호(GRP_ID)가 여럿입니다: 부산>기타." in out
+    assert "새 칸이 비었습니다" not in out, "다른 관문이 아니라 이 관문이 멈춘 것이어야 한다"
+
+
+def _rec(quarter, region_nm):
+    return {"quarter": quarter, "region_nm": region_nm}
+
+
+def test_mapped_names_gone_counts_only_names_this_type_used_to_have():
+    records = [_rec("2026Q1", "서울>강남>옛이름"), _rec("2026Q2", "서울>강남>교대역"),
+               _rec("2026Q2", "서울>강남>테헤란로"), _rec("2026Q2", "경기>짝없음"),
+               _rec("2026Q3", "서울>강남>테헤란로"), _rec("2026Q3", None)]
+    mapped = {"서울>강남>옛이름", "서울>강남>교대역", "서울>강남>테헤란로", "서울>이 종류엔 없던 이름"}
+    assert target.mapped_names_gone(records, mapped) == ["서울>강남>교대역", "서울>강남>옛이름"]
+    assert target.mapped_names_gone([], mapped) == []
+
+
+def test_read_mapped_names_reads_the_committed_seed():
+    names = target.read_mapped_names()
+    assert len(names) == 85          # R-ONE 잎 88개 중 이어진 85개(알려진한계.md §1)
+    assert "서울>강남>테헤란로" in names and "rone_region_nm" not in names
+
+
+def test_report_prints_gone_names_per_type_without_stopping(monkeypatch, tmp_path, capsys):
+    """종류마다 따로 센다 — 오피스만 상권이 다시 나뉘었다면 오피스 줄에만 개수가 선다."""
+    _write_office(tmp_path, {"202602": {"서울>강남>교대역": (1, 5.0), "서울>강남>테헤란로": (2, 6.0)},
+                             "202603": {"서울>강남지역>테헤란로": (3, 7.0)}})
+    _seed(tmp_path)                  # 집합상가 2026Q2 한 분기(테헤란로 있음)
+    assert _run_all_types(monkeypatch, tmp_path) == 0
+    out = capsys.readouterr().out
+    office, jiphap = out.split("[ 오피스 ]")[1].split("[ 집합상가 ]")
+    assert "최신 분기에 없는 것 2개 — 화면은 그 상권에 앞 분기 값을 계속 보여 준다: " \
+           "서울>강남>교대역, 서울>강남>테헤란로" in office
+    assert "최신 분기에 없는 것 0개" in jiphap and "계속 보여 준다" not in jiphap

@@ -7,8 +7,10 @@ collect_rone.py가 받아둔 raw(24개 파일: 4건물유형 x 6지표)를 읽�
 
 무엇을 하나:
   1. 지역 매칭 — R-ONE의 지역 축은 시군구가 아니라 상권이다(§1.2). floor_util
-     표만 GRP_ID(지역 식별자)를 직접 준다고 보고, 나머지 5개 표는 CLS_NM(지역
-     이름 텍스트)만 있다고 보아 floor_util의 이름→GRP_ID 조회표로 되짚는다.
+     표만 GRP_ID(지역 식별자)를 주고, 나머지 5개 표의 CLS_ID 는 **다른 번호 체계**라
+     지역의 **전체 이름**(GRP_FULLNM = CLS_FULLNM, 예: "서울>강남>테헤란로")으로 잇는다.
+     ⛔ 잎 이름(GRP_NM·CLS_NM)으로 잇지 않는다 — 2026년 3분기 오피스부터 "기타"가 여덟 곳
+     (부산>기타 · 대구>기타 …)이라 여덟 지역 값이 한 줄에 덮어써진다.
   2. 층별효용비율 — floor_util 표의 CLS_NM(층 7구간)을 floor_bucket_key()로
      jsonb 키("-1"·"1".."5"·"6+")로 바꾼다. ITM_NM='효용비율'인 행만 채택하고,
      값이 없는 층은 키 자체를 만들지 않는다(0 금지 —
@@ -26,8 +28,11 @@ collect_rone.py가 받아둔 raw(24개 파일: 4건물유형 x 6지표)를 읽�
   - **jsonb만 봐서는 "R-ONE에 애초에 없는 층"과 "이번 분기 값이 빈 층"을 못
     구분한다.** 둘 다 그냥 키가 없는 걸로 보인다. §6.1의 13.3%(지하2층 이하·
     옥탑) 결측은 이 한계 때문에 화면 쪽에서 별도로 안내해야 한다.
-  - **지역 매칭은 이름 문자열 일치에 의존한다.** floor_util 표에 없는 지역
+  - **지역 매칭은 전체 이름 문자열 일치에 의존한다.** floor_util 표에 없는 지역
     이름이 다른 표에만 나오면 그 행은 통째로 스킵된다(unmatched로 카운트).
+  - **부동산원이 상권을 다시 나누면 화면은 옛 값을 계속 보여 준다.** 화면은 짝 표
+    (district_rone_map)의 이름으로 (이름, 종류)마다 최신 분기를 읽으므로, 새 분기에 그 이름이
+    없으면 앞 분기 줄이 남는다 — 종류마다 몇 개인지 보고에 찍는다(멈추지는 않는다).
 
 사용법:
   python scripts/collectors/load_rone.py --dry-run
@@ -35,6 +40,7 @@ collect_rone.py가 받아둔 raw(24개 파일: 4건물유형 x 6지표)를 읽�
   python scripts/collectors/load_rone.py --bld-type 집합상가
 """
 
+import csv
 import json
 import math
 import os
@@ -51,6 +57,8 @@ from collect_rone import BLD_TYPE_SLUG, BLD_TYPES, METRICS
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RAW_SUBDIR = "rone"
+# 우리 상권 ↔ 부동산원 조사구역 짝 표의 확정본(load_rone_map.py 가 DB 로 나른다) — 보고용으로 이름만 읽는다.
+MAP_SEED_PATH = os.path.join(PROJECT_ROOT, "scripts", "seeds", "district_rone_map.csv")
 
 # collect_rone.floor_bucket_key()가 만드는 층 구간 수(지하1층·1~5층·6층이상=7).
 # 채움 비율 보고용 — floor_bucket_key 자체를 import하지 않고 개수만 고정값으로 둔다.
@@ -122,29 +130,27 @@ def api_quarter_to_db_quarter(api_qid):
 
 
 def build_name_lookup(floor_util_rows):
-    """floor_util raw 행들(한 건물유형 x 한 분기 스코프)에서 {GRP_NM: GRP_ID}를 만든다.
+    """floor_util raw 행들(한 건물유형 x 한 분기 스코프)에서 {GRP_FULLNM: GRP_ID}를 만든다.
 
-    같은 이름에 다른 GRP_ID가 나오면(상권 계층 재편 등) 자동으로 죽이지 않고
-    conflicts Counter에 기록만 한다 — 사람이 보고 판단한다.
+    ⛔ 열쇠는 **전체 이름**이다 — 잎 이름은 겹친다(2026년 3분기 오피스 "기타" 8곳).
+    전체 이름까지 같은데 GRP_ID가 다르면 어느 지역인지 고를 근거가 없다 — 그 이름은 조회표에서
+    빼고(값을 아무 데도 안 붙인다) conflicts 에 {이름: GRP_ID 수} 를 남긴다. main() 이 멈춘다.
     반환: (lookup dict, conflicts Counter)
     """
-    lookup = {}
-    conflicts = Counter()
+    ids = defaultdict(set)
     for row in floor_util_rows:
-        name = s(row.get("GRP_NM"))
+        name = s(row.get("GRP_FULLNM"))
         gid = s(row.get("GRP_ID"))
-        if not name or not gid:
-            continue
-        if name in lookup and lookup[name] != gid:
-            conflicts[name] += 1
-            continue
-        lookup[name] = gid
+        if name and gid:
+            ids[name].add(gid)
+    lookup = {name: next(iter(g)) for name, g in ids.items() if len(g) == 1}
+    conflicts = Counter({name: len(g) for name, g in ids.items() if len(g) > 1})
     return lookup, conflicts
 
 
-def resolve_region_code(cls_nm, name_lookup):
-    """CLS_NM(지역명 텍스트) -> GRP_ID(str). 못 찾으면 None(스킵 — 조용히 죽이지 않는다)."""
-    return name_lookup.get(s(cls_nm)) or None
+def resolve_region_code(cls_fullnm, name_lookup):
+    """CLS_FULLNM(지역 전체 이름) -> GRP_ID(str). 못 찾으면 None(스킵 — 조용히 죽이지 않는다)."""
+    return name_lookup.get(s(cls_fullnm)) or None
 
 
 def build_floor_util_ratio(rows):
@@ -261,7 +267,7 @@ def extract_metric_value(row, item_name=None):
 def build_metric_by_region(rows, name_lookup, item_name=None):
     """비-floor 지표 raw 행 목록(한 건물유형 x 한 분기 스코프) -> ({region_code: value}, unmatched Counter).
 
-    CLS_NM(지역명 텍스트)을 floor_util의 이름→GRP_ID 조회표로 region_code화한다.
+    CLS_FULLNM(지역 전체 이름)을 floor_util의 이름→GRP_ID 조회표로 region_code화한다.
     못 찾은 이름은 unmatched로 세고 그 행은 스킵한다(조용히 죽이지 않는다).
     """
     out = {}
@@ -270,9 +276,9 @@ def build_metric_by_region(rows, name_lookup, item_name=None):
         val = extract_metric_value(row, item_name=item_name)
         if val is None:
             continue
-        rc = resolve_region_code(row.get("CLS_NM"), name_lookup)
+        rc = resolve_region_code(row.get("CLS_FULLNM"), name_lookup)
         if rc is None:
-            unmatched[s(row.get("CLS_NM"))] += 1
+            unmatched[s(row.get("CLS_FULLNM"))] += 1
             continue
         out[rc] = val
     return out, unmatched
@@ -341,6 +347,24 @@ def latest_quarter_fill(records):
     latest = max(quarters)
     fr, iy = fill_counts([r for r in records if r.get("quarter") == latest])
     return latest, fr, iy
+
+
+def read_mapped_names(path=MAP_SEED_PATH):
+    """짝 표 확정본에서 부동산원 조사구역 이름(rone_region_nm) 집합을 읽는다."""
+    with open(path, encoding="utf-8", newline="") as fp:
+        return {s(r.get("rone_region_nm")) for r in csv.DictReader(fp)} - {""}
+
+
+def mapped_names_gone(records, mapped_names):
+    """한 종류의 레코드에서, 짝 표 이름 중 **앞 분기엔 있었는데 최신 분기엔 없는** 것(이름순 목록).
+
+    ⓘ 이 종류가 한 번도 조사하지 않은 이름은 세지 않는다 — 짝 표는 네 종류가 함께 쓰므로 그런 이름은
+       늘 있고(예: 집합상가에 없는 오피스 경로), 화면에 남을 앞 분기 값도 없다.
+    """
+    latest, _, _ = latest_quarter_fill(records)
+    seen = {r.get("region_nm") for r in records} & set(mapped_names)
+    now = {r.get("region_nm") for r in records if r.get("quarter") == latest}
+    return sorted(seen - now)
 
 
 def assert_unique(records, fields=("quarter", "region_code", "bld_type")):
@@ -439,7 +463,7 @@ def process_bld_type(raw_dir, bld_type):
             per_metric_rows[metric] = by_region
             if metric == "yield":
                 # 같은 원본에서 소득수익률만 한 번 더 고른다. 미매칭 이름은 위 투자수익률 쪽이
-                # 이미 셌으므로(같은 CLS_NM) 여기서는 다시 세지 않는다.
+                # 이미 셌으므로(같은 이름) 여기서는 다시 세지 않는다.
                 per_metric_rows[INCOME_YIELD_METRIC], _ = build_metric_by_region(
                     m_rows, name_lookup, item_name=INCOME_YIELD_ITEM_NAME)
 
@@ -522,7 +546,8 @@ def print_report(all_stats, broken_total, record_count):
             top = ", ".join("{}({})".format(k, v) for k, v in stats["unmatched"].most_common(5))
             print("  지역명 미매칭 {:,}건 (상위: {})".format(sum(stats["unmatched"].values()), top))
         if stats["conflicts"]:
-            print("  ⚠️ 같은 이름·다른 GRP_ID 충돌 {:,}건".format(sum(stats["conflicts"].values())))
+            print("  ⚠️ 같은 전체 이름·다른 GRP_ID 충돌 {:,}건: {}".format(
+                len(stats["conflicts"]), ", ".join(sorted(stats["conflicts"])[:5])))
         if stats["floor_util_fill"]:
             avg = sum(stats["floor_util_fill"]) / len(stats["floor_util_fill"])
             print("  층별효용비율 평균 채움 비율: {:.1f}% ({}개 지역x분기, §6.1의 66.6%와 참고 대조)".format(
@@ -533,6 +558,11 @@ def print_report(all_stats, broken_total, record_count):
             print("  최신 분기 {}: 층별 임대료 채움 {:,}행 · 소득수익률 채움 {:,}행".format(
                 stats["latest_quarter"], stats.get("latest_floor_rent_filled", 0),
                 stats.get("latest_income_yield_filled", 0)))
+        if "mapped_gone" in stats:
+            gone = stats["mapped_gone"]
+            print("  짝 표(district_rone_map.csv)의 이름 가운데 이 종류의 최신 분기에 없는 것 {:,}개{}".format(
+                len(gone), " — 화면은 그 상권에 앞 분기 값을 계속 보여 준다: {}{}".format(
+                    ", ".join(gone[:5]), " …" if len(gone) > 5 else "") if gone else ""))
         unknown = stats.get("floor_rent_unknown_bucket") or Counter()
         print("  층별 임대료 모르는 층 구간 {:,}줄".format(sum(unknown.values())))
         if unknown:
@@ -596,6 +626,7 @@ def main():
         return 2
 
     bld_types = (opts["bld_type"],) if opts["bld_type"] else BLD_TYPES
+    mapped_names = read_mapped_names()
 
     all_records = []
     all_stats = []
@@ -603,6 +634,7 @@ def main():
     for bld_type in bld_types:
         records, stats, broken = process_bld_type(opts["raw_dir"], bld_type)
         broken_total += broken
+        stats["mapped_gone"] = mapped_names_gone(records, mapped_names)
         all_records.extend(records)
         all_stats.append((bld_type, stats))
 
@@ -618,6 +650,16 @@ def main():
         return 1
 
     print_report(all_stats, broken_total, len(all_records))
+
+    # ⛔ 화면은 rent_stat 을 region_nm(전체 이름)으로 읽는다 — 같은 이름에 지역 번호가 둘이면 다른 두 지역
+    #    값이 한 상권 아래 나란히 선다. 고를 근거가 없으니 적재하지 않는다(2024Q3~2026Q2 실측 0건).
+    conflicted = [(bt, st["conflicts"]) for bt, st in all_stats if st["conflicts"]]
+    if conflicted:
+        print("")
+        for bt, names in conflicted:
+            print("[에러] {} — 전체 이름이 같은데 지역 번호(GRP_ID)가 여럿입니다: {}. 적재하지 않습니다.".format(
+                bt, ", ".join(sorted(names))))
+        return 1
 
     # ⛔ 결정 0031 — 새 두 칸 중 하나라도 0건이면 멈춘다(미리보기도). 항목 이름(ITM_NM) 철자가
     #    틀리거나 원본 모양이 바뀌면 에러 없이 그 칸만 통째로 비고, 라이브에서는 화면의 층별 표나
