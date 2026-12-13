@@ -794,6 +794,20 @@ def test_missing_metrics_is_empty_when_all_six_are_there_and_ignores_the_pre_ser
     assert stats["missing_metrics"] == {}
 
 
+def test_missing_metrics_counts_a_quarter_whose_rows_are_all_blank(tmp_path):
+    """값이 빈 줄만 온 분기도 「받으려던 분기」다 — 여섯 지표가 전부 빠진 것으로 알린다."""
+    _six(tmp_path, blank={("202603", m) for m in target.METRICS})
+    _, stats, _ = target.process_bld_type(str(tmp_path), "오피스")
+    assert stats["missing_metrics"] == {"202603": list(target.METRICS)}
+
+
+def test_missing_metrics_checks_the_first_series_quarter(tmp_path):
+    """표 첫 분기(202403)는 관문이 본다 — 건너뛰는 것은 그 앞 분기(202402)뿐."""
+    _six(tmp_path, quarters=("202403",), drop={("202403", "vacancy")})
+    _, stats, _ = target.process_bld_type(str(tmp_path), "오피스")
+    assert stats["missing_metrics"] == {"202403": ["vacancy"]}
+
+
 @pytest.mark.parametrize("drop,blank,expect", [
     ({("202603", "vacancy")}, set(), "오피스 202603 — 여섯 지표 가운데 vacancy 원본이 없습니다"),
     ({("202603", "floor_util")}, set(), "오피스 202603 — 여섯 지표 가운데 floor_util 원본이 없습니다"),

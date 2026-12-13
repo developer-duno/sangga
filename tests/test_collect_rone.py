@@ -747,3 +747,55 @@ def test_main_counts_only_failed_in_the_requested_quarters(monkeypatch, capsys):
     """요청한 분기 밖의 failed(예: 표 시작 전 68건)는 이 실행의 말에 섞지 않는다."""
     assert _run_main_nothing_pending(monkeypatch, [_row("202402", attempts=5, msg="HTTP 503")]) == 0
     assert capsys.readouterr().out.strip().endswith("처리할 pending이 없습니다 — 이미 다 걷었습니다.")
+
+
+def test_main_nothing_pending_respects_bld_type_and_metric(monkeypatch, capsys):
+    """--bld-type·--metric 으로 좁힌 실행의 말에 다른 종류·지표의 failed 를 섞지 않는다."""
+    rows = [_row("202603", attempts=1, msg="HTTP 503"),
+            _row("202603", attempts=1, msg="HTTP 503", scope="집합상가:yield")]
+    _stub_main_deps(monkeypatch, [], [])
+    monkeypatch.setattr(target, "rest_select", lambda *a, **kw: [dict(r) for r in rows])
+    monkeypatch.setattr(sys, "argv", ["prog", "--bld-type", "오피스", "--metric", "vacancy",
+                                      "--end-qid", "202603", "--quarters", "1"])
+    assert target.main() == 0
+    out = capsys.readouterr().out
+    assert "failed 1개가 남아 있습니다" in out and "집합상가:yield" not in out
+
+
+# ── 12. --retry-failed 는 요청한 분기만 · 2쪽째부터 온 INFO-200 은 시도로 센다 (2u 세션 554) ──
+
+
+def test_retry_failed_only_reopens_the_requested_quarters(monkeypatch):
+    """범위 첫 분기·끝 분기는 되돌리고, 바로 앞·바로 뒤 분기의 failed 는 그대로 둔다."""
+    rows = [_row(q, attempts=1, msg="HTTP 503") for q in ("202601", "202602", "202603", "202604")]
+    monkeypatch.setattr(target, "rest_select", lambda *a, **kw: [dict(r) for r in rows])
+    sent = _saved(monkeypatch)
+    assert target.retry_failed("u", {}, quarters=set(target.quarter_range("202603", 2))) == 2
+    assert [r["period_key"] for r in sent] == ["202602", "202603"]
+
+
+def test_main_retry_failed_leaves_failed_outside_the_requested_quarters(monkeypatch):
+    """★ 202603 한 분기만 요청 → 202602 의 failed 는 안 건드린다(옛 코드는 장부 전체를 되돌렸다)."""
+    rows = [_row("202602", attempts=1, msg="HTTP 503"), _row("202603", attempts=1, msg="HTTP 503")]
+    _stub_main_deps(monkeypatch, [], [])
+    monkeypatch.setattr(target, "rest_select", lambda *a, **kw: [dict(r) for r in rows])
+    sent = _saved(monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["prog", "--retry-failed", "--end-qid", "202603", "--quarters", "1"])
+    assert target.main() == 0
+    assert [(r["period_key"], r["status"]) for r in sent] == [("202603", "pending")]
+
+
+@pytest.mark.parametrize("page,before,after", [(1, 4, 4), (2, 4, 5)])
+def test_info_200_counts_as_attempt_only_from_the_second_page(monkeypatch, tmp_path, page, before, after):
+    """★ 1쪽 INFO-200(공표 전·표 바뀜)은 기다린다 · 1쪽은 왔는데 2쪽째 INFO-200 은 진짜 실패라 세고 잠근다."""
+    no_data = _FakeResponse(200, {"RESULT": {"CODE": "INFO-200", "MESSAGE": "해당하는 데이터가 없습니다."}})
+    responses = [no_data] if page == 1 else [
+        _FakeResponse(200, envelope([ROW_FLOOR_UTIL] * 1000, total_count=1500)), no_data]
+    r = target.collect_one(_FakeSession(responses), "K", "집합상가", "floor_util", "202603", str(tmp_path))
+    assert r["status"] == "failed" and r["calls"] == page
+    assert target.is_waiting_no_data(r, "202603") is (page == 1)
+    assert not os.path.exists(target.raw_path(str(tmp_path), "집합상가", "floor_util"))
+    rows = _saved(monkeypatch)
+    target.save_progress("u", {}, "집합상가", "floor_util", "202603", r, before)
+    assert rows[0]["attempts"] == after
+    assert target.can_retry(rows[0]) is (page == 1)     # 2쪽째는 다섯 번째에 잠긴다
