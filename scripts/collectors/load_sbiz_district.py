@@ -495,7 +495,7 @@ def main(argv=None):
             sys.stdout.reconfigure(errors="replace")
         else:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     p = argparse.ArgumentParser(description="소진공 주요상권현황 CSV → district 적재")

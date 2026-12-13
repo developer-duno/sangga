@@ -578,7 +578,7 @@ def main(argv=None):
                 stream.reconfigure(errors="replace")
             else:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     p = argparse.ArgumentParser(description="LH 상가 공고 → lh_notice 적재")

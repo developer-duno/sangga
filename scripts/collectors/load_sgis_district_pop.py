@@ -344,7 +344,7 @@ def main(argv=None, today=None):
             sys.stdout.reconfigure(errors="replace")
         else:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     p = argparse.ArgumentParser(description="대전 상권 안 인구 결과표 → district_census_pop 통째 교체",

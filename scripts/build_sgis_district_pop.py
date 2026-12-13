@@ -501,7 +501,7 @@ def main(argv=None):
             sys.stdout.reconfigure(errors="replace")
         else:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     p = argparse.ArgumentParser(description="대전 상권 안 인구(SGIS 집계구 면적 비율) 결과표 굽기", allow_abbrev=False)

@@ -53,7 +53,7 @@ try:
     load_dotenv(
         os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
     )
-except Exception:
+except Exception:  # noqa: S110
     pass
 
 # 최근 며칠을 셀지. 주 1회 예약과 맞춘다 — 한 주를 건너뛰지도, 겹쳐 세지도 않는다.

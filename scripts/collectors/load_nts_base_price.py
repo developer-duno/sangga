@@ -660,7 +660,7 @@ def main(argv=None):
             sys.stdout.reconfigure(errors="replace")
         else:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     p = argparse.ArgumentParser(description="국세청 기준시가 zip → nts_base_price 적재")
@@ -710,7 +710,7 @@ def main(argv=None):
     finally:
         try:
             wb.close()
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     print()

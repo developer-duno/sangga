@@ -182,7 +182,7 @@ def main(argv=None):
                 stream.reconfigure(errors="replace")
             else:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     ap = argparse.ArgumentParser(description="새 분기 상권정보 스냅샷 감시")

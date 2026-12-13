@@ -355,7 +355,7 @@ def main() -> int:
                 stream.reconfigure(errors="replace")
             else:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     parser = argparse.ArgumentParser(description="라이브 사이트가 서 있는지 밖에서 확인한다.")
