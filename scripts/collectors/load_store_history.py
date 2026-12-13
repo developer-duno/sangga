@@ -343,7 +343,7 @@ def main(argv=None):
             sys.stdout.reconfigure(errors="replace")
         else:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     p = argparse.ArgumentParser(description="가게 이력 결과표 → store_history 통째 교체", allow_abbrev=False)

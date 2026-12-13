@@ -152,7 +152,7 @@ def main(argv=None):
             sys.stdout.reconfigure(errors="replace")
         else:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     p = argparse.ArgumentParser(description="서울시 상권분석서비스(영역-상권) SHP 내려받기")

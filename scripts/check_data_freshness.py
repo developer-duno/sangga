@@ -518,7 +518,7 @@ def main(argv=None) -> int:
                 stream.reconfigure(errors="replace")
             else:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     parser = argparse.ArgumentParser(

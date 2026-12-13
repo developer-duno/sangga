@@ -290,7 +290,7 @@ def main(argv=None):
                 stream.reconfigure(errors="replace")
             else:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     ap = argparse.ArgumentParser(description="새 LH 상가 공고 감시")

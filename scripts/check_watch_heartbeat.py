@@ -605,7 +605,7 @@ def main(argv=None):
                 stream.reconfigure(errors="replace")
             else:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     ap = argparse.ArgumentParser(description="감시 워크플로우 하트비트 점검")

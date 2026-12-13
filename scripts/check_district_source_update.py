@@ -278,7 +278,7 @@ def _get(url, timeout=TIMEOUT_SEC):
         charset = None
         try:
             charset = resp.headers.get_content_charset()
-        except Exception:
+        except Exception:  # noqa: S110
             pass
     return raw.decode(charset or "utf-8", errors="replace")
 
@@ -364,7 +364,7 @@ def main(argv=None):
                 stream.reconfigure(errors="replace")
             else:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     ap = argparse.ArgumentParser(description="상권 원천 갱신 감시")
