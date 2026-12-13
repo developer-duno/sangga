@@ -404,6 +404,61 @@ def test_statbl_ids_cover_every_bld_type_and_metric():
             assert metric in target.STATBL_IDS[bt], (bt, metric)
 
 
+def _all_ids(tables):
+    return [tables[bt][m] for bt in target.BLD_TYPES for m in target.METRICS]
+
+
+# 2026-12-13 라이브 실측으로 받은 새 표 번호(차례 = floor_util, region_rent, vacancy, rent_price_index,
+# yield, conversion). 코드에 옮겨 적은 것과 글자로 대조한다.
+NEW_IDS_2026Q3 = {
+    "집합상가": "T265223143706844 T265403143656863 T267763143643502 "
+                "T263223143803944 T265693143819594 T269083143829036",
+    "중대형상가": "T261943143757415 T269343143745470 T267693143622612 "
+                  "T261873143732011 T263423143761263 T269993143631935",
+    "소규모상가": "T265443143777773 T269273143698159 T262053143683833 "
+                  "T266483143672471 T263433143798468 T265023143785924",
+    "오피스": "T264253143848552 T264053143882231 T266043143871521 "
+              "T261343143863762 T266013143663322 T269683143851903",
+}
+
+
+def test_new_table_ids_match_the_measured_list_letter_by_letter():
+    order = ("floor_util", "region_rent", "vacancy", "rent_price_index", "yield", "conversion")
+    for bt, ids in NEW_IDS_2026Q3.items():
+        assert target.STATBL_IDS_2026Q3[bt] == dict(zip(order, ids.split(), strict=True)), bt
+    assert set(target.STATBL_IDS_2026Q3) == set(target.BLD_TYPES)
+
+
+def test_table_ids_never_repeat_within_or_across_series():
+    """번호 하나가 두 자리에 있으면 다른 지표·다른 종류의 값이 에러 없이 들어온다."""
+    old, new = _all_ids(target.STATBL_IDS), _all_ids(target.STATBL_IDS_2026Q3)
+    assert len(old) == len(set(old)) == 24
+    assert len(new) == len(set(new)) == 24
+    assert not set(old) & set(new)
+
+
+@pytest.mark.parametrize("qid,series", [
+    ("202403", "old"), ("202504", "old"), ("202601", "old"), ("202602", "old"),
+    ("202603", "new"), ("202604", "new"), ("202701", "new"),
+])
+def test_statbl_id_switches_at_2026q3(qid, series):
+    tables = target.STATBL_IDS if series == "old" else target.STATBL_IDS_2026Q3
+    for bt in target.BLD_TYPES:
+        for metric in target.METRICS:
+            assert target.statbl_id_for(bt, metric, qid) == tables[bt][metric]
+
+
+@pytest.mark.parametrize("qid,expected", [
+    ("202602", "TT244763134428698"),     # 지난 분기를 다시 받을 때는 옛 표
+    ("202603", "T266043143871521"),
+])
+def test_collect_one_asks_the_table_of_that_quarter(tmp_path, qid, expected):
+    s = _FakeSession([_FakeResponse(200, envelope([ROW_REGION_RENT]))])
+    assert target.collect_one(s, "K", "오피스", "vacancy", qid, str(tmp_path))["status"] == "done"
+    assert s.calls[0]["params"]["STATBL_ID"] == expected
+    assert s.calls[0]["params"]["WRTTIME_IDTFR_ID"] == qid
+
+
 def test_bld_type_slug_covers_every_bld_type():
     for bt in target.BLD_TYPES:
         assert bt in target.BLD_TYPE_SLUG, bt
@@ -521,3 +576,174 @@ def test_main_중간_기록이_실패해도_수집은_계속되고_경고를_남
     # 100에서 실패 → 기준점이 안 밀리므로 **다음 호출(101)에서 곧바로 재시도**한다.
     # 값이 누적치라 한 번만 성공해도 그때까지의 호출이 전부 장부에 들어간다(손실 0).
     assert flushed == [101, 201, 250]
+
+
+# ── 10. 최신 분기가 전부 INFO-200 — 까닭 후보 한 줄 ───────────────────────────
+
+
+NO_DATA = {"status": "failed", "row_count": None, "calls": 1,
+           "error_msg": "CODE=INFO-200 해당하는 데이터가 없습니다."}
+DONE = {"status": "done", "row_count": 1, "error_msg": None, "calls": 1}
+
+
+def test_collect_one_info_200_is_recognised_as_no_data(tmp_path):
+    """진짜 응답 → collect_one → 판정까지 한 줄로 잇는다(문구가 어긋나면 안내가 영영 안 뜬다)."""
+    body = {"RESULT": {"CODE": "INFO-200", "MESSAGE": "해당하는 데이터가 없습니다."}}
+    r = target.collect_one(_FakeSession([_FakeResponse(200, body)]), "K", "오피스", "vacancy",
+                           "202604", str(tmp_path))
+    assert r["status"] == "failed" and target.is_no_data_result(r)
+
+
+@pytest.mark.parametrize("msg", [None, "", "CODE=ERROR-500 INFO-200 아님", "HTTP 503",
+                                 "0건 응답 — 아직 발표 안 된 분기로 보인다"])
+def test_other_failures_are_not_no_data(msg):
+    assert not target.is_no_data_result({"error_msg": msg})
+
+
+def test_all_no_data_needs_at_least_one_and_every_one():
+    assert target.all_no_data([NO_DATA, NO_DATA])
+    assert not target.all_no_data([NO_DATA, DONE])
+    assert not target.all_no_data([DONE])
+    assert not target.all_no_data([])
+
+
+def _run_main_with(monkeypatch, result_of, quarters=("202602", "202603")):
+    """main() 을 (종류, 지표, 분기) → 결과 함수로 돌린다. 끝 분기는 202603."""
+    pending = [(bt, m, q, 0) for q in quarters for bt in target.BLD_TYPES for m in target.METRICS]
+    _stub_main_deps(monkeypatch, pending, [])
+    monkeypatch.setattr(target, "collect_one",
+                        lambda _s, _k, bt, m, q, _d, **_kw: dict(result_of(bt, m, q)))
+    monkeypatch.setattr(sys, "argv", ["prog", "--end-qid", "202603", "--quarters", "2"])
+    return target.main()
+
+
+def test_main_prints_the_hint_when_the_latest_quarter_is_all_no_data(monkeypatch, capsys):
+    """지난 분기를 잘 받았어도, 최신 분기가 전부 INFO-200 이면 한 줄이 뜬다."""
+    assert _run_main_with(monkeypatch, lambda bt, m, q: NO_DATA if q == "202603" else DONE) == 0
+    out = capsys.readouterr().out
+    assert out.count("[확인] 202603 은 받은 24개 조합이 전부 INFO-200") == 1
+    assert "표 번호를 또 바꿨을 수 있습니다" in out and "SttsApiTbl.do" in out and "(YYYY년N분기~)" in out
+
+
+@pytest.mark.parametrize("label,result_of", [
+    ("최신 분기 하나만 받아도", lambda bt, m, q: DONE if (bt, m) == ("오피스", "yield") else NO_DATA),
+    ("지난 분기만 INFO-200", lambda bt, m, q: NO_DATA if q == "202602" else DONE),
+    ("전부 받음", lambda bt, m, q: DONE),
+])
+def test_main_stays_quiet_otherwise(monkeypatch, capsys, label, result_of):
+    assert _run_main_with(monkeypatch, result_of) == 0
+    assert "[확인]" not in capsys.readouterr().out, label
+
+
+def test_main_stays_quiet_when_the_latest_quarter_was_not_fetched(monkeypatch, capsys):
+    """예산이 끝나 최신 분기를 하나도 안 물었으면 아무 말도 하지 않는다."""
+    assert _run_main_with(monkeypatch, lambda bt, m, q: NO_DATA, quarters=("202602",)) == 0
+    assert "[확인]" not in capsys.readouterr().out
+
+
+# ── 11. 기다리면 나올 INFO-200 은 시도로 세지 않는다 · failed 가 남으면 그렇다고 말한다 ──
+
+
+def _row(q, attempts=0, msg=NO_DATA["error_msg"], scope="오피스:vacancy"):
+    return {"scope_key": scope, "period_key": q, "attempts": attempts, "error_msg": msg}
+
+
+@pytest.mark.parametrize("q,msg,expected", [
+    ("202603", NO_DATA["error_msg"], True),           # 공표 전·표 바뀜 — 기다리면 나온다
+    ("202403", NO_DATA["error_msg"], True),           # 표 첫 분기도 기다릴 수 있다
+    ("202402", NO_DATA["error_msg"], False),          # 표 시작 전 — 원천에 없다
+    ("202603", "CODE=ERROR-500 서버 오류", False),
+    ("202603", "HTTP 503", False),
+])
+def test_is_waiting_no_data(q, msg, expected):
+    assert target.is_waiting_no_data({"error_msg": msg}, q) is expected
+
+
+def _saved(monkeypatch):
+    rows = []
+    monkeypatch.setattr(target, "upsert_batch", lambda _u, _h, _t, r, _res: rows.extend(r))
+    return rows
+
+
+@pytest.mark.parametrize("q,result,before,after", [
+    ("202603", NO_DATA, 4, 4),                                         # ★ 공표 전 INFO-200 — 안 올린다
+    ("202402", NO_DATA, 4, 5),                                         # 표 시작 전 INFO-200 — 올린다
+    ("202603", dict(NO_DATA, error_msg="CODE=ERROR-500 서버 오류"), 4, 5),
+    ("202603", DONE, 4, 4),
+])
+def test_save_progress_counts_only_real_failures(monkeypatch, q, result, before, after):
+    rows = _saved(monkeypatch)
+    target.save_progress("u", {}, "오피스", "vacancy", q, result, before)
+    assert rows[0]["attempts"] == after and rows[0]["status"] == result["status"]
+
+
+def test_asking_before_publication_many_times_never_locks(monkeypatch):
+    """★ 공표 전에 열 번 물어도 --retry-failed 로 다시 받을 수 있다(옛 코드는 다섯 번에 잠겼다)."""
+    ledger = {}
+    monkeypatch.setattr(target, "upsert_batch", lambda _u, _h, _t, r, _res: ledger.update({0: r[0]}))
+    attempts = 0
+    for _ in range(10):
+        target.save_progress("u", {}, "오피스", "vacancy", "202603", NO_DATA, attempts)
+        attempts = ledger[0]["attempts"]
+    assert attempts == 0 and target.can_retry(ledger[0])
+
+
+@pytest.mark.parametrize("row,expected", [
+    (_row("202603", attempts=4, msg="HTTP 503"), True),
+    (_row("202603", attempts=5, msg="HTTP 503"), False),
+    (_row("202603", attempts=9), True),               # ★ 옛 코드가 잠근 INFO-200 — 오류 글로 가려 푼다
+    (_row("202402", attempts=5), False),              # 표 시작 전은 풀지 않는다
+    (_row("202402", attempts=4), True),
+])
+def test_can_retry(row, expected):
+    assert target.can_retry(row) is expected
+
+
+def test_retry_failed_reopens_locked_info_200_but_not_other_locked_failures(monkeypatch):
+    rows = [_row("202603", attempts=7), _row("202603", attempts=5, msg="HTTP 503", scope="오피스:yield"),
+            _row("202602", attempts=1, msg="HTTP 503", scope="집합상가:vacancy")]
+    monkeypatch.setattr(target, "rest_select", lambda *a, **kw: [dict(r) for r in rows])
+    sent = _saved(monkeypatch)
+    assert target.retry_failed("u", {}) == 2
+    assert [(r["scope_key"], r["period_key"], r["status"]) for r in sent] == [
+        ("오피스:vacancy", "202603", "pending"), ("집합상가:vacancy", "202602", "pending")]
+    sent.clear()
+    assert target.retry_failed("u", {}, bld_type="집합상가") == 1   # 건물유형으로 좁히기는 그대로
+
+
+def test_nothing_pending_lines_all_collected():
+    assert target.nothing_pending_lines([]) == ["처리할 pending이 없습니다 — 이미 다 걷었습니다."]
+    lines = target.nothing_pending_lines([_row("202402", attempts=5)])
+    assert lines[0].startswith("처리할 pending이 없습니다 — 이미 다 걷었습니다") and "1개 빼고" in lines[0]
+
+
+def test_nothing_pending_lines_tells_about_failed_and_locked():
+    rows = [_row("202603"), _row("202603", scope="오피스:yield"),
+            _row("202603", attempts=5, msg="HTTP 503", scope="집합상가:yield")]
+    out = "\n".join(target.nothing_pending_lines(rows))
+    assert "이미 다 걷었습니다" not in out
+    assert "failed 3개가 남아 있습니다" in out
+    assert "2개(그중 INFO-200 자료 없음 2개) — 같은 명령에 --retry-failed" in out
+    assert "1개 — 시도 5번을 다 써서 --retry-failed 로도 안 풀립니다: 집합상가:yield 202603" in out
+
+
+def _run_main_nothing_pending(monkeypatch, failed):
+    _stub_main_deps(monkeypatch, [], [])
+    monkeypatch.setattr(target, "fetch_failed", lambda *a, **kw: [dict(r) for r in failed])
+    monkeypatch.setattr(sys, "argv", ["prog", "--end-qid", "202603", "--quarters", "1"])
+    return target.main()
+
+
+def test_main_second_run_after_all_info_200_does_not_say_all_collected(monkeypatch, capsys):
+    """★ 표 번호가 또 바뀐 날 — 첫 실행은 [확인], 둘째 실행은 「이미 다 걷었습니다」였다(검사 ①)."""
+    failed = [_row("202603", scope="{}:{}".format(bt, m)) for bt in target.BLD_TYPES for m in target.METRICS]
+    assert _run_main_nothing_pending(monkeypatch, failed) == 0
+    out = capsys.readouterr().out
+    assert "이미 다 걷었습니다" not in out
+    assert "failed 24개가 남아 있습니다" in out and "--retry-failed" in out
+
+
+def test_main_counts_only_failed_in_the_requested_quarters(monkeypatch, capsys):
+    """요청한 분기 밖의 failed(예: 표 시작 전 68건)는 이 실행의 말에 섞지 않는다."""
+    assert _run_main_nothing_pending(monkeypatch, [_row("202402", attempts=5, msg="HTTP 503")]) == 0
+    assert capsys.readouterr().out.strip().endswith("처리할 pending이 없습니다 — 이미 다 걷었습니다.")

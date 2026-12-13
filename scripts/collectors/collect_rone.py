@@ -74,8 +74,12 @@ RAW_SUBDIR = "rone"
 BLD_TYPES = ("오피스", "중대형상가", "소규모상가", "집합상가")   # rent_stat.bld_type 리터럴 그대로(공백 없음)
 BLD_TYPE_SLUG = {"오피스": "office", "중대형상가": "mid", "소규모상가": "small", "집합상가": "jiphap"}  # raw 폴더명(한글 경로 이식성 회피)
 
-# "2024년3분기~" 시리즈만 쓴다(§1.2 조사 범위가 이미 이 시리즈로 한정됨) —
+# 부동산원은 표본을 다시 짤 때 **표를 새로 낸다**(이름 끝 「(2024년3분기~)」 → 「(2026년3분기~)」 ·
+# 2026-12-13 실측). 옛 표는 202602 에서 멈추고 202603 을 물으면 늘 INFO-200 이다 — 그래서 분기마다
+# 물어볼 표가 다르다. ⛔ 표 번호는 아래 두 묶음에서 직접 꺼내지 말고 statbl_id_for() 로만 고른다.
 # STATBL_ID는 통계표 목록 API로만 찾을 수 있어 하드코딩한다(§1.2 실측 확정값).
+#
+# 옛 표 — 「(2024년3분기~)」 · 202403~202602.
 STATBL_IDS = {
     "집합상가":   {"floor_util": "T249023134703697", "region_rent": "T244913134948657",
                   "vacancy": "T243283134931290", "rent_price_index": "T242433134965708",
@@ -90,17 +94,37 @@ STATBL_IDS = {
                   "vacancy": "TT244763134428698", "rent_price_index": "TT244233134228593",
                   "yield": "T245883135037859", "conversion": "TT243613134435838"},
 }
+# 새 표 — 「(2026년3분기~)」 · 202603~ (24개 짝 모두 항목 이름·칸 모양이 옛 표와 같다 · 2026-12-13 실측).
+# ⓘ 임대가격지수 새 표 4개만 202602 값도 갖고 있지만 202602 는 옛 표 값을 쓴다(경계는 분기 하나뿐).
+STATBL_IDS_2026Q3 = {
+    "집합상가":   {"floor_util": "T265223143706844", "region_rent": "T265403143656863",
+                  "vacancy": "T267763143643502", "rent_price_index": "T263223143803944",
+                  "yield": "T265693143819594", "conversion": "T269083143829036"},
+    "중대형상가": {"floor_util": "T261943143757415", "region_rent": "T269343143745470",
+                  "vacancy": "T267693143622612", "rent_price_index": "T261873143732011",
+                  "yield": "T263423143761263", "conversion": "T269993143631935"},
+    "소규모상가": {"floor_util": "T265443143777773", "region_rent": "T269273143698159",
+                  "vacancy": "T262053143683833", "rent_price_index": "T266483143672471",
+                  "yield": "T263433143798468", "conversion": "T265023143785924"},
+    "오피스":     {"floor_util": "T264253143848552", "region_rent": "T264053143882231",
+                  "vacancy": "T266043143871521", "rent_price_index": "T261343143863762",
+                  "yield": "T266013143663322", "conversion": "T269683143851903"},
+}
+NEW_TABLES_START_QID = "202603"   # 이 분기부터 새 표를 묻는다.
 METRICS = ("floor_util", "region_rent", "vacancy", "rent_price_index", "yield", "conversion")
 
-# 이 STATBL_ID 시리즈가 실제로 시작하는 분기. ⚠️ 그 이전 분기는 quiet-zero가
+# 우리가 쓰는 표(옛 표)가 실제로 시작하는 분기. ⚠️ 그 이전 분기는 quiet-zero가
 # 아니라 'CODE=INFO-200 해당하는 데이터가 없습니다' 에러로 온다(2026-08-09 본
 # 수집 288조합 실측) — 장부에 failed로 남지만 원천 무데이터라 재시도 무의미.
 # 예외: rent_price_index만 2024Q2부터 존재(지수는 전분기 대비라 한 분기 이름).
+# ⓘ **아직 안 나온 분기**와 **표가 바뀐 뒤의 분기**도 똑같이 INFO-200 이다 — 이쪽은 공표되거나
+#   표 번호를 고치면 받을 수 있으므로 --retry-failed 가 뜻이 있다(report_no_data_hint 참조).
 SERIES_START_QID = "202403"
-# 파일럿 기본값: 2024Q3~현재(2026-08 기준 9분기)를 넉넉히 덮는 고정 상수.
-# 시리즈 시작 이전 분기까지 몇 개 더 물어도 INFO-200 failed 기록만 남고 해가
-# 없다 (collect_transactions.py의 DEFAULT_MONTHS=240처럼 고정 파일럿 상수 —
-# 매번 동적으로 재계산하지 않는다).
+# 파일럿 기본값: 2024Q3~현재(2026-12 기준 10분기)를 덮는 고정 상수. 옛 표·새 표에
+# 걸쳐도 분기마다 statbl_id_for() 가 표를 고른다. 시작 이전 분기까지 몇 개 더 물어도
+# INFO-200 failed 기록만 남고 해가 없다 (collect_transactions.py의 DEFAULT_MONTHS=240처럼
+# 고정 파일럿 상수 — 매번 동적으로 재계산하지 않는다). 새 분기 하나만 받을 땐
+# `--end-qid <분기> --quarters 1`.
 DEFAULT_QUARTERS = 12
 
 # 공식 가이드에 일일 호출 한도가 명시돼 있지 않다(§1.2 — WebFetch로 부재 확인).
@@ -132,6 +156,12 @@ RETRY_BACKOFF_BASE_SEC = 2
 
 # 성공 코드가 'INFO-000'이다 (MOLIT '000'과 다르다 — §1.2 실측).
 RESULT_CODE_OK = "INFO-000"
+# "해당하는 데이터가 없습니다" — 시작 전 분기 · 아직 안 나온 분기 · 표가 바뀐 뒤의 분기가 모두 이것이다.
+RESULT_CODE_NO_DATA = "INFO-200"
+
+# failed 를 --retry-failed 로 되돌리는 시도 상한(무한 재시도 방지). 기다리면 나올 INFO-200 은
+# 시도로 치지 않는다 — is_waiting_no_data 참조.
+MAX_ATTEMPTS = 5
 
 # 쿼터·서비스키 오류의 정확한 문구를 아직 한 번도 실측하지 못했다(15회 호출
 # 무사고). 억지로 추측한 토큰을 넣지 않는다 — 실제로 걸릴 때 그 문구를 보고
@@ -195,6 +225,71 @@ def quarter_range(end_qid, count):
         if q == 0:
             y, q = y - 1, 4
     return list(reversed(out))
+
+
+def statbl_id_for(bld_type, metric, quarter_id_):
+    """(건물유형, 지표, 분기) → 물어볼 표 번호. 202602 까지 옛 표, 202603 부터 새 표.
+
+    분기 'YYYYQQ' 는 글자 차례가 곧 시간 차례다. 지난 분기를 다시 받을 때도 그 분기의 표로 간다.
+    """
+    tables = STATBL_IDS_2026Q3 if quarter_id_ >= NEW_TABLES_START_QID else STATBL_IDS
+    return tables[bld_type][metric]
+
+
+def is_no_data_result(result):
+    """collect_one 결과가 'INFO-200 해당하는 데이터가 없습니다' 때문에 failed 인가."""
+    return str(result.get("error_msg") or "").startswith("CODE={} ".format(RESULT_CODE_NO_DATA))
+
+
+def is_waiting_no_data(result, quarter_id_):
+    """기다리면 받을 수 있는 INFO-200 인가 — 공표 전이거나, 표 번호를 고치면 나오는 분기.
+
+    ⛔ 이것을 실패 횟수로 세면 공표 전에 다섯 번 물은 것만으로 잠겨, 공표된 뒤에도 못 받는다.
+    표가 시작하기 전 분기(SERIES_START_QID 앞)는 원천에 자료가 없어 기다려도 안 나오므로 뺀다 —
+    여기 넣으면 --retry-failed 때마다 같은 헛호출이 끝없이 되풀이된다.
+    result 는 collect_one 결과나 collect_progress 행(둘 다 error_msg 를 가진다).
+    """
+    return is_no_data_result(result) and quarter_id_ >= SERIES_START_QID
+
+
+def can_retry(row, max_attempts=MAX_ATTEMPTS):
+    """--retry-failed 가 되돌릴 failed 행인가. 이미 상한에 걸린 INFO-200 도 오류 글로 가려 풀어 준다."""
+    return ((row.get("attempts") or 0) < max_attempts
+            or is_waiting_no_data(row, row["period_key"]))
+
+
+def nothing_pending_lines(failed_rows):
+    """pending 이 0 일 때 찍을 줄들. failed_rows = 요청한 분기에 남은 collect_progress failed 행.
+
+    ⛔ failed 가 있는데 "이미 다 걷었습니다"라고 하지 않는다 — 표 번호가 또 바뀐 날 둘째 실행부터
+       그 말이 나와, 하나도 못 받은 분기를 다 받은 줄 알게 된다.
+    """
+    never = [r for r in failed_rows
+             if is_no_data_result(r) and not is_waiting_no_data(r, r["period_key"])]
+    rest = [r for r in failed_rows if r not in never]
+    if not rest:
+        tail = "" if not never else " ({} 이전이라 원천에 자료가 없는 {:,}개 빼고)".format(
+            SERIES_START_QID, len(never))
+        return ["처리할 pending이 없습니다 — 이미 다 걷었습니다{}.".format(tail)]
+    retryable = [r for r in rest if can_retry(r)]
+    locked = [r for r in rest if not can_retry(r)]
+    lines = ["처리할 pending이 없습니다 — 다 걷은 것이 아닙니다. 요청한 분기에 failed {:,}개가 남아 있습니다.".format(
+        len(rest))]
+    if retryable:
+        lines.append("  {:,}개(그중 INFO-200 자료 없음 {:,}개) — 같은 명령에 --retry-failed 를 붙여 다시 받으세요.".format(
+            len(retryable), sum(1 for r in retryable if is_no_data_result(r))))
+    if locked:
+        lines.append("  {:,}개 — 시도 {}번을 다 써서 --retry-failed 로도 안 풀립니다: {}{}".format(
+            len(locked), MAX_ATTEMPTS,
+            ", ".join("{} {}".format(r["scope_key"], r["period_key"]) for r in locked[:5]),
+            " …" if len(locked) > 5 else ""))
+        lines.append("    collect_progress 의 error_msg 로 까닭을 고친 뒤 그 행의 attempts 를 사람이 낮춰야 다시 받습니다.")
+    return lines
+
+
+def all_no_data(results):
+    """받은 조합이 하나 이상이고 **전부** INFO-200 인가(하나라도 다르면 False)."""
+    return bool(results) and all(is_no_data_result(r) for r in results)
 
 
 def _sttsapitbldata(payload):
@@ -480,7 +575,7 @@ def collect_one(session, key, bld_type, metric, quarter_id_, raw_dir, **kwargs):
     raw 원자성: 끝까지 받은 뒤에 한 번에 쓴다(중간 실패 시 raw 무기록).
     세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지.
     """
-    statbl_id = STATBL_IDS[bld_type][metric]
+    statbl_id = statbl_id_for(bld_type, metric, quarter_id_)
     counter = [0]
     try:
         rows, calls, truncated, total_count = fetch_all_pages(
@@ -612,6 +707,8 @@ def progress_status_counts(base_url, headers):
 
 
 def save_progress(base_url, headers, bld_type, metric, quarter_id_, result, attempts):
+    """결과를 장부에 적는다. 실패하면 시도 횟수를 올리되, 기다리면 나올 INFO-200 은 올리지 않는다."""
+    counts_as_attempt = result["status"] == "failed" and not is_waiting_no_data(result, quarter_id_)
     row = {
         "collector": COLLECTOR,
         "scope_key": "{}:{}".format(bld_type, metric),
@@ -619,28 +716,34 @@ def save_progress(base_url, headers, bld_type, metric, quarter_id_, result, atte
         "status": result["status"],
         "row_count": result.get("row_count"),
         "error_msg": result.get("error_msg"),
-        "attempts": attempts + (1 if result["status"] == "failed" else 0),
+        "attempts": attempts + (1 if counts_as_attempt else 0),
         "updated_at": datetime.now(KST).isoformat(),
     }
     upsert_batch(base_url, headers, "collect_progress", [row], "merge-duplicates")
 
 
-def retry_failed(base_url, headers, bld_type=None, metric=None, max_attempts=5):
-    """failed를 pending으로 되돌린다 (attempts가 상한 미만인 것만 — 무한 재시도 방지)."""
+def fetch_failed(base_url, headers, bld_type=None, metric=None):
+    """failed 행(scope_key·period_key·attempts·error_msg)을 건물유형·지표로 좁혀 돌려준다."""
     rows = rest_select(
         base_url, headers, "collect_progress",
-        "select=scope_key,period_key,attempts&collector=eq.{}&status=eq.failed".format(
+        "select=scope_key,period_key,attempts,error_msg&collector=eq.{}&status=eq.failed".format(
             COLLECTOR),
         order="scope_key,period_key")
-    targets = []
+    out = []
     for r in rows:
         bt, _, mt = str(r["scope_key"]).partition(":")
         if bld_type and bt != bld_type:
             continue
         if metric and mt != metric:
             continue
-        if (r.get("attempts") or 0) < max_attempts:
-            targets.append(r)
+        out.append(r)
+    return out
+
+
+def retry_failed(base_url, headers, bld_type=None, metric=None, max_attempts=MAX_ATTEMPTS):
+    """failed를 pending으로 되돌린다 (can_retry 인 것만 — 무한 재시도 방지)."""
+    targets = [r for r in fetch_failed(base_url, headers, bld_type, metric)
+               if can_retry(r, max_attempts)]
     if not targets:
         return 0
     upsert_batch(base_url, headers, "collect_progress", [
@@ -729,6 +832,19 @@ def print_run_report(processed, status_counter, session_calls, elapsed_sec, stop
             print("    {:<9} {:>6,}".format(st, status_counter[st]))
     print("  API 호출 {:,}건 / 소요 {:.1f}분".format(session_calls, elapsed_sec / 60))
     print("=" * 78)
+
+
+def report_no_data_hint(latest_qid, latest_results):
+    """최신 분기에서 받은 조합이 전부 INFO-200 이면 까닭 후보 한 줄을 찍는다.
+
+    왜: 2026년 3분기에 부동산원이 표 번호를 통째로 바꿨는데, 옛 번호의 답은 "아직 공표 전"과
+    글자까지 같아 43일을 모르고 지났다(이슈 #388). 표 목록을 자동으로 조회하지는 않는다 — 사람이 본다.
+    """
+    if not all_no_data(latest_results):
+        return
+    print("  [확인] {} 은 받은 {:,}개 조합이 전부 INFO-200(자료 없음)입니다 — 아직 공표 전이거나 "
+          "부동산원이 표 번호를 또 바꿨을 수 있습니다. 표 목록(SttsApiTbl.do)에서 "
+          "「(YYYY년N분기~)」 이름을 확인하세요.".format(latest_qid, len(latest_results)))
 
 
 # ── 메인 ─────────────────────────────────────────────────────────────────────
@@ -863,7 +979,10 @@ def main():
         return 0
 
     if not pending:
-        print("처리할 pending이 없습니다 — 이미 다 걷었습니다.")
+        failed = [r for r in fetch_failed(base_url, headers, opts["bld_type"], opts["metric"])
+                  if r["period_key"] in quarter_set]
+        for line in nothing_pending_lines(failed):
+            print(line)
         return 0
 
     if opts["limit"]:
@@ -880,6 +999,7 @@ def main():
     processed = 0
     rows_total = 0
     status_counter = Counter()
+    latest_results = []      # 요청한 분기 가운데 가장 최근 분기의 결과만(전부 INFO-200 인지 보려고)
     stop_reason = "전량 완료"
 
     try:
@@ -906,6 +1026,8 @@ def main():
             processed += 1
             rows_total += result.get("row_count") or 0
             status_counter[result["status"]] += 1
+            if quarter_id_ == quarters[-1]:
+                latest_results.append(result)
             save_progress(base_url, headers, bld_type, metric, quarter_id_, result, attempts)
             last_flushed_calls = maybe_flush_quota_log(
                 base_url, headers, log_date, baseline, session_calls, last_flushed_calls)
@@ -919,6 +1041,7 @@ def main():
 
     print_run_report(processed, status_counter, session_calls,
                      time.time() - started, stop_reason, rows_total)
+    report_no_data_hint(quarters[-1], latest_results)
     return 0
 
 
