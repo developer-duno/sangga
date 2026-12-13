@@ -22,6 +22,8 @@ collect_rone.py가 받아둔 raw(24개 파일: 4건물유형 x 6지표)를 읽�
      둘 중 하나라도 채움 0건이면 종료코드 1(미리보기도).
   3. 6개 지표를 (분기, 지역, 건물유형) 키로 병합한다 — 일부 지표가 없어도
      (quiet-zero·이름 미매칭) 그 컬럼만 NULL, 나머지는 채운다(부분 병합).
+     단 **지표가 통째로 빠진 (종류, 분기)가 있으면 적재하지 않는다**(missing_metrics) —
+     덜 받은 분기를 실으면 그 칸이 빈 채로 앞 분기 값을 가린다. 미리보기도 종료코드 1.
   4. 적재 후 지역 매칭 성공/실패·층별효용비율 채움 비율을 실측 보고한다.
 
 ⚠️ 알려진 한계 (설계 단계에서 이미 드러난 것 — 재조사 불필요):
@@ -51,7 +53,7 @@ from collections import Counter, defaultdict
 import requests
 from dotenv import load_dotenv
 
-from collect_rone import BLD_TYPE_SLUG, BLD_TYPES, METRICS
+from collect_rone import BLD_TYPE_SLUG, BLD_TYPES, METRICS, SERIES_START_QID
 
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
@@ -355,13 +357,38 @@ def read_mapped_names(path=MAP_SEED_PATH):
         return {s(r.get("rone_region_nm")) for r in csv.DictReader(fp)} - {""}
 
 
+def missing_metrics(raw_by_metric):
+    """한 종류의 {지표: 원본 줄 목록} → {분기: 값이 한 줄도 없는 지표 목록}. 다 있는 분기는 안 넣는다.
+
+    ⛔ 여섯 지표는 한 묶음이다 — 공실률만 빠지면 새 분기 줄의 공실률이 빈칸으로 서서 앞 분기 값을
+       가리고, 층 표(floor_util)가 빠지면 지역 번호를 못 얻어 그 분기가 통째로 사라진 채 "적재 완료"가
+       된다. 값이 전부 빈 줄뿐이어도 없는 것으로 본다.
+    ⓘ 표가 시작하기 전 분기(202402)는 임대가격지수만 있는 것이 정상이라 보지 않는다.
+    """
+    have = defaultdict(set)
+    for metric, rows in raw_by_metric.items():
+        for r in rows:
+            q = s(r.get("quarter_id"))
+            if q < SERIES_START_QID:
+                continue
+            have[q]   # 빈 값 줄만 있는 분기도 "받으려던 분기"로 센다
+            if isinstance(r.get("row"), dict) and to_float(r["row"].get("DTA_VAL")) is not None:
+                have[q].add(metric)
+    return {q: [m for m in METRICS if m not in have[q]]
+            for q in sorted(have) if len(have[q]) < len(METRICS)}
+
+
 def mapped_names_gone(records, mapped_names):
     """한 종류의 레코드에서, 짝 표 이름 중 **앞 분기엔 있었는데 최신 분기엔 없는** 것(이름순 목록).
 
+    원본에 분기가 하나뿐이면 **None**(비교할 앞 분기 없음) — 빈 목록으로 주면 "끊긴 이름 0개"라는
+    거짓말이 된다.
     ⓘ 이 종류가 한 번도 조사하지 않은 이름은 세지 않는다 — 짝 표는 네 종류가 함께 쓰므로 그런 이름은
        늘 있고(예: 집합상가에 없는 오피스 경로), 화면에 남을 앞 분기 값도 없다.
     """
     latest, _, _ = latest_quarter_fill(records)
+    if len({r.get("quarter") for r in records}) < 2:
+        return None
     seen = {r.get("region_nm") for r in records} & set(mapped_names)
     now = {r.get("region_nm") for r in records if r.get("quarter") == latest}
     return sorted(seen - now)
@@ -441,6 +468,7 @@ def process_bld_type(raw_dir, bld_type):
         "conflicts": Counter(),
         "floor_util_fill": [],   # 각 (지역,분기)의 채움 비율(0~1) — 평균 보고용
         "floor_rent_unknown_bucket": Counter(),   # '임대료' 줄의 모르는 층 구간(결정 0031)
+        "missing_metrics": missing_metrics(raw_by_metric),
     }
 
     for quarter in sorted(quarters):
@@ -560,9 +588,13 @@ def print_report(all_stats, broken_total, record_count):
                 stats.get("latest_income_yield_filled", 0)))
         if "mapped_gone" in stats:
             gone = stats["mapped_gone"]
-            print("  짝 표(district_rone_map.csv)의 이름 가운데 이 종류의 최신 분기에 없는 것 {:,}개{}".format(
-                len(gone), " — 화면은 그 상권에 앞 분기 값을 계속 보여 준다: {}{}".format(
-                    ", ".join(gone[:5]), " …" if len(gone) > 5 else "") if gone else ""))
+            if gone is None:
+                print("  짝 표(district_rone_map.csv)에서 끊긴 이름: 비교할 앞 분기 없음"
+                      "(원본에 분기가 둘 이상 있어야 잴 수 있다)")
+            else:
+                print("  짝 표(district_rone_map.csv)의 이름 가운데 이 종류의 최신 분기에 없는 것 {:,}개{}".format(
+                    len(gone), " — 화면은 그 상권에 앞 분기 값을 계속 보여 준다: {}{}".format(
+                        ", ".join(gone[:5]), " …" if len(gone) > 5 else "") if gone else ""))
         unknown = stats.get("floor_rent_unknown_bucket") or Counter()
         print("  층별 임대료 모르는 층 구간 {:,}줄".format(sum(unknown.values())))
         if unknown:
@@ -638,7 +670,8 @@ def main():
         all_records.extend(records)
         all_stats.append((bld_type, stats))
 
-    if not all_records:
+    incomplete = [(bt, st["missing_metrics"]) for bt, st in all_stats if st["missing_metrics"]]
+    if not all_records and not incomplete:
         print("[에러] raw가 비어 있습니다: {}".format(opts["raw_dir"]))
         print("       먼저 python scripts/collectors/collect_rone.py 를 실행하세요.")
         return 1
@@ -650,6 +683,16 @@ def main():
         return 1
 
     print_report(all_stats, broken_total, len(all_records))
+
+    # ⛔ 여섯 지표가 다 모인 (종류, 분기)만 싣는다 — 왜는 missing_metrics.
+    if incomplete:
+        print("")
+        for bt, by_quarter in incomplete:
+            for q, names in by_quarter.items():
+                print("[에러] {} {} — 여섯 지표 가운데 {} 원본이 없습니다.".format(bt, q, "·".join(names)))
+        print("       적재하지 않습니다. 그 분기를 마저 받으세요: "
+              "collect_rone.py --end-qid <분기> --quarters 1 (장부에 failed 면 --retry-failed)")
+        return 1
 
     # ⛔ 화면은 rent_stat 을 region_nm(전체 이름)으로 읽는다 — 같은 이름에 지역 번호가 둘이면 다른 두 지역
     #    값이 한 상권 아래 나란히 선다. 고를 근거가 없으니 적재하지 않는다(2024Q3~2026Q2 실측 0건).

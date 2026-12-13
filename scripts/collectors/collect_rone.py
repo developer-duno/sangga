@@ -159,6 +159,10 @@ RESULT_CODE_OK = "INFO-000"
 # "해당하는 데이터가 없습니다" — 시작 전 분기 · 아직 안 나온 분기 · 표가 바뀐 뒤의 분기가 모두 이것이다.
 RESULT_CODE_NO_DATA = "INFO-200"
 
+# failed 를 --retry-failed 로 되돌리는 시도 상한(무한 재시도 방지). 기다리면 나올 INFO-200 은
+# 시도로 치지 않는다 — is_waiting_no_data 참조.
+MAX_ATTEMPTS = 5
+
 # 쿼터·서비스키 오류의 정확한 문구를 아직 한 번도 실측하지 못했다(15회 호출
 # 무사고). 억지로 추측한 토큰을 넣지 않는다 — 실제로 걸릴 때 그 문구를 보고
 # 채운다. TODO: 쿼터 초과 또는 키 오류를 실측하면 아래 두 튜플을 채울 것.
@@ -235,6 +239,52 @@ def statbl_id_for(bld_type, metric, quarter_id_):
 def is_no_data_result(result):
     """collect_one 결과가 'INFO-200 해당하는 데이터가 없습니다' 때문에 failed 인가."""
     return str(result.get("error_msg") or "").startswith("CODE={} ".format(RESULT_CODE_NO_DATA))
+
+
+def is_waiting_no_data(result, quarter_id_):
+    """기다리면 받을 수 있는 INFO-200 인가 — 공표 전이거나, 표 번호를 고치면 나오는 분기.
+
+    ⛔ 이것을 실패 횟수로 세면 공표 전에 다섯 번 물은 것만으로 잠겨, 공표된 뒤에도 못 받는다.
+    표가 시작하기 전 분기(SERIES_START_QID 앞)는 원천에 자료가 없어 기다려도 안 나오므로 뺀다 —
+    여기 넣으면 --retry-failed 때마다 같은 헛호출이 끝없이 되풀이된다.
+    result 는 collect_one 결과나 collect_progress 행(둘 다 error_msg 를 가진다).
+    """
+    return is_no_data_result(result) and quarter_id_ >= SERIES_START_QID
+
+
+def can_retry(row, max_attempts=MAX_ATTEMPTS):
+    """--retry-failed 가 되돌릴 failed 행인가. 이미 상한에 걸린 INFO-200 도 오류 글로 가려 풀어 준다."""
+    return ((row.get("attempts") or 0) < max_attempts
+            or is_waiting_no_data(row, row["period_key"]))
+
+
+def nothing_pending_lines(failed_rows):
+    """pending 이 0 일 때 찍을 줄들. failed_rows = 요청한 분기에 남은 collect_progress failed 행.
+
+    ⛔ failed 가 있는데 "이미 다 걷었습니다"라고 하지 않는다 — 표 번호가 또 바뀐 날 둘째 실행부터
+       그 말이 나와, 하나도 못 받은 분기를 다 받은 줄 알게 된다.
+    """
+    never = [r for r in failed_rows
+             if is_no_data_result(r) and not is_waiting_no_data(r, r["period_key"])]
+    rest = [r for r in failed_rows if r not in never]
+    if not rest:
+        tail = "" if not never else " ({} 이전이라 원천에 자료가 없는 {:,}개 빼고)".format(
+            SERIES_START_QID, len(never))
+        return ["처리할 pending이 없습니다 — 이미 다 걷었습니다{}.".format(tail)]
+    retryable = [r for r in rest if can_retry(r)]
+    locked = [r for r in rest if not can_retry(r)]
+    lines = ["처리할 pending이 없습니다 — 다 걷은 것이 아닙니다. 요청한 분기에 failed {:,}개가 남아 있습니다.".format(
+        len(rest))]
+    if retryable:
+        lines.append("  {:,}개(그중 INFO-200 자료 없음 {:,}개) — 같은 명령에 --retry-failed 를 붙여 다시 받으세요.".format(
+            len(retryable), sum(1 for r in retryable if is_no_data_result(r))))
+    if locked:
+        lines.append("  {:,}개 — 시도 {}번을 다 써서 --retry-failed 로도 안 풀립니다: {}{}".format(
+            len(locked), MAX_ATTEMPTS,
+            ", ".join("{} {}".format(r["scope_key"], r["period_key"]) for r in locked[:5]),
+            " …" if len(locked) > 5 else ""))
+        lines.append("    collect_progress 의 error_msg 로 까닭을 고친 뒤 그 행의 attempts 를 사람이 낮춰야 다시 받습니다.")
+    return lines
 
 
 def all_no_data(results):
@@ -657,6 +707,8 @@ def progress_status_counts(base_url, headers):
 
 
 def save_progress(base_url, headers, bld_type, metric, quarter_id_, result, attempts):
+    """결과를 장부에 적는다. 실패하면 시도 횟수를 올리되, 기다리면 나올 INFO-200 은 올리지 않는다."""
+    counts_as_attempt = result["status"] == "failed" and not is_waiting_no_data(result, quarter_id_)
     row = {
         "collector": COLLECTOR,
         "scope_key": "{}:{}".format(bld_type, metric),
@@ -664,28 +716,34 @@ def save_progress(base_url, headers, bld_type, metric, quarter_id_, result, atte
         "status": result["status"],
         "row_count": result.get("row_count"),
         "error_msg": result.get("error_msg"),
-        "attempts": attempts + (1 if result["status"] == "failed" else 0),
+        "attempts": attempts + (1 if counts_as_attempt else 0),
         "updated_at": datetime.now(KST).isoformat(),
     }
     upsert_batch(base_url, headers, "collect_progress", [row], "merge-duplicates")
 
 
-def retry_failed(base_url, headers, bld_type=None, metric=None, max_attempts=5):
-    """failed를 pending으로 되돌린다 (attempts가 상한 미만인 것만 — 무한 재시도 방지)."""
+def fetch_failed(base_url, headers, bld_type=None, metric=None):
+    """failed 행(scope_key·period_key·attempts·error_msg)을 건물유형·지표로 좁혀 돌려준다."""
     rows = rest_select(
         base_url, headers, "collect_progress",
-        "select=scope_key,period_key,attempts&collector=eq.{}&status=eq.failed".format(
+        "select=scope_key,period_key,attempts,error_msg&collector=eq.{}&status=eq.failed".format(
             COLLECTOR),
         order="scope_key,period_key")
-    targets = []
+    out = []
     for r in rows:
         bt, _, mt = str(r["scope_key"]).partition(":")
         if bld_type and bt != bld_type:
             continue
         if metric and mt != metric:
             continue
-        if (r.get("attempts") or 0) < max_attempts:
-            targets.append(r)
+        out.append(r)
+    return out
+
+
+def retry_failed(base_url, headers, bld_type=None, metric=None, max_attempts=MAX_ATTEMPTS):
+    """failed를 pending으로 되돌린다 (can_retry 인 것만 — 무한 재시도 방지)."""
+    targets = [r for r in fetch_failed(base_url, headers, bld_type, metric)
+               if can_retry(r, max_attempts)]
     if not targets:
         return 0
     upsert_batch(base_url, headers, "collect_progress", [
@@ -921,7 +979,10 @@ def main():
         return 0
 
     if not pending:
-        print("처리할 pending이 없습니다 — 이미 다 걷었습니다.")
+        failed = [r for r in fetch_failed(base_url, headers, opts["bld_type"], opts["metric"])
+                  if r["period_key"] in quarter_set]
+        for line in nothing_pending_lines(failed):
+            print(line)
         return 0
 
     if opts["limit"]:

@@ -639,3 +639,111 @@ def test_main_stays_quiet_when_the_latest_quarter_was_not_fetched(monkeypatch, c
     """예산이 끝나 최신 분기를 하나도 안 물었으면 아무 말도 하지 않는다."""
     assert _run_main_with(monkeypatch, lambda bt, m, q: NO_DATA, quarters=("202602",)) == 0
     assert "[확인]" not in capsys.readouterr().out
+
+
+# ── 11. 기다리면 나올 INFO-200 은 시도로 세지 않는다 · failed 가 남으면 그렇다고 말한다 ──
+
+
+def _row(q, attempts=0, msg=NO_DATA["error_msg"], scope="오피스:vacancy"):
+    return {"scope_key": scope, "period_key": q, "attempts": attempts, "error_msg": msg}
+
+
+@pytest.mark.parametrize("q,msg,expected", [
+    ("202603", NO_DATA["error_msg"], True),           # 공표 전·표 바뀜 — 기다리면 나온다
+    ("202403", NO_DATA["error_msg"], True),           # 표 첫 분기도 기다릴 수 있다
+    ("202402", NO_DATA["error_msg"], False),          # 표 시작 전 — 원천에 없다
+    ("202603", "CODE=ERROR-500 서버 오류", False),
+    ("202603", "HTTP 503", False),
+])
+def test_is_waiting_no_data(q, msg, expected):
+    assert target.is_waiting_no_data({"error_msg": msg}, q) is expected
+
+
+def _saved(monkeypatch):
+    rows = []
+    monkeypatch.setattr(target, "upsert_batch", lambda _u, _h, _t, r, _res: rows.extend(r))
+    return rows
+
+
+@pytest.mark.parametrize("q,result,before,after", [
+    ("202603", NO_DATA, 4, 4),                                         # ★ 공표 전 INFO-200 — 안 올린다
+    ("202402", NO_DATA, 4, 5),                                         # 표 시작 전 INFO-200 — 올린다
+    ("202603", dict(NO_DATA, error_msg="CODE=ERROR-500 서버 오류"), 4, 5),
+    ("202603", DONE, 4, 4),
+])
+def test_save_progress_counts_only_real_failures(monkeypatch, q, result, before, after):
+    rows = _saved(monkeypatch)
+    target.save_progress("u", {}, "오피스", "vacancy", q, result, before)
+    assert rows[0]["attempts"] == after and rows[0]["status"] == result["status"]
+
+
+def test_asking_before_publication_many_times_never_locks(monkeypatch):
+    """★ 공표 전에 열 번 물어도 --retry-failed 로 다시 받을 수 있다(옛 코드는 다섯 번에 잠겼다)."""
+    ledger = {}
+    monkeypatch.setattr(target, "upsert_batch", lambda _u, _h, _t, r, _res: ledger.update({0: r[0]}))
+    attempts = 0
+    for _ in range(10):
+        target.save_progress("u", {}, "오피스", "vacancy", "202603", NO_DATA, attempts)
+        attempts = ledger[0]["attempts"]
+    assert attempts == 0 and target.can_retry(ledger[0])
+
+
+@pytest.mark.parametrize("row,expected", [
+    (_row("202603", attempts=4, msg="HTTP 503"), True),
+    (_row("202603", attempts=5, msg="HTTP 503"), False),
+    (_row("202603", attempts=9), True),               # ★ 옛 코드가 잠근 INFO-200 — 오류 글로 가려 푼다
+    (_row("202402", attempts=5), False),              # 표 시작 전은 풀지 않는다
+    (_row("202402", attempts=4), True),
+])
+def test_can_retry(row, expected):
+    assert target.can_retry(row) is expected
+
+
+def test_retry_failed_reopens_locked_info_200_but_not_other_locked_failures(monkeypatch):
+    rows = [_row("202603", attempts=7), _row("202603", attempts=5, msg="HTTP 503", scope="오피스:yield"),
+            _row("202602", attempts=1, msg="HTTP 503", scope="집합상가:vacancy")]
+    monkeypatch.setattr(target, "rest_select", lambda *a, **kw: [dict(r) for r in rows])
+    sent = _saved(monkeypatch)
+    assert target.retry_failed("u", {}) == 2
+    assert [(r["scope_key"], r["period_key"], r["status"]) for r in sent] == [
+        ("오피스:vacancy", "202603", "pending"), ("집합상가:vacancy", "202602", "pending")]
+    sent.clear()
+    assert target.retry_failed("u", {}, bld_type="집합상가") == 1   # 건물유형으로 좁히기는 그대로
+
+
+def test_nothing_pending_lines_all_collected():
+    assert target.nothing_pending_lines([]) == ["처리할 pending이 없습니다 — 이미 다 걷었습니다."]
+    lines = target.nothing_pending_lines([_row("202402", attempts=5)])
+    assert lines[0].startswith("처리할 pending이 없습니다 — 이미 다 걷었습니다") and "1개 빼고" in lines[0]
+
+
+def test_nothing_pending_lines_tells_about_failed_and_locked():
+    rows = [_row("202603"), _row("202603", scope="오피스:yield"),
+            _row("202603", attempts=5, msg="HTTP 503", scope="집합상가:yield")]
+    out = "\n".join(target.nothing_pending_lines(rows))
+    assert "이미 다 걷었습니다" not in out
+    assert "failed 3개가 남아 있습니다" in out
+    assert "2개(그중 INFO-200 자료 없음 2개) — 같은 명령에 --retry-failed" in out
+    assert "1개 — 시도 5번을 다 써서 --retry-failed 로도 안 풀립니다: 집합상가:yield 202603" in out
+
+
+def _run_main_nothing_pending(monkeypatch, failed):
+    _stub_main_deps(monkeypatch, [], [])
+    monkeypatch.setattr(target, "fetch_failed", lambda *a, **kw: [dict(r) for r in failed])
+    monkeypatch.setattr(sys, "argv", ["prog", "--end-qid", "202603", "--quarters", "1"])
+    return target.main()
+
+
+def test_main_second_run_after_all_info_200_does_not_say_all_collected(monkeypatch, capsys):
+    """★ 표 번호가 또 바뀐 날 — 첫 실행은 [확인], 둘째 실행은 「이미 다 걷었습니다」였다(검사 ①)."""
+    failed = [_row("202603", scope="{}:{}".format(bt, m)) for bt in target.BLD_TYPES for m in target.METRICS]
+    assert _run_main_nothing_pending(monkeypatch, failed) == 0
+    out = capsys.readouterr().out
+    assert "이미 다 걷었습니다" not in out
+    assert "failed 24개가 남아 있습니다" in out and "--retry-failed" in out
+
+
+def test_main_counts_only_failed_in_the_requested_quarters(monkeypatch, capsys):
+    """요청한 분기 밖의 failed(예: 표 시작 전 68건)는 이 실행의 말에 섞지 않는다."""
+    assert _run_main_nothing_pending(monkeypatch, [_row("202402", attempts=5, msg="HTTP 503")]) == 0
+    assert capsys.readouterr().out.strip().endswith("처리할 pending이 없습니다 — 이미 다 걷었습니다.")

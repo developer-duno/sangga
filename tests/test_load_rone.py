@@ -460,7 +460,31 @@ def _write_raw(raw_dir, bld_type, metric, rows, quarter="202602"):
                                 ensure_ascii=False) + "\n")
 
 
+def _complete_missing_metrics(raw_dir):
+    """가짜 원본이 안 쓴 지표 파일에 같은 분기 값 한 줄씩 채운다 — main() 의 「여섯 지표」 관문을 넘기려고.
+
+    채우는 줄은 짝이 없는 이름(층 표에 없음)이라 레코드 값을 바꾸지 않는다. 층 표는 채우지 않는다.
+    """
+    import json
+    for bld_type in target.BLD_TYPES:
+        have = {m: {r.get("quarter_id") for r in target.read_jsonl(target.raw_path(str(raw_dir), bld_type, m))[0]}
+                for m in target.METRICS}
+        quarters = set().union(*have.values())
+        for metric in target.METRICS:
+            if metric == "floor_util":
+                continue
+            path = target.raw_path(str(raw_dir), bld_type, metric)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "a", encoding="utf-8") as fp:
+                for q in sorted(quarters - have[metric]):
+                    fp.write(json.dumps({"bld_type": bld_type, "metric": metric, "quarter_id": q,
+                                         "fetched_at": "x", "row": {"CLS_FULLNM": "채움>짝없음",
+                                                                    "ITM_NM": "x", "DTA_VAL": 1.0}},
+                                        ensure_ascii=False) + "\n")
+
+
 def _run_main(monkeypatch, raw_dir):
+    _complete_missing_metrics(raw_dir)
     monkeypatch.setattr(sys, "argv", ["load_rone.py", "--dry-run", "--bld-type", "집합상가",
                                       "--raw-dir", str(raw_dir)])
     return target.main()
@@ -554,7 +578,9 @@ def _write_quarters(raw_dir, bld_type, rent_items, income_items):
                 fp.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
-def _run_all_types(monkeypatch, raw_dir):
+def _run_all_types(monkeypatch, raw_dir, complete=True):
+    if complete:
+        _complete_missing_metrics(raw_dir)
     monkeypatch.setattr(sys, "argv", ["load_rone.py", "--dry-run", "--raw-dir", str(raw_dir)])
     return target.main()
 
@@ -697,7 +723,9 @@ def test_mapped_names_gone_counts_only_names_this_type_used_to_have():
                _rec("2026Q3", "서울>강남>테헤란로"), _rec("2026Q3", None)]
     mapped = {"서울>강남>옛이름", "서울>강남>교대역", "서울>강남>테헤란로", "서울>이 종류엔 없던 이름"}
     assert target.mapped_names_gone(records, mapped) == ["서울>강남>교대역", "서울>강남>옛이름"]
-    assert target.mapped_names_gone([], mapped) == []
+    assert target.mapped_names_gone([], mapped) is None
+    # 분기가 하나뿐이면 잴 수 없다 — 「0개」가 아니라 None(비교할 앞 분기 없음)
+    assert target.mapped_names_gone([_rec("2026Q3", "서울>강남>테헤란로")], mapped) is None
 
 
 def test_read_mapped_names_reads_the_committed_seed():
@@ -716,4 +744,105 @@ def test_report_prints_gone_names_per_type_without_stopping(monkeypatch, tmp_pat
     office, jiphap = out.split("[ 오피스 ]")[1].split("[ 집합상가 ]")
     assert "최신 분기에 없는 것 2개 — 화면은 그 상권에 앞 분기 값을 계속 보여 준다: " \
            "서울>강남>교대역, 서울>강남>테헤란로" in office
-    assert "최신 분기에 없는 것 0개" in jiphap and "계속 보여 준다" not in jiphap
+    assert "끊긴 이름: 비교할 앞 분기 없음" in jiphap and "0개" not in jiphap   # 집합상가는 분기 하나뿐
+    assert "계속 보여 준다" not in jiphap
+
+
+def test_report_prints_zero_only_when_there_is_an_earlier_quarter(monkeypatch, tmp_path, capsys):
+    _write_office(tmp_path, {"202602": {"서울>강남>테헤란로": (2, 6.0)}, "202603": {"서울>강남>테헤란로": (2, 7.0)}})
+    assert _run_all_types(monkeypatch, tmp_path) == 0
+    office = capsys.readouterr().out.split("[ 오피스 ]")[1].split("[ 중대형상가 ]")[0]
+    assert "최신 분기에 없는 것 0개" in office and "비교할 앞 분기 없음" not in office
+
+
+# ── 14. 여섯 지표가 다 모인 (종류, 분기)만 싣는다 ────────────────────────────────
+
+
+def _six(raw_dir, bld_type="오피스", quarters=("202602", "202603"), drop=(), blank=()):
+    """테헤란로 한 지역의 여섯 지표 원본. drop=(분기, 지표) 는 그 줄을 안 쓰고, blank 는 값을 비운다."""
+    for metric in target.METRICS:
+        by_q = {}
+        for q in quarters:
+            if (q, metric) in drop:
+                continue
+            val = None if (q, metric) in blank else 1.5
+            if metric == "floor_util":
+                by_q[q] = [_fu("1층", "효용비율", 100.0), _fu("1층", "임대료", 20.0)]
+                if val is None:
+                    by_q[q] = [_fu("1층", "효용비율", None), _fu("1층", "임대료", None)]
+            elif metric == "yield":
+                by_q[q] = [_metric("서울>강남>테헤란로", "투자수익률", val),
+                           _metric("서울>강남>테헤란로", "소득수익률", val if val is None else 0.9)]
+            else:
+                by_q[q] = [_metric("서울>강남>테헤란로", "x", val)]
+        _raw(raw_dir, bld_type, metric, by_q)
+
+
+def test_missing_metrics_names_the_quarter_and_the_metric(tmp_path):
+    _six(tmp_path, drop={("202603", "vacancy"), ("202603", "conversion")}, blank={("202602", "yield")})
+    _, stats, _ = target.process_bld_type(str(tmp_path), "오피스")
+    assert stats["missing_metrics"] == {"202602": ["yield"], "202603": ["vacancy", "conversion"]}
+
+
+def test_missing_metrics_is_empty_when_all_six_are_there_and_ignores_the_pre_series_quarter(tmp_path):
+    """202402 는 임대가격지수만 있는 것이 정상(표 시작 전) — 받아 둔 옛 원본이 그렇다."""
+    _six(tmp_path)
+    _raw(tmp_path, "오피스", "rent_price_index",
+         {"202402": [_metric("서울>강남>테헤란로", "x", 100.0)],
+          "202602": [_metric("서울>강남>테헤란로", "x", 1.5)], "202603": [_metric("서울>강남>테헤란로", "x", 1.5)]})
+    _, stats, _ = target.process_bld_type(str(tmp_path), "오피스")
+    assert stats["missing_metrics"] == {}
+
+
+@pytest.mark.parametrize("drop,blank,expect", [
+    ({("202603", "vacancy")}, set(), "오피스 202603 — 여섯 지표 가운데 vacancy 원본이 없습니다"),
+    ({("202603", "floor_util")}, set(), "오피스 202603 — 여섯 지표 가운데 floor_util 원본이 없습니다"),
+    (set(), {("202603", "region_rent")}, "오피스 202603 — 여섯 지표 가운데 region_rent 원본이 없습니다"),
+])
+def test_main_1_when_a_quarter_misses_some_metrics(monkeypatch, tmp_path, capsys, drop, blank, expect):
+    """★ 공실률만 빠져도 새 분기 줄의 공실률이 빈칸으로 서서 앞 분기 값을 가린다 — 미리보기에서 멈춘다.
+
+    층 표가 빠지면 그 분기가 통째로 없이 「적재 완료」였다(옛 구멍).
+    """
+    _six(tmp_path, drop=drop, blank=blank)
+    assert _run_all_types(monkeypatch, tmp_path, complete=False) == 1
+    out = capsys.readouterr().out
+    assert expect in out and "적재하지 않습니다" in out
+
+
+def test_main_0_when_every_quarter_has_all_six(monkeypatch, tmp_path):
+    """양성 대조 — 위 1 이 '무조건 1'이 아님을 보인다."""
+    _six(tmp_path)
+    assert _run_all_types(monkeypatch, tmp_path, complete=False) == 0
+
+
+def test_main_1_when_only_floor_util_is_left(monkeypatch, tmp_path, capsys):
+    """다른 지표 원본이 하나도 없어도(레코드 0) 「raw 가 비어 있습니다」가 아니라 빠진 지표를 말한다."""
+    _six(tmp_path, quarters=("202603",), drop={("202603", m) for m in target.METRICS if m != "region_rent"})
+    assert _run_all_types(monkeypatch, tmp_path, complete=False) == 1
+    assert "floor_util·vacancy·rent_price_index·yield·conversion 원본이 없습니다" in capsys.readouterr().out
+
+
+# ── 15. 멈춤 관문의 경계 (검사 N10·N11) ─────────────────────────────────────────
+
+
+def test_main_0_when_names_are_only_unmatched(monkeypatch, tmp_path, capsys):
+    """층 표에 없는 이름(실제 원본의 영등포역)은 그 줄만 건너뛴다 — 적재 전체를 막지 않는다."""
+    _six(tmp_path)
+    _raw(tmp_path, "오피스", "vacancy", {q: [_metric("서울>강남>테헤란로", "x", 1.5),
+                                          _metric("서울>여의도마포>영등포역", "x", 9.0)]
+                                      for q in ("202602", "202603")})
+    assert _run_all_types(monkeypatch, tmp_path, complete=False) == 0
+    out = capsys.readouterr().out
+    assert "지역명 미매칭 2건" in out and "[에러]" not in out
+
+
+def test_main_1_when_two_ids_appear_only_in_an_older_quarter(monkeypatch, tmp_path, capsys):
+    """번호 둘은 어느 분기에 있든 멈춘다 — 마지막 분기만 보면 옛 분기의 섞인 줄이 그대로 실린다."""
+    _six(tmp_path)
+    fu_old = [_fu("1층", "효용비율", 100.0, gid="1"), _fu("1층", "임대료", 20.0, gid="1"),
+              _fu("1층", "효용비율", 90.0, gid="2"), _fu("1층", "임대료", 21.0, gid="2")]
+    fu_new = [_fu("1층", "효용비율", 100.0, gid="1"), _fu("1층", "임대료", 20.0, gid="1")]
+    _raw(tmp_path, "오피스", "floor_util", {"202602": fu_old, "202603": fu_new})
+    assert _run_all_types(monkeypatch, tmp_path, complete=False) == 1
+    assert "지역 번호(GRP_ID)가 여럿입니다: 서울>강남>테헤란로." in capsys.readouterr().out
