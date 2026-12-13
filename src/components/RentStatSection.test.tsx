@@ -27,6 +27,11 @@ const responses = {
    * 흐름 없이 카드가 그대로 서는지를 본다. 흐름을 보는 시험만 덮어쓴다.
    */
   history: null as unknown as PromiseLike<{ data: unknown; error: unknown }> | { data: unknown; error: unknown },
+  /**
+   * 카드 머리 날짜 줄의 신선도 표(`get_data_freshness`). 기본 null = 옛 시험들 그대로(위 `rent` 답이 간다 — 모양이 달라 줄이 안 선다).
+   * 날짜 줄을 보는 시험(결정 0046)만 덮어쓴다.
+   */
+  freshness: null as { data: unknown; error: unknown } | null,
 };
 const HISTORY_MISSING = { data: null, error: { code: 'PGRST202' } };
 
@@ -38,6 +43,7 @@ vi.mock('../lib/supabase', () => ({
     rpc: (fn: string, args?: unknown) => {
       rpcCalls.push({ fn, args });
       if (fn === 'list_rent_stat_history') return Promise.resolve(responses.history);
+      if (fn === 'get_data_freshness' && responses.freshness) return Promise.resolve(responses.freshness);
       return Promise.resolve(responses.rent);
     },
   },
@@ -75,6 +81,7 @@ beforeEach(() => {
   resetDataFreshnessCache();
   responses.rent = { data: [stat()], error: null };
   responses.history = HISTORY_MISSING;
+  responses.freshness = null;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -801,5 +808,96 @@ describe('RentStatSection — 계단 막대 · 8분기 흐름 (결정 0038 C · 
     if (!container.querySelector('.rent__rows')) fireEvent.click(screen.getByRole('button', { name: /상권 임대 동향/ }));
     expect(container.querySelector('.rent__rows')).not.toBeNull();
     expect(container.querySelector('.rent-trend')).toBeNull();
+  });
+});
+
+/**
+ * 부동산원 3분기(결정 0046 · 👤 2026-12-14) — ① 날짜 줄은 서버 표 전체 최댓값이 아니라 이 카드 줄들의 분기
+ * ② 흐름 창이 옛 표·새 표에 걸치면 안내 한 줄 + 그림마다 첫 새 표 칸 앞 점선 + 「새 표 →」.
+ */
+describe('RentStatSection — 부동산원 새 표 (결정 0046)', () => {
+  /** 서버 신선도 표 — 부동산원 기준 = 표 전체 최댓값 2026Q3. */
+  const FRESH = {
+    data: [{ src: '상권 임대 동향 (부동산원)', basis_kind: '분기', basis: '2026Q3', next_expected: '2099-12-31', cadence: '분기마다' }],
+    error: null,
+  };
+  const Q_NEW = ['2024Q4', '2025Q1', '2025Q2', '2025Q3', '2025Q4', '2026Q1', '2026Q2', '2026Q3'];
+  const histOf = (quarters: string[], last: RentStat) =>
+    quarters.map((q, i) => ({
+      rone_region_nm: last.rone_region_nm,
+      bld_type: last.bld_type,
+      quarter: q,
+      vacancy_rate: i === quarters.length - 1 ? last.vacancy_rate : 9,
+      rent_per_m2: i === quarters.length - 1 ? last.rent_per_m2 : 74,
+      yield_rate: i === quarters.length - 1 ? last.yield_rate : 0.8,
+      income_yield_rate: null,
+    }));
+
+  beforeEach(() => {
+    responses.freshness = FRESH;
+  });
+
+  const srcLine = async (container: HTMLElement) =>
+    waitFor(() => {
+      const el = container.querySelector('.card__src');
+      expect(el).not.toBeNull();
+      return el?.textContent;
+    });
+
+  it('★ 상가 3분기 · 오피스 2분기 → 「자료: 부동산원 2026년 3분기 조사 (오피스 2026년 2분기)」(접힌 채로도)', async () => {
+    responses.rent = { data: [stat({ quarter: '2026Q3' }), stat({ bld_type: '오피스' })], error: null };
+    const { container } = render(<RentStatSection pnu={PNU} />);
+    expect(await srcLine(container)).toBe('자료: 부동산원 2026년 3분기 조사 (오피스 2026년 2분기)');
+  });
+
+  it('★ 2분기뿐인 상권 → 서버 표가 3분기여도 「자료: 부동산원 2026년 2분기 조사」', async () => {
+    const { container } = render(<RentStatSection pnu={PNU} />);
+    expect(await srcLine(container)).toBe('자료: 부동산원 2026년 2분기 조사');
+  });
+
+  it('조사 대상 아님(줄 0) → 카드가 아는 분기가 없어 서버 값 그대로', async () => {
+    responses.rent = { data: [], error: null };
+    const { container } = render(<RentStatSection pnu={PNU} />);
+    expect(await srcLine(container)).toBe('자료: 부동산원 2026년 3분기 조사');
+  });
+
+  it('★ 창이 옛 표·새 표에 걸치면 안내 한 줄 + 그림마다 2026Q3 칸에 점선 + 「새 표 →」 · 그림 이름에도', async () => {
+    const coll = stat({ quarter: '2026Q3', vacancy_rate: 14.6, rent_per_m2: 58.2, yield_rate: 0.55 });
+    responses.rent = { data: [coll], error: null };
+    responses.history = { data: histOf(Q_NEW, coll), error: null };
+    const { container } = render(<RentStatSection pnu={PNU} />);
+    await openCard();
+    await waitFor(() => expect(container.querySelector('.rent-trend')).not.toBeNull());
+
+    expect(container.querySelector('.rent-trend__break-note')?.textContent).toBe(
+      '2026년 3분기부터 부동산원이 조사 표를 새로 시작했습니다 — 점선 앞뒤는 다른 표의 값이라 바로 이어 보지 마세요.',
+    );
+    const charts = [...container.querySelectorAll('.rent-trend__chart')];
+    expect(charts).toHaveLength(3);
+    for (const c of charts) {
+      const breaks = c.querySelectorAll('.rent-trend__break');
+      expect(breaks).toHaveLength(1);
+      expect(breaks[0].closest('.rent-trend__col')?.getAttribute('data-quarter')).toBe('2026Q3');
+      expect(c.querySelector('.rent-trend__tag')?.textContent).toBe('새 표 →');
+      expect(c.getAttribute('aria-label')).toContain('2026년 3분기부터 새 표');
+    }
+    // 새 표 칸이 창 뒤쪽(7번) → 글은 점선 왼쪽(옛 표 칸들 · 오른쪽 맞춤).
+    const tag = charts[0].querySelector('.rent-trend__tag') as HTMLElement;
+    expect(tag.classList.contains('rent-trend__tag--before')).toBe(true);
+    expect(tag.style.gridColumn).toBe('1 / 8');
+  });
+
+  it('★ 창이 전부 옛 표면 안내·점선·글 0(오피스 2026Q2 창)', async () => {
+    const off = stat({ bld_type: '오피스' });
+    const q8 = ['2024Q3', '2024Q4', '2025Q1', '2025Q2', '2025Q3', '2025Q4', '2026Q1', '2026Q2'];
+    responses.rent = { data: [off], error: null };
+    responses.history = { data: histOf(q8, off), error: null };
+    const { container } = render(<RentStatSection pnu={PNU} />);
+    await openCard();
+    await waitFor(() => expect(container.querySelector('.rent-trend')).not.toBeNull());
+    expect(container.querySelector('.rent-trend__break-note')).toBeNull();
+    expect(container.querySelectorAll('.rent-trend__break')).toHaveLength(0);
+    expect(container.querySelectorAll('.rent-trend__tag')).toHaveLength(0);
+    expect(container.querySelector('.rent-trend__chart')?.getAttribute('aria-label')).not.toContain('새 표');
   });
 });

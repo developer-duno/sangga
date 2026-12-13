@@ -6913,6 +6913,120 @@ test.describe('층별 스택뷰 — 임대 계단 막대 · 8분기 흐름 (결�
   });
 });
 
+test.describe('층별 스택뷰 — 부동산원 3분기 새 표 (결정 0046 · 👤 2026-12-14)', () => {
+  /** 집합상가 창 = 2024Q4 ~ 2026Q3(마지막 막대가 새 표) · 오피스 창 = 2024Q3 ~ 2026Q2(전부 옛 표). */
+  const Q_COLL = ['2024Q4', '2025Q1', '2025Q2', '2025Q3', '2025Q4', '2026Q1', '2026Q2', '2026Q3'];
+  const Q_OFF = ['2024Q3', '2024Q4', '2025Q1', '2025Q2', '2025Q3', '2025Q4', '2026Q1', '2026Q2'];
+  /** 마지막(2026Q3) 막대가 크게 움직인다 — 표가 바뀌어 생긴 움직임을 시세 변화로 읽지 않게 하는 것이 이 시험의 관심사. */
+  const COLL_RENT = [74.2, 74.4, 74.3, 74.5, 74.6, 74.6, 74.6, 58.2];
+  const COLL_VAC = [9.8, 9.9, 10.0, 10.1, 10.0, 10.1, 10.08, 14.6];
+  const COLL_YLD = [0.8, 0.81, 0.79, 0.8, 0.82, 0.8, 0.82, 0.55];
+
+  /** 카드 줄 — 집합상가는 2026Q3(새 표) · 오피스는 2026Q2(아직 옛 표). 마지막 분기 값 = 흐름 마지막 줄(짝 대조). */
+  const stats = () => [
+    rentStat({ quarter: '2026Q3', vacancy_rate: 14.6, rent_per_m2: 58.2, yield_rate: 0.55, income_yield_rate: 0.6 }),
+    rentStats()[1],
+  ];
+  const history = () => [
+    ...Q_COLL.map((q, i) => ({
+      rone_region_nm: '서울>강남>테헤란로',
+      bld_type: '집합상가',
+      quarter: q,
+      vacancy_rate: COLL_VAC[i],
+      rent_per_m2: COLL_RENT[i],
+      yield_rate: COLL_YLD[i],
+      income_yield_rate: 0.6,
+    })),
+    ...Q_OFF.map((q, i) => ({
+      rone_region_nm: '서울>강남>테헤란로',
+      bld_type: '오피스',
+      quarter: q,
+      vacancy_rate: i === 7 ? 5.5 : 4.0,
+      rent_per_m2: i === 7 ? 18.4 : 17.9,
+      yield_rate: i === 7 ? 1.1 : 1.0,
+      income_yield_rate: 0.84,
+    })),
+  ];
+  /** 신선도 표 — 부동산원 줄의 기준은 표 전체 최댓값(서버 `get_data_freshness`) = 2026Q3. */
+  const freshness = () =>
+    dataFreshness().map((r) => (r.src === '상권 임대 동향 (부동산원)' ? { ...r, basis: '2026Q3' } : r));
+
+  async function openRent388(page: Page) {
+    await mockOpenSigungu(page);
+    await mockJson(page, DATA_FRESHNESS_PATTERN, freshness());
+    await mockJson(page, SEARCH_PATTERN, [searchHit()]);
+    await mockFloorStack(page, [], [floorRow({ floor_no: 2 }), floorRow()], industryMix(), undefined, undefined, stats());
+    await mockJson(page, RENT_HISTORY_PATTERN, history());
+    await page.goto('/');
+    await pickGu(page, '서울', '강남구');
+    await search(page, '테헤란로');
+    await page.getByRole('button', { name: /테스트빌딩/ }).click();
+    const rent = page.locator('section.stack section.rent');
+    await expect(rent).toBeVisible();
+    await openCard(page, /상권 임대 동향/);
+    await expect(rent.locator('.rent-trend')).toBeVisible();
+    return rent;
+  }
+
+  const box = async (sel: ReturnType<Page['locator']>) => (await sel.boundingBox())!;
+
+  test('CT. 부동산원 3분기 — 임대 카드 날짜 줄은 그 카드 줄들의 분기(「자료: 부동산원 2026년 3분기 조사 (오피스 2026년 2분기)」) · 층별 공표값 카드는 그 카드가 쓴 줄의 분기 · 흐름 창이 옛 표·새 표에 걸치면 안내 한 줄 + 그림마다 2026Q3 막대 앞 점선 + 「새 표 →」 + 읽어 주기 글 · 오피스(전부 옛 표)로 바꾸면 안내·점선 0 · 13px · 넘침 0', async ({
+    page,
+  }, testInfo) => {
+    const rent = await openRent388(page);
+
+    // ① 날짜 줄 — 서버 최댓값(2026Q3) 하나가 아니라 카드 줄들의 분기 · 다른 분기인 종류만 괄호.
+    await expect(rent.locator('.card__src')).toHaveText('자료: 부동산원 2026년 3분기 조사 (오피스 2026년 2분기)');
+    // ② 층별 공표값 카드 — 그 카드가 쓰는 줄(기본 종류 집합상가 · 2026Q3)의 분기. 다른 조각은 그대로.
+    const gap = page.locator('section.card--floorgap');
+    await expect(gap.locator('.card__src')).toContainText('부동산원 2026년 3분기 조사');
+    await expect(gap.locator('.card__src')).toContainText('국세청 기준시가');
+    await expect(gap.locator('.card__src')).not.toContainText('오피스');
+
+    // ③ 흐름 그림 — 창(2024Q4~2026Q3)이 옛 표·새 표에 걸친다 → 안내 한 줄 + 그림마다 2026Q3 막대 앞 점선.
+    const fig = rent.locator('.rent__rows li .rent-trend');
+    await expect(fig.locator('.rent-trend__break-note')).toHaveText(
+      '2026년 3분기부터 부동산원이 조사 표를 새로 시작했습니다 — 점선 앞뒤는 다른 표의 값이라 바로 이어 보지 마세요.',
+    );
+    await expect(fig.locator('.rent-trend__chart')).toHaveCount(3);
+    await expect(fig.locator('.rent-trend__break')).toHaveCount(3);
+    await expect(fig.locator('.rent-trend__tag')).toHaveText(['새 표 →', '새 표 →', '새 표 →']);
+    for (const metric of ['vacancy', 'rent', 'yield']) {
+      const chart = fig.locator(`.rent-trend__chart[data-metric="${metric}"]`);
+      // 점선은 2026Q3 칸에만 · 그 칸 왼쪽 끝과 2026Q2 칸 오른쪽 끝 사이(칸 틈 3px).
+      await expect(chart.locator('.rent-trend__col[data-quarter="2026Q3"] .rent-trend__break')).toHaveCount(1);
+      const line = await box(chart.locator('.rent-trend__break'));
+      const prev = await box(chart.locator('.rent-trend__col[data-quarter="2026Q2"]'));
+      const next = await box(chart.locator('.rent-trend__col[data-quarter="2026Q3"]'));
+      expect(line.x, `${metric} 점선 왼쪽`).toBeGreaterThanOrEqual(prev.x + prev.width - 1);
+      expect(line.x + line.width, `${metric} 점선 오른쪽`).toBeLessThanOrEqual(next.x + 1);
+      expect(line.height, `${metric} 점선 높이`).toBeGreaterThan(40);
+      await expect(chart.locator('.rent-trend__break')).toHaveCSS('border-left-style', 'dashed');
+      // 「새 표 →」 = 그림 아래 · 점선 옆(왼쪽 끝 글이 점선에 닿는다).
+      const tag = await box(chart.locator('.rent-trend__tag'));
+      const plot = await box(chart.locator('.rent-trend__plot'));
+      expect(tag.y, `${metric} 글은 그림 아래`).toBeGreaterThanOrEqual(plot.y + plot.height - 1);
+      // ④ 읽어 주는 기기 — 점선 뜻이 그림 이름에도.
+      await expect(chart).toHaveAttribute('aria-label', /2026년 3분기부터 새 표/);
+    }
+    for (const sel of ['.rent-trend__break-note', '.rent-trend__tag']) {
+      await expect(fig.locator(sel).first()).toHaveCSS('font-size', '13px');
+    }
+    expect(await page.locator('html').evaluate((el) => el.scrollWidth - el.clientWidth), '문서 넘침').toBeLessThanOrEqual(0);
+    expect(await rent.evaluate((el) => el.scrollWidth - el.clientWidth), '카드 넘침').toBeLessThanOrEqual(0);
+    await rent.screenshot({ path: testInfo.outputPath(`ct-rent-${testInfo.project.name}.png`) });
+
+    // ⑤ 오피스(창 2024Q3~2026Q2 = 전부 옛 표)로 바꾸면 안내·점선·글 0 · 날짜 줄은 카드 줄 전체라 그대로.
+    await rent.getByLabel('건물 종류 골라보기').selectOption('오피스');
+    await expect(rent.locator('.rent-trend__chart[data-metric="vacancy"]')).toHaveAttribute('aria-label', /2026년 2분기 5\.5%/);
+    await expect(rent.locator('.rent-trend__break-note')).toHaveCount(0);
+    await expect(rent.locator('.rent-trend__break')).toHaveCount(0);
+    await expect(rent.locator('.rent-trend__tag')).toHaveCount(0);
+    await expect(rent.locator('.rent-trend__chart[data-metric="vacancy"]')).not.toHaveAttribute('aria-label', /새 표/);
+    await expect(rent.locator('.card__src')).toHaveText('자료: 부동산원 2026년 3분기 조사 (오피스 2026년 2분기)');
+  });
+});
+
 test.describe('층별 스택뷰 — 개업·폐업 전부 보기 (결정 0038 H · V6)', () => {
   /** 표 전체 창(최신 → 옛) n 분기. */
   function windowOf(n: number): string[] {

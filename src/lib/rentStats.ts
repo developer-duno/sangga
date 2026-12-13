@@ -1,4 +1,5 @@
 import type { RentStat } from '../types';
+import { CARD_SOURCES } from './dataFreshness';
 
 /**
  * "상권 임대 동향" 카드의 **순수 계산**만 모은다(결정 0024).
@@ -272,6 +273,44 @@ export function rentSummary(rows: readonly RentStat[], noCoord = false): string 
   if (quarters.size === 1) return `${labels} · ${[...quarters][0]} 조사${tail}`;
   if (quarters.size > 1) return `${labels} · 조사 분기 ${quarters.size}개${tail}`;
   return `${labels}${tail}`;
+}
+
+/**
+ * 카드 날짜 줄의 부동산원 조각 글 — **그 카드가 보여 주는 줄들의 분기**로(결정 0046 · 👤 2026-12-14 그림 1 「가」).
+ * 예: 상가 2026Q3 · 오피스 2026Q2 → '2026년 3분기 조사 (오피스 2026년 2분기)' · 전부 같은 분기 → '2026년 2분기 조사'.
+ *
+ * 왜 — 서버 신선도 표의 부동산원 기준은 **표 전체 최댓값**이라, 표가 새로 시작돼 종류·상권마다 분기가 갈리면
+ * 2분기뿐인 상권 카드에도 「3분기 조사」라고 말한다(#416 검사 ③).
+ *
+ * · 머리 = 가장 많은 줄의 분기 · 같으면 더 새 분기.
+ * · 괄호 = 머리와 **다른 분기**가 있는 종류만 · 종류 차례는 고르개 차례(`typeOptions`) · 한 종류의 다른 분기가 여럿이면 새 분기부터 '·'.
+ * · 셀 줄 = 화면이 실제로 그리는 줄(`toRentRows` 가 남기는 줄 — 값이 하나도 없는 줄은 화면에 없다) · 분기를 못 읽는 줄은 뺀다.
+ * · 셀 줄이 없으면 **null** — 그때 날짜 줄은 서버 값 그대로다(`cardSourceLine` 의 `basisOverride` 를 안 준다).
+ */
+export function rentSourceBasis(rows: readonly RentStat[]): string | null {
+  const byType = new Map<string, Set<string>>();
+  const count = new Map<string, number>();
+  for (const type of typeOptions(rows)) {
+    for (const r of rows) {
+      if (r.bld_type !== type || toRentRows([r], type).length === 0) continue;
+      const q = r.quarter?.trim();
+      if (!q || quarterLabel(q) === null) continue;
+      const seen = byType.get(type) ?? new Set<string>();
+      seen.add(q);
+      byType.set(type, seen);
+      count.set(q, (count.get(q) ?? 0) + 1);
+    }
+  }
+  if (count.size === 0) return null;
+  // 'YYYYQn' 끼리는 글자 차례가 분기 차례와 같다.
+  const head = [...count.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0][0];
+  const others: string[] = [];
+  for (const [type, qs] of byType) {
+    const rest = [...qs].filter((q) => q !== head).sort().reverse();
+    if (rest.length > 0) others.push(`${type} ${rest.map((q) => quarterLabel(q)).join('·')}`);
+  }
+  const paren = others.length > 0 ? ` (${others.join(', ')})` : '';
+  return `${quarterLabel(head)}${CARD_SOURCES.rone.ending}${paren}`;
 }
 
 function isNullableNumber(x: unknown): boolean {

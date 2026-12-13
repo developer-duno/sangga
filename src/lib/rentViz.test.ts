@@ -2,6 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { RentStat, RentStatHistory } from '../types';
 import {
+  RENT_NEW_TABLE_NOTE,
+  RENT_NEW_TABLE_QUARTER,
+  RENT_NEW_TABLE_TAG,
   RENT_TREND_QUARTERS,
   isRentHistoryList,
   quarterSeq,
@@ -184,6 +187,66 @@ describe('rentTrend — 카드 줄 하나의 8분기 흐름', () => {
   });
 });
 
+/**
+ * 부동산원 새 표(2026년 3분기부터 · 결정 0046 · 👤 2026-12-14 그림 2 「가」) — 8분기 창이 옛 표와 새 표에 **둘 다** 걸칠 때만
+ * 경계(`newTableAt`)가 서고, 그림 이름(aria)에도 그 뜻이 붙는다.
+ */
+describe('rentTrend — 부동산원 새 표 경계 (결정 0046)', () => {
+  /** `anchor` 까지 8분기 흐름 · 마지막 분기 = 카드 줄 값(`stat({ quarter: anchor })`). `skip` 분기는 줄이 없다. */
+  function win(anchor: string, skip: readonly string[] = []): RentStatHistory[] {
+    return quarterSeq(anchor, RENT_TREND_QUARTERS)!
+      .filter((q) => !skip.includes(q))
+      .map((q) => h(q, q === anchor ? { vacancy_rate: 6.74, rent_per_m2: 74.6, yield_rate: 1.91 } : {}));
+  }
+
+  it('★ 경계 걸침(2024Q4~2026Q3) — 2026Q3 칸(7번)이 첫 새 표 · 그림마다 aria 에 「2026년 3분기부터 새 표」', () => {
+    const t = rentTrend(win('2026Q3'), stat({ quarter: '2026Q3' }))!;
+    expect(RENT_NEW_TABLE_QUARTER).toBe('2026Q3');
+    expect(t.newTableAt).toBe(7);
+    expect(t.charts[0].bars[7].quarter).toBe('2026Q3');
+    for (const c of t.charts) expect(c.aria, c.key).toContain('2026년 3분기부터 새 표');
+  });
+
+  it('★ 경계 칸은 값이 있는 첫 막대가 아니라 2026Q3 칸 — 2026Q3 줄이 비어도(「–」) 그 칸 앞이 경계', () => {
+    const t = rentTrend(win('2027Q1', ['2026Q3']), stat({ quarter: '2027Q1' }))!;
+    expect(t.charts[0].bars.map((b) => b.quarter)).toEqual([
+      '2025Q2', '2025Q3', '2025Q4', '2026Q1', '2026Q2', '2026Q3', '2026Q4', '2027Q1',
+    ]);
+    expect(t.newTableAt).toBe(5);
+    expect(t.charts[0].bars[5].geom).toBeNull();
+  });
+
+  it('빈 분기 섞임 — 경계 바로 앞(2026Q2)이 비어도 옛 표 줄이 하나라도 있으면 경계', () => {
+    const t = rentTrend(win('2026Q3', ['2026Q2', '2026Q1']), stat({ quarter: '2026Q3' }))!;
+    expect(t.newTableAt).toBe(7);
+  });
+
+  it.each([
+    ['전부 옛 표(2024Q3~2026Q2)', win('2026Q2'), stat()],
+    ['전부 새 표(2026Q3~2028Q2)', win('2028Q2'), stat({ quarter: '2028Q2' })],
+    // 창은 옛 표 분기(2025Q4~2026Q2)를 품지만 그 분기들에 줄이 하나도 없다 — 이을 옛 값이 없으니 점선도 없다.
+    [
+      '빈 분기 섞임 — 옛 표 칸이 전부 빔',
+      win('2027Q3', ['2025Q4', '2026Q1', '2026Q2']),
+      stat({ quarter: '2027Q3' }),
+    ],
+  ])('★ %s → 경계 없음(newTableAt null · aria 에 「새 표」 없음)', (_name, rows, s) => {
+    const t = rentTrend(rows, s)!;
+    expect(t).not.toBeNull();
+    expect(t.newTableAt).toBeNull();
+    for (const c of t.charts) expect(c.aria, c.key).not.toContain('새 표');
+  });
+
+  it('안내 한 줄 · 그림 아래 작은 글 — 글자 그대로(👤 그림 2 「가」)', () => {
+    expect(RENT_NEW_TABLE_NOTE).toBe(
+      '2026년 3분기부터 부동산원이 조사 표를 새로 시작했습니다 — 점선 앞뒤는 다른 표의 값이라 바로 이어 보지 마세요.',
+    );
+    expect(RENT_NEW_TABLE_TAG).toBe('새 표 →');
+    // ⛔ 우리 결함을 손님에게 떠넘기는 말이 아니라 「표가 바뀌었다」는 사실 문장이다.
+    expect(RENT_NEW_TABLE_NOTE).not.toMatch(/정확하지|다를 수 있|오차/);
+  });
+});
+
 describe('isRentHistoryList — 응답 모양', () => {
   it('정상 · 빈 배열 통과', () => {
     expect(isRentHistoryList(eight())).toBe(true);
@@ -260,7 +323,15 @@ describe('CSS 가드 — 임대 계단 막대 · 8분기 흐름(결정 0038 C ·
   });
 
   it('새 글자 칸은 처음부터 13px(S4)', () => {
-    for (const sel of ['.rent-trend__cap', '.rent-trend__name', '.rent-trend__gap', '.rent-trend__note']) {
+    for (const sel of [
+      '.rent-trend__cap',
+      '.rent-trend__name',
+      '.rent-trend__gap',
+      '.rent-trend__note',
+      // 결정 0046 — 새 표 안내 한 줄 · 「새 표 →」.
+      '.rent-trend__break-note',
+      '.rent-trend__tag',
+    ]) {
       expect(bodyAt(`\n${sel} {`), sel).toMatch(/font-size:\s*13px/);
     }
   });

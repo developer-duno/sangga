@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { RENT_STATS_FN } from '../lib/appConstants';
 import { SECTION_PLAN, type SectionPlan } from '../lib/sectionCards';
-import { isRentStatList } from '../lib/rentStats';
+import { isRentStatList, rentSourceBasis } from '../lib/rentStats';
 import { takePrefetched, type RpcResult, type SidePrefetch } from '../lib/sidePrefetch';
 import {
   FLOOR_GAP_BASE_NOTE,
@@ -15,6 +15,7 @@ import {
   floorGapHeads,
   floorGapRows,
   floorGapShowable,
+  pickRentRow,
   txTotal,
   type GapCell,
 } from '../lib/floorGap';
@@ -91,9 +92,17 @@ export function FloorGapSection({
   // 기준시가 빈 칸의 이유 한 줄(👤 2026-10-18 ②) — 상가 기준시가 없음 / 불러오지 못함 / (아직·값 있음이면 없음).
   const baseNote = baseHeadNote(basePrices, basePricesFailed);
   const total = txTotal(txStats);
+  // 날짜 줄의 부동산원 조각 = 이 카드가 쓰는 그 한 줄(`pickRentRow`)의 분기(결정 0046) · 그 줄이 없으면 서버 값 그대로.
+  const rentRow = pickRentRow(rentRows);
+  const roneBasis = rentRow === null ? null : rentSourceBasis([rentRow]);
 
   return (
-    <SectionCard plan={plan} className="gap card--floorgap" summary={FLOOR_GAP_SUMMARY}>
+    <SectionCard
+      plan={plan}
+      className="gap card--floorgap"
+      summary={FLOOR_GAP_SUMMARY}
+      sourceBasis={roneBasis === null ? undefined : { rone: roneBasis }}
+    >
       <ol className="gap__heads">
         <li className="gap__head gap__head--base">
           <span className="grade__badge">A등급 · 공식 고시</span> {heads.base}

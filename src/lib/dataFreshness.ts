@@ -206,10 +206,14 @@ export type CardSourceKey = keyof typeof CARD_SOURCES;
  *    이미 그 경우 통째로 빠진다(같은 규칙).
  * ⛔ 서버 표에 그 자료 줄이 없으면 **그 조각만** 뺀다. 조각이 하나도 안 남으면 줄이 없다.
  * ⓘ 줄은 있는데 기준값이 비었으면 맨 아래 표처럼 '자료 없음'(끝말은 안 붙인다 — '자료 없음 판'이 된다).
+ * ⓘ `basisOverride` — 카드가 **자기가 그린 줄들로** 아는 기준 글(이름 뒤 글 전체 · 끝말 포함)이 있으면 서버 표 값 대신 쓴다
+ *   (결정 0046 — 부동산원은 서버 표가 표 전체 최댓값이라 종류·상권마다 분기가 다르면 그 카드에 틀린 분기를 말한다).
+ *   빈 글이면 없는 것과 같다(서버 값). 표를 못 받았거나 그 자료 줄이 없을 때의 규칙(위 두 ⛔)은 그대로다.
  */
 export function cardSourceLine(
   keys: readonly CardSourceKey[] | undefined,
   rows: readonly DataFreshnessRow[] | null,
+  basisOverride?: Partial<Record<CardSourceKey, string>>,
 ): string | null {
   if (!keys || keys.length === 0 || rows === null) return null;
   const pieces: string[] = [];
@@ -217,6 +221,11 @@ export function cardSourceLine(
     const s = CARD_SOURCES[key];
     const row = rows.find((r) => r.src === s.src);
     if (!row) continue;
+    const own = basisOverride?.[key]?.trim();
+    if (own) {
+      pieces.push(`${s.label} ${own}`);
+      continue;
+    }
     const has = Boolean(row.basis?.trim());
     pieces.push(`${s.label} ${basisText(row)}${has ? s.ending : ''}`);
   }

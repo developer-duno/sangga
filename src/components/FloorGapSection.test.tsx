@@ -9,13 +9,18 @@ import type { SidePrefetch } from '../lib/sidePrefetch';
  * ② 부동산원은 임대 카드와 **같은 미리 보낸 답**을 받아 RPC 를 더 안 낸다 ③ 접힌 채 시작 · 요약에 값 0.
  */
 
-const responses = { rent: { data: null as unknown, error: null as unknown } };
+const responses = {
+  rent: { data: null as unknown, error: null as unknown },
+  /** 날짜 줄의 신선도 표(`get_data_freshness`) — 기본 null = 옛 시험들 그대로(위 `rent` 답이 간다). 결정 0046 시험만 덮어쓴다. */
+  freshness: null as { data: unknown; error: unknown } | null,
+};
 const rpcCalls: Array<{ fn: string; args: unknown }> = [];
 
 vi.mock('../lib/supabase', () => ({
   supabase: {
     rpc: (fn: string, args?: unknown) => {
       rpcCalls.push({ fn, args });
+      if (fn === 'get_data_freshness' && responses.freshness) return Promise.resolve(responses.freshness);
       return Promise.resolve(responses.rent);
     },
   },
@@ -80,6 +85,7 @@ beforeEach(() => {
   rpcCalls.length = 0;
   resetDataFreshnessCache();
   responses.rent = { data: [rent()], error: null };
+  responses.freshness = null;
 });
 afterEach(() => cleanup());
 
@@ -194,5 +200,43 @@ describe('FloorGapSection', () => {
     );
     await waitFor(() => expect(cellText(container, 1, 'rent')).toBe('74.6'));
     expect(cardCalls()).toHaveLength(0);
+  });
+});
+
+describe('FloorGapSection — 날짜 줄의 부동산원 조각 (결정 0046)', () => {
+  /** 서버 표 — 국세청 · 실거래 · 부동산원(표 전체 최댓값 2026Q3). */
+  const row = (src: string, basis_kind: string, basis: string) => ({ src, basis_kind, basis, next_expected: null, cadence: '-' });
+  const FRESH = {
+    data: [
+      row('국세청 기준시가', '고시일', '2026-01-01'),
+      row('실거래 (매매)', '계약월', '202610'),
+      row('상권 임대 동향 (부동산원)', '분기', '2026Q3'),
+    ],
+    error: null,
+  };
+  const srcLine = async (container: HTMLElement) =>
+    waitFor(() => {
+      const el = container.querySelector('.card__src');
+      expect(el).not.toBeNull();
+      return el?.textContent;
+    });
+
+  it('★ 이 카드가 쓰는 줄(기본 종류의 첫 줄 · 2026Q2)의 분기 — 서버 표가 3분기여도 · 다른 조각은 그대로', async () => {
+    responses.freshness = FRESH;
+    // 오피스 줄이 3분기여도 이 카드는 집합상가 줄 하나만 쓴다(`pickRentRow`) — 괄호도 없다.
+    responses.rent = { data: [rent(), { ...rent(), bld_type: '오피스', quarter: '2026Q3' }], error: null };
+    const { container } = render(<FloorGapSection floors={[floor(1)]} basePrices={BASES} txStats={TX} pnu={PNU} />);
+    expect(await srcLine(container)).toBe(
+      '자료: 국세청 기준시가 2026년 1월 1일 고시 · 국토부 실거래 2026년 10월 계약분까지 (최근 두 달은 신고 중) · 부동산원 2026년 2분기 조사',
+    );
+  });
+
+  it('부동산원 줄을 못 받았으면(실패) 그 조각은 서버 값 그대로', async () => {
+    responses.freshness = FRESH;
+    responses.rent = { data: null, error: { code: 'PGRST202' } };
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { container } = render(<FloorGapSection floors={[floor(1)]} basePrices={BASES} txStats={TX} pnu={PNU} />);
+    expect(await srcLine(container)).toContain('부동산원 2026년 3분기 조사');
+    vi.restoreAllMocks();
   });
 });
