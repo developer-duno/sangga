@@ -19,6 +19,7 @@ import {
   RENT_TREND_QUARTERS,
   rentStepWidths,
   rentTrend,
+  rentTrendPendingNote,
   TREND_GAP,
   TREND_GAP_NOTE,
   type RentTrend,
@@ -246,6 +247,8 @@ export function RentStatSection({
             // (👤 2026-10-25 — 같은 그림이 되풀이되지 않게 · 값 줄은 상권마다 그대로). 다른 조사구역이면 줄마다 따로.
             const firstOfRegion = shown.findIndex((x) => x.regionNm === r.regionNm) === i;
             const trend = firstOfRegion ? rentTrend(history, stat) : null;
+            // 그림이 안 서는 자리의 안내 한 줄 — 부동산원이 조사구역을 다시 나눈 새 이름(값이 2026Q3 하나뿐)일 때만(그림과 같은 첫 줄 한 번).
+            const pendingNote = firstOfRegion && trend === null ? rentTrendPendingNote(history, stat) : null;
             return (
               <li key={r.key}>
                 <span className="rent__where">{r.districtNm}</span>
@@ -297,6 +300,7 @@ export function RentStatSection({
                     "언제 것인가"가 값만큼 중요하다. 못 읽었으면 지어내지 않고 뺀다. */}
                 {r.quarter && <span className="rent__quarter">{r.quarter} 조사</span>}
                 {trend && <RentTrendFigure trend={trend} />}
+                {pendingNote && <p className="rent-trend__note">{pendingNote}</p>}
               </li>
             );
           })}

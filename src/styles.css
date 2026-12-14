@@ -3200,6 +3200,8 @@ body {
 }
 
 .rent-trend__note {
+  /* 줄(li)은 flex 라 그림 밖(새 조사구역 안내 한 줄)에서도 한 줄을 통째로 쓰게 한다 — 그림 안(figure · 블록)에선 무영향. */
+  flex: 1 1 100%;
   margin: 6px 0 0;
   color: var(--muted);
   font-size: 13px;

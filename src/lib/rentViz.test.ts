@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { RentStat, RentStatHistory } from '../types';
 import {
+  RENT_NEW_REGION_NOTE,
   RENT_NEW_TABLE_NOTE,
   RENT_NEW_TABLE_QUARTER,
   RENT_NEW_TABLE_TAG,
@@ -10,6 +11,7 @@ import {
   quarterSeq,
   rentStepWidths,
   rentTrend,
+  rentTrendPendingNote,
   trendGeometry,
 } from './rentViz';
 
@@ -244,6 +246,60 @@ describe('rentTrend — 부동산원 새 표 경계 (결정 0046)', () => {
     expect(RENT_NEW_TABLE_TAG).toBe('새 표 →');
     // ⛔ 우리 결함을 손님에게 떠넘기는 말이 아니라 「표가 바뀌었다」는 사실 문장이다.
     expect(RENT_NEW_TABLE_NOTE).not.toMatch(/정확하지|다를 수 있|오차/);
+  });
+});
+
+describe('rentTrendPendingNote — 새 조사구역 이름(값이 한 분기뿐)의 안내 한 줄 (👤 2026-12-15)', () => {
+  const REGION = '서울>여의도지역>여의도';
+  const card = (over: Partial<RentStat> = {}) =>
+    stat({ bld_type: '오피스', rone_region_nm: REGION, quarter: RENT_NEW_TABLE_QUARTER, ...over });
+  /** 카드 줄과 값이 같은 흐름 줄(짝 대조를 통과하는 줄). */
+  const row = (quarter: string, over: Partial<RentStatHistory> = {}) =>
+    h(quarter, {
+      bld_type: '오피스',
+      rone_region_nm: REGION,
+      vacancy_rate: 6.74,
+      rent_per_m2: 74.6,
+      yield_rate: 1.91,
+      ...over,
+    });
+
+  it('★ 나오는 경우 — 흐름을 받았고 · 그 조사구역·종류에 딱 한 분기 · 그 분기 = 카드 분기 = 2026Q3 · 오피스 · 값 짝 통과', () => {
+    expect(rentTrendPendingNote([row('2026Q3')], card())).toBe(RENT_NEW_REGION_NOTE);
+    // 다른 조사구역·종류의 줄이 섞여 있어도 이 줄의 (조사구역, 종류)만 센다.
+    const mixed = [
+      row('2026Q3'),
+      h('2026Q2', { rone_region_nm: '서울>강남>테헤란로', bld_type: '오피스' }),
+      h('2026Q2', { rone_region_nm: REGION, bld_type: '집합상가' }),
+    ];
+    expect(rentTrendPendingNote(mixed, card())).toBe(RENT_NEW_REGION_NOTE);
+  });
+
+  it('글자 그대로 · 「틀릴 수 있다」류가 아니라 사실 문장(우리 결함을 손님에게 떠넘기지 않는다)', () => {
+    expect(RENT_NEW_REGION_NOTE).toBe(
+      '부동산원이 2026년 3분기부터 조사구역을 다시 나눠, 흐름은 다음 분기부터 보입니다',
+    );
+    expect(RENT_NEW_REGION_NOTE).not.toMatch(/정확하지|다를 수 있|오차/);
+  });
+
+  it.each<[string, readonly RentStatHistory[] | null, RentStat | undefined]>([
+    ['흐름을 못 받음(null)', null, card()],
+    ['카드 줄 없음', [row('2026Q3')], undefined],
+    ['분기가 둘 이상', [row('2026Q2'), row('2026Q3')], card()],
+    ['분기가 둘 이상(새 분기 줄이 맨 앞)', [row('2026Q3'), row('2026Q2')], card()],
+    ['흐름에 그 조사구역 줄이 0개', [h('2026Q3', { rone_region_nm: '서울>강남>테헤란로', bld_type: '오피스' })], card()],
+    ['빈 응답', [], card()],
+    ['상가 종류(집합상가)', [row('2026Q3', { bld_type: '집합상가' })], card({ bld_type: '집합상가' })],
+    ['상가 종류(중대형상가)', [row('2026Q3', { bld_type: '중대형상가' })], card({ bld_type: '중대형상가' })],
+    ['상가 종류(소규모상가)', [row('2026Q3', { bld_type: '소규모상가' })], card({ bld_type: '소규모상가' })],
+    ['분기가 2026Q3 이 아님', [row('2026Q2')], card({ quarter: '2026Q2' })],
+    ['분기가 2026Q3 보다 뒤', [row('2026Q4')], card({ quarter: '2026Q4' })],
+    ['한 줄뿐이나 카드 줄 분기와 다름', [row('2026Q2')], card()],
+    ['값 짝 대조 어긋남(공실률)', [row('2026Q3', { vacancy_rate: 9.99 })], card()],
+    ['값 짝 대조 어긋남(㎡당 임대료)', [row('2026Q3', { rent_per_m2: 1 })], card()],
+    ['값 짝 대조 어긋남(투자수익률)', [row('2026Q3', { yield_rate: -3 })], card()],
+  ])('★ 안 나오는 경우 — %s → null(조용히)', (_name, history, s) => {
+    expect(rentTrendPendingNote(history, s)).toBeNull();
   });
 });
 
