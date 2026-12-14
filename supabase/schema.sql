@@ -4718,6 +4718,8 @@ grant execute on function api.count_nearby_permits(text) to anon, authenticated;
 -- 함수: list_rent_stats — 이 땅이 속한 상권의 임대 조사값 (2026-08-31a · 결정 0024)
 --   2026-10-04a(결정 0031): 돌려주는 칸 끝에 income_yield_rate · floor_rent 를 더했다
 --   (칸이 바뀌어 api 쌍둥이부터 지우고 다시 만들었다 — 마이그레이션 머리말 참조).
+--   2026-12-14a(#422): 한 상권·한 종류 안에서 그 상권 줄들의 최신 분기보다 낡은 줄은 내지 않는다
+--   (돌려주는 칸·서명은 그대로 — 아래 「왜 낡은 줄을 빼나」).
 -- =====================================================================
 -- `rent_stat` 은 2026-08-09 에 7,232행이 들어왔는데 **읽는 코드가 0줄**이었다. 이 함수
 -- 하나가 층별 화면의 여섯 번째 카드를 먹인다.
@@ -4745,6 +4747,18 @@ grant execute on function api.count_nearby_permits(text) to anon, authenticated;
 --    부동산원이 bld_type 마다 서울 권역 분할을 달리한다). 그래서 조인이 상권당 여러 줄을
 --    낼 수 있고, 그 줄들은 **서로 다른 조사구역의 값**이다 — 화면이 조사구역 이름을 함께
 --    적어야 사람이 그 사실을 알 수 있다.
+--
+-- ## 왜 낡은 줄을 빼나 (2026-12-14a · #422)
+--
+-- 부동산원이 2026Q3 에 오피스 상권을 다시 나눠(`서울>여의도마포>여의도` → `서울>여의도지역>여의도`
+-- 등) 옛 이름은 2026Q2 에서 멈추고 새 이름이 이어 간다. 짝 표가 한 상권에 옛·새 이름을 둘 다
+-- 이으면 (조사구역, 종류)마다 최신 줄을 고르는 것만으로는 그 상권의 오피스 줄이 **둘**(옛 2분기 +
+-- 새 3분기) 나가고, 화면 날짜 줄에 「(오피스 2026년 2분기)」가 남는다. 그래서 **(상권, 종류)마다
+-- 그 상권 줄들의 최신 분기**보다 낡은 줄은 내지 않는다.
+--   · 같은 최신 분기의 여러 조사구역 줄은 **그대로 다** 낸다 — 위 ⚠️ 대로 서로 다른 조사구역의 값이다.
+--   · 옛 이름밖에 없는 상권(짝 못 지은 곳)은 그 줄이 곧 최신이라 그대로 남는다 — 2분기 값을 사실대로 보인다.
+--   · 상권(district_id) 단위로 고른다 — 조사구역 단위로 고르면 낡은 줄이 그대로 남고(latest 가 이미
+--     조사구역마다 최신이다), 종류만으로 고르면 한 필지가 든 다른 상권의 줄이 서로를 지운다.
 -- ⛔ 종류(bld_type)끼리 더하거나 평균 내지 않는다 — 모집단이 다른 네 조사다.
 -- ⚠️ `rent_stat` 에는 region_nm 인덱스가 없지만 표가 7,232행뿐이라 그대로 훑는다.
 --    표가 자릿수 단위로 커지면 그때 인덱스를 만든다(지금 만들면 쓰지도 않을 것을 지킨다).
@@ -4798,20 +4812,36 @@ as $$
     from rent_stat r
     where r.region_nm in (select p.rone_region_nm from pair p)
     order by r.region_nm, r.bld_type, r.quarter desc
+  ),
+  joined as (
+    -- 2026-12-14a(#422): (상권, 종류)마다 그 상권 줄들의 최신 분기를 함께 싣는다 — 바깥에서 그보다
+    -- 낡은 줄을 뺀다. 부동산원이 권역을 다시 나눠 옛 이름이 멈추고 새 이름이 이어 갈 때, 짝 표가 둘 다
+    -- 이으면 낡은 줄이 함께 나가 화면 날짜 줄에 옛 분기가 남는다.
+    -- ⛔ 같은 최신 분기의 여러 조사구역 줄은 그대로 다 낸다 — 서로 다른 조사구역의 값이다.
+    -- ⛔ 묶음은 상권(district_id) × 종류다 — 조사구역으로 묶으면 낡은 줄이 그대로 남고, 종류만으로
+    --    묶으면 한 필지가 든 다른 상권의 줄이 서로를 지운다.
+    select p.district_id, p.district_nm, p.area_m2, p.rone_region_nm,
+           l.region_nm, l.bld_type, l.quarter,
+           l.vacancy_rate, l.rent_per_m2, l.yield_rate,
+           l.income_yield_rate, l.floor_rent,
+           max(l.quarter) over (partition by p.district_id, l.bld_type) as newest_quarter
+    from pair p
+    join latest l on l.region_nm = p.rone_region_nm
   )
-  select p.district_nm,
-         p.rone_region_nm,
-         l.bld_type,
-         l.quarter::text,
-         l.vacancy_rate,
-         l.rent_per_m2,
-         l.yield_rate,
-         l.income_yield_rate,
-         l.floor_rent
-  from pair p
-  join latest l on l.region_nm = p.rone_region_nm
+  select j.district_nm,
+         j.rone_region_nm,
+         j.bld_type,
+         j.quarter::text,
+         j.vacancy_rate,
+         j.rent_per_m2,
+         j.yield_rate,
+         j.income_yield_rate,
+         j.floor_rent
+  from joined j
+  -- 옛 이름밖에 없는 상권은 그 줄이 곧 최신이라 그대로 남는다(짝 못 지은 곳은 사실대로 옛 분기).
+  where j.quarter = j.newest_quarter
   -- 좁은 상권이 더 구체적인 설명이라 먼저 온다(list_building_districts 와 같은 정렬).
-  order by p.area_m2 asc, p.district_id, l.bld_type, l.region_nm;
+  order by j.area_m2 asc, j.district_id, j.bld_type, j.region_nm;
 $$;
 
 comment on function list_rent_stats(text) is
@@ -4823,6 +4853,8 @@ comment on function list_rent_stats(text) is
   '⛔ 이을 근거가 없으면 줄이 아예 없다 — 시·도 평균으로 메우지 않는다(조사 안 한 곳을 '
   '조사한 것처럼 말하지 않기 위해서다). (조사구역, 종류)마다 가장 최근 분기 한 줄만 준다 — '
   '전체 최신 분기로 자르면 그 분기에 표본이 없는 종류가 통째로 사라진다. '
+  '한 상권·한 종류 안에서는 그 상권 줄들의 최신 분기보다 낡은 줄을 내지 않는다(2026-12-14a · '
+  '부동산원이 권역을 다시 나눠 멈춘 옛 이름의 줄 — 같은 최신 분기의 여러 조사구역 줄은 다 낸다). '
   'security definer (district·district_rone_map·rent_stat·parcel 이 anon 에게 닫혀 있어 '
   '소유자 권한으로 대신 읽는다. 나가는 것은 상권·조사구역 이름과 공표 통계값뿐이다).';
 

@@ -900,4 +900,61 @@ describe('RentStatSection — 부동산원 새 표 (결정 0046)', () => {
     expect(container.querySelectorAll('.rent-trend__tag')).toHaveLength(0);
     expect(container.querySelector('.rent-trend__chart')?.getAttribute('aria-label')).not.toContain('새 표');
   });
+
+  describe('조사구역을 다시 나눈 새 이름 — 흐름이 아직 안 서는 자리의 안내 한 줄 (👤 2026-12-15)', () => {
+    const NOTE = '부동산원이 2026년 3분기부터 조사구역을 다시 나눠, 흐름은 다음 분기부터 보입니다';
+    const NEW_OFFICE = () =>
+      stat({ bld_type: '오피스', rone_region_nm: '서울>여의도지역>여의도', quarter: '2026Q3' });
+    const noteOf = (container: HTMLElement) => container.querySelector('.rent__rows .rent-trend__note');
+
+    it('★ 오피스 · 새 이름에 2026Q3 한 분기뿐 → 글 한 줄 · 그림은 없음', async () => {
+      const s = NEW_OFFICE();
+      responses.rent = { data: [s], error: null };
+      responses.history = { data: histOf(['2026Q3'], s), error: null };
+      const { container } = render(<RentStatSection pnu={PNU} />);
+      await openCard();
+
+      await waitFor(() => expect(noteOf(container)).not.toBeNull());
+      expect(noteOf(container)?.textContent).toBe(NOTE);
+      expect(container.querySelector('.rent-trend')).toBeNull();
+      expect(container.querySelectorAll('.rent-trend__note')).toHaveLength(1);
+    });
+
+    it('★ 분기가 둘 이상이면 그림이 서고 글은 없다', async () => {
+      const s = stat({ bld_type: '오피스', quarter: '2026Q3' });
+      responses.rent = { data: [s], error: null };
+      responses.history = { data: histOf(['2026Q2', '2026Q3'], s), error: null };
+      const { container } = render(<RentStatSection pnu={PNU} />);
+      await openCard();
+
+      await waitFor(() => expect(container.querySelector('.rent-trend')).not.toBeNull());
+      expect(container.textContent).not.toContain(NOTE);
+    });
+
+    it('★ 흐름을 못 받았으면(PGRST202) 글도 없다 — 못 받은 것을 「다음 분기부터」라 말하지 않는다', async () => {
+      responses.rent = { data: [NEW_OFFICE()], error: null };
+      responses.history = HISTORY_MISSING;
+      const { container } = render(<RentStatSection pnu={PNU} />);
+      await openCard();
+      await waitFor(() => expect(historyCalls()).toHaveLength(1));
+      await act(async () => {});
+
+      expect(container.textContent).not.toContain(NOTE);
+    });
+
+    it('★ 상권 둘이 같은 새 조사구역이면 글도 첫 줄 아래 한 번만', async () => {
+      const a = { ...NEW_OFFICE(), district_nm: '여의도역' };
+      const b = { ...NEW_OFFICE(), district_nm: '국회의사당역' };
+      responses.rent = { data: [a, b], error: null };
+      responses.history = { data: histOf(['2026Q3'], a), error: null };
+      const { container } = render(<RentStatSection pnu={PNU} />);
+      await openCard();
+
+      await waitFor(() => expect(noteOf(container)).not.toBeNull());
+      const rows = [...container.querySelectorAll('.rent__rows > li')];
+      expect(rows).toHaveLength(2);
+      expect(rows[0].querySelector('.rent-trend__note')?.textContent).toBe(NOTE);
+      expect(rows[1].querySelector('.rent-trend__note')).toBeNull();
+    });
+  });
 });

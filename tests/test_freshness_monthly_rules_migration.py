@@ -967,6 +967,8 @@ class TestPostLoadLedgerCheck:
         "report_snapshot_release": lambda *a: (False, False),
         # 가게 이력 표지(2026-11-01a · 결정 0045 PR④) — 종료 코드 무관 · 판정은 tests/test_post_load.py.
         "report_store_history_release": lambda: None,
+        # 부동산원 종류별 짝 신선도(#422) — 종료 코드 무관 · 판정은 tests/test_post_load.py.
+        "report_rone_type_lag": lambda: None,
     }
 
     @pytest.mark.parametrize("fatal,code", [(True, 1), (False, 0)])

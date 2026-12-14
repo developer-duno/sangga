@@ -14,7 +14,11 @@
 
 import os
 import re
+import shutil
+import socket
+import subprocess
 import sys
+import time
 from datetime import datetime
 
 import pytest
@@ -107,6 +111,8 @@ def p7_alarms_quiet(monkeypatch):
     monkeypatch.setattr(post_load, "report_ledger_release", lambda: False)
     # 가게 이력 표지(2026-11-01a · 결정 0045 PR④)도 뺀다 — 판정·배선은 아래 TestStoreHistoryRelease.
     monkeypatch.setattr(post_load, "report_store_history_release", lambda: None)
+    # 부동산원 종류별 짝 신선도(#422)도 뺀다 — 판정·배선은 아래 TestRoneTypeLag.
+    monkeypatch.setattr(post_load, "report_rone_type_lag", lambda: None)
     monkeypatch.setattr(post_load, "precheck_snapshot_release", lambda: (False, "202606", ""))
     # 가게 이름 요약표 분기(2026-10-07 · 일곱 번째 판정)도 뺀다 — 판정은 아래 TestStoreNamesFreshness.
     monkeypatch.setattr(post_load, "report_store_names_freshness", lambda: ("202606", "202606", False))
@@ -1953,3 +1959,184 @@ class TestStoreHistoryRelease:
         monkeypatch.setattr(post_load, "query_one", q)
         monkeypatch.setattr(post_load, "report_store_history_release", _REAL_STORE_HISTORY_RELEASE)
         assert post_load.main(["--check"]) == 0
+
+
+# ── 부동산원 종류별 짝 신선도 (#422 · 2026-12-14) — [주의]까지만, 종료 코드 무관 ─────────────────────
+
+_REAL_RONE_TYPE_LAG = post_load.report_rone_type_lag
+
+
+class TestRoneTypeLag:
+    """짝 표를 거친 (상권, 종류)의 최신 분기를 **그 종류의** 표 최신 분기와 견준다.
+
+    응답 줄 = 종류|상권 최신 분기|그 종류 표 최신 분기|상권 수 (상권 최신 분기마다 한 줄).
+    """
+
+    def _run(self, monkeypatch, capsys, answer):
+        monkeypatch.setattr(post_load, "query_one", lambda sql: answer)
+        _REAL_RONE_TYPE_LAG()
+        return capsys.readouterr().out.strip().splitlines()
+
+    def test_office_names_stuck_a_quarter_behind_warn(self, monkeypatch, capsys):
+        """★ #422 실제 꼴: 오피스 표 최신은 2026Q3(새 이름) 인데 짝 지은 오피스 상권 137곳이 2026Q2 에 멈춤."""
+        out = self._run(monkeypatch, capsys, "\n".join([
+            "오피스|2026Q2|2026Q3|137",
+            "오피스|2026Q3|2026Q3|6",
+            "중대형상가|2026Q3|2026Q3|365",
+        ]))
+        assert out == ["[주의] 부동산원 임대 동향 — 오피스: 짝 지은 상권 137/143곳이 이 종류 최신 2026Q3 보다 "
+                       "뒤처짐(2026Q2) — 부동산원이 상권 이름을 바꿨을 수 있습니다(#422 · build_rone_map.py 로 짝 다시 짓기)"]
+
+    def test_all_types_current_is_normal(self, monkeypatch, capsys):
+        """반대 방향 — 전 종류가 같은 분기면 경고 0."""
+        out = self._run(monkeypatch, capsys, "오피스|2026Q3|2026Q3|143\n집합상가|2026Q3|2026Q3|217")
+        assert out == ["[정상] 부동산원 임대 동향 — 짝 지은 상권이 종류마다 그 종류의 최신 분기까지 이어짐 "
+                       "(오피스 2026Q3 · 집합상가 2026Q3)"]
+
+    def test_a_type_published_later_is_not_a_lag(self, monkeypatch, capsys):
+        """★ 부동산원이 오피스만 한 분기 늦게 공표한 날 — 짝은 오피스 최신까지 다 이어졌다. 표 **전체** 최댓값
+        (2026Q3)과 견주면 헛경보가 난다. 종류별 최신과 견줘야 [정상]이다."""
+        out = self._run(monkeypatch, capsys, "오피스|2026Q2|2026Q2|143\n중대형상가|2026Q3|2026Q3|365")
+        assert out[0].startswith("[정상]")
+        assert "오피스 2026Q2 · 중대형상가 2026Q3" in out[0]
+
+    def test_counts_each_type_separately(self, monkeypatch, capsys):
+        out = self._run(monkeypatch, capsys, "\n".join([
+            "오피스|2026Q2|2026Q3|98", "오피스|2026Q3|2026Q3|45",
+            "집합상가|2026Q1|2026Q3|1", "집합상가|2026Q2|2026Q3|2", "집합상가|2026Q3|2026Q3|214",
+        ]))
+        assert len(out) == 2
+        assert out[0].startswith("[주의] 부동산원 임대 동향 — 오피스: 짝 지은 상권 98/143곳")
+        assert out[1].startswith("[주의] 부동산원 임대 동향 — 집합상가: 짝 지은 상권 3/217곳이 이 종류 최신 2026Q3 보다 뒤처짐(2026Q2·2026Q1)")
+
+    def test_no_rows_is_a_warning_not_normal(self, monkeypatch, capsys):
+        """짝이 rent_stat 과 하나도 안 이어지면 '뒤처짐 없음'이 아니다."""
+        out = self._run(monkeypatch, capsys, "")
+        assert len(out) == 1 and out[0].startswith("[주의] 부동산원 임대 동향 — 짝 표(district_rone_map)가 rent_stat 과 한 줄도")
+
+    @pytest.mark.parametrize("answer", ["오피스|2026Q3|143", "오피스|2026Q3|2026Q3|많음"])
+    def test_odd_shape_is_a_warning_not_a_crash(self, monkeypatch, capsys, answer):
+        assert self._run(monkeypatch, capsys, answer)[0].startswith("[주의] 부동산원 종류별 짝 신선도를 읽지")
+
+    def test_unreadable_is_a_warning(self, monkeypatch, capsys):
+        def boom(sql):
+            raise RuntimeError("relation \"district_rone_map\" does not exist")
+        monkeypatch.setattr(post_load, "query_one", boom)
+        _REAL_RONE_TYPE_LAG()
+        assert capsys.readouterr().out.startswith("[주의] 부동산원 종류별 짝 신선도를 읽지")
+
+    def test_sql_goes_through_the_map_and_compares_per_type(self):
+        """SQL 은 psql -c 로 가니 ASCII · 짝 표를 거치고 · 종류별 최댓값을 잰다."""
+        sql = post_load.RONE_TYPE_LAG_SQL
+        assert sql.isascii()
+        assert "join rent_stat r on r.region_nm = dm.rone_region_nm" in sql
+        assert "group by bld_type) t on t.bld_type = m.bld_type" in sql
+
+    @pytest.mark.parametrize("answer", ["오피스|2026Q2|2026Q3|137", "boom"])
+    def test_check_exit_code_ignores_it(
+        self, monkeypatch, capsys, map_is_fresh, tx_window_is_fresh, coverage_is_fresh,
+        industry_mix_is_fresh, no_anon_writes, answer
+    ):
+        """뒤처져도·못 읽어도 [주의]만 — --check 종료 코드는 그대로 0(못 지은 「기타」 자루 상권이 늘 남는다).
+        --check 가 이 줄을 실제로 찍는지(배선)도 본다."""
+        def q(sql):
+            if "district_rone_map" in sql:
+                if answer == "boom":
+                    raise RuntimeError("relation does not exist")
+                return answer
+            return "200|200" if "count(" in sql else ""
+        monkeypatch.setattr(post_load, "query_one", q)
+        monkeypatch.setattr(post_load, "report_rone_type_lag", _REAL_RONE_TYPE_LAG)
+        assert post_load.main(["--check"]) == 0
+        assert "[주의] 부동산원" in capsys.readouterr().out
+
+
+# ── 부동산원 종류별 짝 신선도 — 진짜 PostgreSQL 실행 (#422 검사 🟠 · 2026-12-15) ─────────────────────────
+# 위 TestRoneTypeLag 는 query_one 을 가짜로 바꿔 판정만 본다 — SQL 글자가 PostgreSQL 에서 틀려도(`order by 1, 2`
+# 인데 select 칸은 하나) 초록이었고, 운영에서는 넓은 except 가 예외를 받아 매번 「읽지 못했습니다」만 찍었다.
+# 여기서는 로컬 PostgreSQL 에 짝 표·rent_stat 을 깔고 **진짜 query_one(psql -tA, ON_ERROR_STOP=1)** 으로 이 SQL 을
+# 돌린다(접속 인자만 dbx.parts 를 바꿔 끼움 — .env 를 안 읽는다). 로컬 PG(initdb·pg_ctl·psql)가 없으면 skip
+# (CI 에 DB 가 없다 — 형제 tests/test_rent_stats_newest_quarter_migration.py TestRealRun 과 같은 꼴 · 도우미도 거기서 복사).
+
+_LAG_OLD, _LAG_NEW, _LAG_DJ = "서울>여의도마포>여의도", "서울>여의도지역>여의도", "대전>둔산>둔산"
+
+
+@pytest.fixture(scope="module")
+def lag_pg(tmp_path_factory):
+    """로컬 PostgreSQL 하나를 띄워 (psycopg2 연결, psql 접속 인자) 를 준다."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    initdb, pg_ctl, psql = shutil.which("initdb"), shutil.which("pg_ctl"), shutil.which("psql")
+    if not initdb or not pg_ctl or not psql:
+        pytest.skip("로컬 PostgreSQL(initdb·pg_ctl·psql)이 없다 — CI 는 가짜 query_one 판정(TestRoneTypeLag)만 본다")
+    data = str(tmp_path_factory.mktemp("pgdata_lag"))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    subprocess.run([initdb, "-D", data, "-U", "postgres", "-A", "trust", "-E", "UTF8",
+                    "--no-locale"], check=True, capture_output=True)
+    log = os.path.join(data, "log.txt")
+    # ⛔ capture_output 금지 — 서버 자식이 파이프를 물려받아 run() 이 끝없이 기다린다(Windows 실측 · 형제 주석).
+    subprocess.run([pg_ctl, "-D", data, "-l", log, "-w", "-t", "60", "-o",
+                    "-p {} -c listen_addresses=127.0.0.1".format(port), "start"],
+                   check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=120)
+    try:
+        conn = None
+        for _ in range(30):
+            try:
+                conn = psycopg2.connect(host="127.0.0.1", port=port, user="postgres", dbname="postgres")
+                break
+            except psycopg2.OperationalError:
+                time.sleep(0.5)
+        assert conn is not None, "로컬 PostgreSQL 에 못 붙었다"
+        conn.autocommit = True
+        yield conn, ["-h", "127.0.0.1", "-p", str(port), "-U", "postgres", "-d", "postgres"]
+        conn.close()
+    finally:
+        subprocess.run([pg_ctl, "-D", data, "-m", "fast", "-w", "stop"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+
+
+class TestRoneTypeLagRealRun:
+    """운영 rent_stat·district_rone_map 의 칸 모양(필요한 칸만)을 깔고 진짜 SQL → 진짜 판정 줄.
+
+    상권 D1·D2 · 오피스: 옛 이름 2026Q2 · 새 이름 2026Q3 · 짝 안 지은 대전 2026Q3 · 집합상가: 옛 이름 2026Q3 ·
+    중대형상가: 옛 이름 2026Q2 뿐(부동산원이 이 종류만 늦게 공표한 날 — 종류별 최신과 견주므로 뒤처짐 아님).
+    """
+
+    def _setup(self, conn, map_rows):
+        c = conn.cursor()
+        c.execute("drop table if exists district_rone_map; drop table if exists rent_stat;")
+        c.execute("create table district_rone_map (district_id text, rone_region_nm text, "
+                  "primary key (district_id, rone_region_nm))")
+        c.execute("create table rent_stat (quarter char(6) not null, region_code text not null, region_nm text, "
+                  "bld_type text not null, primary key (quarter, region_code, bld_type))")
+        c.executemany("insert into rent_stat values (%s, %s, %s, %s)", [
+            ("2026Q1", "o1", _LAG_OLD, "오피스"),
+            ("2026Q2", "o1", _LAG_OLD, "오피스"),
+            ("2026Q3", "n1", _LAG_NEW, "오피스"),
+            ("2026Q3", "d1", _LAG_DJ, "오피스"),
+            ("2026Q3", "s1", _LAG_OLD, "집합상가"),
+            ("2026Q2", "m1", _LAG_OLD, "중대형상가"),
+        ])
+        c.executemany("insert into district_rone_map values (%s, %s)", map_rows)
+
+    def _run(self, lag_pg, monkeypatch, capsys, map_rows):
+        conn, args = lag_pg
+        self._setup(conn, map_rows)
+        monkeypatch.setattr(post_load.dbx, "parts", lambda: (list(args), ""))
+        _REAL_RONE_TYPE_LAG()
+        return capsys.readouterr().out.strip().splitlines()
+
+    def test_a_district_stuck_on_the_old_name_warns(self, lag_pg, monkeypatch, capsys):
+        """★ 뒤처짐 있음 — D1 은 옛 이름만(오피스 2026Q2), D2 는 옛·새 둘(오피스 2026Q3) → 오피스 1/2 [주의] 한 줄만."""
+        out = self._run(lag_pg, monkeypatch, capsys, [("D1", _LAG_OLD), ("D2", _LAG_OLD), ("D2", _LAG_NEW)])
+        assert out == ["[주의] 부동산원 임대 동향 — 오피스: 짝 지은 상권 1/2곳이 이 종류 최신 2026Q3 보다 "
+                       "뒤처짐(2026Q2) — 부동산원이 상권 이름을 바꿨을 수 있습니다(#422 · build_rone_map.py 로 짝 다시 짓기)"]
+
+    def test_all_districts_current_is_normal(self, lag_pg, monkeypatch, capsys):
+        """반대 방향 — D1 에도 새 이름을 이으면 뒤처짐 0 → [정상] 한 줄(늦게 공표한 중대형상가 2026Q2 도 정상)."""
+        out = self._run(lag_pg, monkeypatch, capsys,
+                        [("D1", _LAG_OLD), ("D1", _LAG_NEW), ("D2", _LAG_OLD), ("D2", _LAG_NEW)])
+        assert out == ["[정상] 부동산원 임대 동향 — 짝 지은 상권이 종류마다 그 종류의 최신 분기까지 이어짐 "
+                       "(오피스 2026Q3 · 중대형상가 2026Q2 · 집합상가 2026Q3)"]

@@ -25,6 +25,7 @@
    공개키로 `api.list_rent_stats` 를 실제로 불러 확인한다(결정 0031 PR-R1 #4).
 """
 
+import glob
 import os
 import re
 
@@ -33,6 +34,11 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MIGRATION = os.path.join(ROOT, "supabase", "migrations", "2026-10-04a_rent_floor_rent.sql")
 SCHEMA = os.path.join(ROOT, "supabase", "schema.sql")
+# 2026-12-14a(#422 보완) — 낡은 조사구역 줄 빼기로 list_rent_stats 를 다시 만든 가장 최근 판. comment 의 정본 대조는
+# 이 파일로 옮겼다(본문·머리·실제 줄은 tests/test_rent_stats_newest_quarter_migration.py). 적용 날이 바뀌면 메인이
+# 적용 전에 파일 이름을 바꾸므로 이름 끝으로 찾는다.
+LATEST = (sorted(glob.glob(os.path.join(ROOT, "supabase", "migrations", "*_rent_stats_newest_quarter.sql")))
+          or [os.path.join(ROOT, "supabase", "migrations", "(없음)_rent_stats_newest_quarter.sql")])[-1]
 
 DOLLAR = re.escape(chr(36) * 2)
 
@@ -304,11 +310,19 @@ def test_function_head_matches_the_schema(migration, schema, name_re):
 
 
 def test_public_comment_matches_the_schema(migration, schema):
-    mc, sc = function_comment(migration, PUBLIC_FN), function_comment(schema, PUBLIC_FN)
-    assert mc is not None and sc is not None, "comment on function 을 못 찾았습니다"
-    assert mc == sc, "마이그레이션의 comment 가 정본과 글자가 다릅니다"
+    """comment 는 정본과 **가장 최근에 이 함수를 다시 만든 판**이 글자로 같아야 한다.
+
+    2026-12-14a(#422 보완)가 「낡은 줄 빼기」 한 문장을 더했다 — 10-04a 는 라이브에 적용된 원장이라 그때 글
+    그대로 두고(새 두 칸 낱말만 본다), 정본과의 글자 대조는 12-14a 로 옮겼다(형제 test_data_freshness_migration 관습).
+    """
+    latest = read(LATEST)
+    mc, lc, sc = (function_comment(migration, PUBLIC_FN), function_comment(latest, PUBLIC_FN),
+                  function_comment(schema, PUBLIC_FN))
+    assert mc is not None and lc is not None and sc is not None, "comment on function 을 못 찾았습니다"
+    assert lc == sc, "가장 최근 마이그레이션의 comment 가 정본과 글자가 다릅니다"
     for word in ("소득수익률", "층별 ㎡당 임대료", "층별효용비율은 안 나간다"):
-        assert word in mc, "comment 에 {!r} 이(가) 없습니다".format(word)
+        assert word in mc, "10-04a comment 에 {!r} 이(가) 없습니다".format(word)
+        assert word in lc, "가장 최근 comment 에 {!r} 이(가) 없습니다".format(word)
 
 
 def test_head_and_comment_detectors_catch_a_one_letter_change(migration):

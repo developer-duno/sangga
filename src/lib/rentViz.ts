@@ -78,6 +78,13 @@ export const RENT_NEW_TABLE_NOTE =
 export const RENT_NEW_TABLE_TAG = '새 표 →';
 
 /**
+ * 새 조사구역 이름은 `RENT_NEW_TABLE_QUARTER` 값 하나뿐이라 흐름이 아직 그려지지 않을 때 그 자리에 적는 한 줄
+ * (👤 2026-12-15 「안내 한 줄 넣고 적용」 · `rentTrendPendingNote`). ⛔ 값이 틀릴 수 있다는 말이 아니라 **조사구역이 바뀌었다는 사실**만.
+ */
+export const RENT_NEW_REGION_NOTE =
+  '부동산원이 2026년 3분기부터 조사구역을 다시 나눠, 흐름은 다음 분기부터 보입니다';
+
+/**
  * 분기 `anchor` 까지 `n` 분기 — 옛 분기 → 최근 차례('2026Q2', 8 → ['2024Q3', … '2026Q2']). 못 읽으면 null.
  */
 export function quarterSeq(anchor: string | null | undefined, n: number): string[] | null {
@@ -264,6 +271,39 @@ export function rentTrend(
     hasGap: charts.some((c) => c.bars.some((b) => b.geom === null)),
     newTableAt,
   };
+}
+
+/**
+ * 흐름 그림이 없는 자리에 대신 적을 안내 한 줄 — 없으면 null(조용히 · 카드는 그대로).
+ *
+ * 부동산원이 2026년 3분기부터 오피스 조사구역을 다시 나눠(`RENT_NEW_TABLE_QUARTER`) 새 이름에는 그 분기 값 하나뿐이다.
+ * `rentTrend` 가 창 안 분기 둘 미만이면 null 이라 그림이 아무 말 없이 사라지는 자리를 이 글이 메운다.
+ * 아래 **다섯 가지가 전부 참일 때만** 글이 나온다(하나라도 어긋나면 null — 실패·예외를 이 글로 덮지 않는다):
+ *  ⓐ 흐름 응답을 받았다(null 이 아님 — 못 받은 것을 "다음 분기부터"로 말하지 않는다)
+ *  ⓑ 그 줄의 (조사구역, 종류)가 흐름 응답에 **딱 한 분기** 줄뿐이다
+ *  ⓒ 그 분기가 카드 줄의 분기이자 `RENT_NEW_TABLE_QUARTER` 이다
+ *  ⓓ 종류가 오피스다(상가 세 종류는 조사구역이 나뉘지 않았다)
+ *  ⓔ 값 짝 대조 통과(카드 줄과 흐름 줄의 공실률·㎡당 임대료·투자수익률이 같다 — `rentTrend` 와 같은 눈)
+ * ⓘ 그림이 이미 그려지는 줄(분기 둘 이상)은 ⓑ 가 막아 글이 나오지 않는다 — 호출처가 그림과 한 자리에 두면 둘이 겹치지 않는다.
+ */
+export function rentTrendPendingNote(
+  history: readonly RentStatHistory[] | null,
+  stat: RentStat | undefined,
+): string | null {
+  if (!history || !stat) return null;
+  if (stat.bld_type !== '오피스' || stat.quarter !== RENT_NEW_TABLE_QUARTER) return null;
+  const mine = history.filter((h) => h.rone_region_nm === stat.rone_region_nm && h.bld_type === stat.bld_type);
+  if (mine.length !== 1) return null;
+  const only = mine[0];
+  if (
+    only.quarter !== stat.quarter ||
+    !sameNum(only.vacancy_rate, stat.vacancy_rate) ||
+    !sameNum(only.rent_per_m2, stat.rent_per_m2) ||
+    !sameNum(only.yield_rate, stat.yield_rate)
+  ) {
+    return null;
+  }
+  return RENT_NEW_REGION_NOTE;
 }
 
 function isNullableNumber(x: unknown): boolean {
