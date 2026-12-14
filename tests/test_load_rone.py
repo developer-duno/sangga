@@ -730,7 +730,9 @@ def test_mapped_names_gone_counts_only_names_this_type_used_to_have():
 
 def test_read_mapped_names_reads_the_committed_seed():
     names = target.read_mapped_names()
-    assert len(names) == 85          # R-ONE 잎 88개 중 이어진 85개(알려진한계.md §1)
+    # R-ONE 잎 88개 중 이어진 85개(알려진한계.md §1) → #422(2026-12-14) 오피스 새 이름 10개 더함 ·
+    # 오피스만 있던 여의도마포 셋을 그 새 이름으로 갈아 끼워 92개.
+    assert len(names) == 92
     assert "서울>강남>테헤란로" in names and "rone_region_nm" not in names
 
 

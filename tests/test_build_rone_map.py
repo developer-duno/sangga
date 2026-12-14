@@ -150,6 +150,66 @@ def test_region_gu_names_are_real_gu():
             assert g in B.SEOUL_GU_CODE, g
 
 
+# ── 4-b. ★ 2026Q3 오피스 새 권역(#422) ─────────────────────────────────────────
+
+
+def test_new_office_regions_parse_as_leaf_and_parent():
+    """새 이름도 서울 3단계 = 잎, 2단계 = 권역(상위 근사용)이다 — 잎 판정이 그대로 맞는다."""
+    leaves, parents = B.parse_rone_paths(
+        ["서울>강남지역>테헤란로", "서울>기타지역>교대", "서울>강남지역", "서울>주요지역"])
+    assert [(x["region"], x["leaf"]) for x in leaves] == [("강남지역", "테헤란로"), ("기타지역", "교대")]
+    assert parents == ["서울>강남지역", "서울>주요지역"]
+
+
+def test_gate_for_new_gangnam_region_is_the_old_gangnam_set():
+    """강남지역 = 옛 강남과 같은 구(강남·서초). 강남대로·신사역이 서초 쪽에 걸친다."""
+    assert B.allowed_sigungu(leaf("서울>강남지역>테헤란로")) == B.allowed_sigungu(leaf("서울>강남>테헤란로"))
+    assert B.passes_gate(leaf("서울>강남지역>논현/도산대로"), "11650") is True
+    assert B.passes_gate(leaf("서울>강남지역>논현/도산대로"), "11200") is False
+
+
+def test_gate_for_new_dosim_region_blocks_seongdong():
+    """★ 2026-12-14 후보 실측: 관문이 없던 때 `서울숲역`(성동구)이 앞말 '서울'로
+    `도심지역>시청/서울역` 에 붙었다. 도심지역은 종로·중구다."""
+    leaves, _ = B.parse_rone_paths(["서울>도심지역>시청/서울역"])
+    got = B.build_candidates(
+        [d("a", "서울숲역", "11200"), d("b", "서울역", "11140")], leaves)
+    picked = {r["district_id"] for r in got["confirmed"] + got["ambiguous"]}
+    assert picked == {"b"}
+
+
+def test_gate_for_new_yeouido_region_drops_mapo():
+    """여의도지역은 여의도(영등포구)뿐 — 옛 여의도마포의 공덕역(마포구)은 기타지역으로 갔다."""
+    assert B.passes_gate(leaf("서울>여의도지역>여의도"), "11560") is True
+    assert B.passes_gate(leaf("서울>여의도지역>여의도"), "11440") is False
+
+
+def test_gate_is_open_for_new_etc_region():
+    assert B.allowed_sigungu(leaf("서울>기타지역>성수")) is None
+
+
+def test_unknown_seoul_region_stops_instead_of_running_ungated():
+    """★ 관문 표에 없는 권역은 에러 없이 '서울 전역'으로 돈다(#422 전에 실제로 그랬다) — 멈춘다."""
+    leaves, _ = B.parse_rone_paths(["서울>새권역>어딘가", "서울>도심지역>광화문", "대전>둔산"])
+    with pytest.raises(ValueError) as e:
+        B.assert_regions_known(leaves)
+    assert "새권역" in str(e.value) and "도심지역" not in str(e.value)
+
+
+def test_known_regions_pass():
+    leaves, _ = B.parse_rone_paths(["서울>도심지역>광화문", "서울>기타>목동", "대전>둔산"])
+    assert B.assert_regions_known(leaves) is True
+
+
+def test_repo_seed_regions_are_all_gated():
+    """★ 확정본에 실린 서울 이름의 권역은 전부 관문 표에 있어야 한다 — 새 권역 한 줄이
+    빠지면 다음 후보 생성이 그 권역을 관문 없이 돌린다."""
+    seed = os.path.join(_SCRIPTS_DIR, "seeds", "district_rone_map.csv")
+    leaves, _ = B.parse_rone_paths(sorted({nm for _, nm in B.read_seed_notes(seed)}))
+    assert {x["region"] for x in leaves if x["sido"] == "서울"} >= {"강남지역", "기타지역", "도심지역", "여의도지역"}
+    assert B.assert_regions_known(leaves) is True
+
+
 # ── 5. ★ 앞말 겹침 (포함이 아니다) ───────────────────────────────────────────
 
 

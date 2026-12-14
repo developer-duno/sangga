@@ -85,13 +85,49 @@ def test_repo_seed_has_the_known_dual_paths():
     """★ 실측으로 확인된 이중 경로 4종이 seed 에 **양쪽 다** 들어 있어야 한다.
 
     한쪽만 들어가면 그 상권의 오피스(또는 상가) 통계가 조용히 사라진다.
+    상가 쪽은 `영등포신촌` 그대로고, 오피스 쪽은 2026Q3 다시 나눔(#422)으로 이름이 바뀌었다
+    (여의도마포>공덕역 → 기타지역>공덕역 · 여의도마포>당산역 → 기타지역>영등포/당산 ·
+    여의도마포>여의도 → 여의도지역>여의도 · 홍대/합정은 새 이름이 없어 기타>홍대/합정 그대로).
     """
     rows = L.read_seed(L.DEFAULT_SEED)
-    by_leaf = {}
+    paths = {}
     for r in rows:
-        by_leaf.setdefault(r["rone_region_nm"].split(">")[-1], set()).add(r["rone_region_nm"])
-    for leaf, want in (("공덕역", 2), ("당산역", 2), ("여의도", 2), ("홍대/합정", 2)):
-        assert len(by_leaf.get(leaf, ())) == want, (leaf, by_leaf.get(leaf))
+        paths.setdefault(r["district_id"], set()).add(r["rone_region_nm"])
+    for shop, office in (("서울>영등포신촌>공덕역", "서울>기타지역>공덕역"),
+                         ("서울>영등포신촌>당산역", "서울>기타지역>영등포/당산"),
+                         ("서울>영등포신촌>여의도", "서울>여의도지역>여의도"),
+                         ("서울>영등포신촌>홍대/합정", "서울>기타>홍대/합정")):
+        ids = [i for i, ps in paths.items() if shop in ps]
+        assert ids, shop
+        assert all(office in paths[i] for i in ids), (shop, office)
+
+
+def test_repo_seed_keeps_old_name_next_to_new_office_name():
+    """★ #422 — 옛 이름은 중대형·소규모·집합상가에서 2026Q3 에도 쓰인다. 오피스 새 이름을 더하며
+    옛 줄을 지우면 그 상권의 상가 값이 사라진다 → 옛 줄은 남고 새 줄이 **곁에** 붙어야 한다.
+    오피스만 있던 옛 이름(여의도마포 셋)은 새 이름으로 갈아 끼웠다(옛 줄은 2026Q2 오피스뿐이다)."""
+    rows = L.read_seed(L.DEFAULT_SEED)
+    paths = {}
+    for r in rows:
+        paths.setdefault(r["district_id"], set()).add(r["rone_region_nm"])
+    for old, new in (("서울>강남>교대역", "서울>기타지역>교대"),
+                     ("서울>강남>테헤란로", "서울>강남지역>테헤란로"),
+                     ("서울>도심>시청", "서울>도심지역>시청/서울역")):
+        ids = [i for i, ps in paths.items() if old in ps]
+        assert ids, old
+        assert all(new in paths[i] for i in ids), (old, new)
+    assert not [r for r in rows if r["rone_region_nm"].startswith("서울>여의도마포>")]
+
+
+def test_repo_seed_unpaired_old_office_names_say_why():
+    """못 고른 옛 이름(새 자료에 없음·나머지 자루뿐)은 note 에 #422 이유가 있어야 한다 —
+    없으면 다음 사람이 '빠뜨렸다'와 '일부러 안 지었다'를 못 가른다."""
+    rows = L.read_seed(L.DEFAULT_SEED)
+    for nm in ("서울>강남>강남대로", "서울>기타>목동", "서울>도심>명동",
+               "대전>서대전네거리", "대전>가수원", "대전>목원대"):
+        got = [r for r in rows if r["rone_region_nm"] == nm]
+        assert got, nm
+        assert all("#422" in r["note"] for r in got), nm
 
 
 # ── 3~5. ★ 관문 ─────────────────────────────────────────────────────────────

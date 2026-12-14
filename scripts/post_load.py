@@ -59,6 +59,8 @@
     정상이면 [정상] 한 줄(판·적은 시각). 표지를 올리는 일은 scripts/publish_ledger_release.py --ym.
   · 가게 이력 표지(store_history_release · 2026-11-01a · 결정 0045 PR④) — 0줄(적재 전)이거나 마지막 분기 ≠
     snapshot_release.published_ym 이거나 못 읽으면 [주의](종료 코드 1 아님 — 결정 0045 「표지의 예외」) · 같으면 [정상].
+  · 부동산원 종류별 짝 신선도(#422 · 2026-12-14) — 짝 표를 거친 (상권, 종류)의 최신 분기가 **그 종류의** rent_stat
+    최신 분기보다 뒤처지면 [주의](종료 코드 1 아님 — 새 이름이 「기타」 자루뿐이라 일부러 안 지은 상권이 늘 남는다).
   · 가게 이름 요약표 분기(2026-10-07) — mv_parcel_store_names 의 store_snapshot_ym ≠ 표지 loaded_ym 이거나
     비었으면 [낡음](종료 코드 1).
   · 층 분포 표(2026-10-09 · 물결 2-2) — mv_district_industry_floor 의 분기 ≠ 표지 loaded_ym 이면 [낡음],
@@ -1117,6 +1119,79 @@ def report_store_history_release():
         return
     level, msg = judge_store_history_release(**st)
     print("[{}] {}".format(level, msg))
+
+
+# ── 부동산원 임대 동향 — 종류별 짝 신선도 (#422 · 2026-12-14) ─────────────────────────
+# 신선도 표의 부동산원 줄은 rent_stat **표 전체** 최댓값이라, 부동산원이 오피스 상권 이름을 바꿔(2026Q3)
+# 짝 표의 오피스 이름이 2026Q2 에 멈춰도 못 잡았다. 종류별 표 최댓값으로도 못 잡는다 — 새 이름·대전 오피스가
+# 2026Q3 까지 있어 오피스 최댓값은 이미 2026Q3 이다. 그래서 **짝 표를 거쳐** (상권, 종류)마다 최신 분기를 재고,
+# 그것을 **그 종류의** 표 최신 분기와 견준다(전체 최댓값과 견주면 부동산원이 한 종류를 늦게 공표하는 날 헛경보다).
+# [주의]까지만(종료 코드 무관) — 새 이름이 「기타」 자루뿐이라 일부러 안 지은 상권이 늘 남는다(#422 뒤 오피스 98곳).
+# ⛔ ASCII 만 — query_one 은 psql -c. ⚠️ select 칸은 이어 붙인 글자 하나뿐 — `order by 1, 2` 는 PostgreSQL 오류라
+#    넓은 except 에 가려 [주의]만 찍혔다(#422 검사 🟠 · 진짜 실행 = tests/test_post_load.py TestRoneTypeLagRealRun).
+RONE_TYPE_LAG_SQL = (
+    "select m.bld_type || '|' || m.q::text || '|' || t.q::text || '|' || count(*)::text "
+    "from (select dm.district_id, r.bld_type, max(r.quarter) as q "
+    "from district_rone_map dm join rent_stat r on r.region_nm = dm.rone_region_nm "
+    "group by dm.district_id, r.bld_type) m "
+    "join (select bld_type, max(quarter) as q from rent_stat group by bld_type) t on t.bld_type = m.bld_type "
+    "group by m.bld_type, m.q, t.q order by 1;"
+)
+
+
+def judge_rone_type_lag(rows):
+    """[(종류, 상권 최신 분기, 그 종류 표 최신 분기, 상권 수)…] → [(수준, 말)…] (순수 함수).
+
+    뒤처짐 = 상권 최신 분기 < **그 종류의** 표 최신 분기. 뒤처진 종류마다 [주의] 한 줄, 없으면 [정상] 한 줄.
+    0줄(짝이 rent_stat 과 하나도 안 이어짐)도 [주의] — 비어 있는 것을 '뒤처짐 없음'으로 넘기지 않는다.
+    """
+    if not rows:
+        return [("주의", "부동산원 임대 동향 — 짝 표(district_rone_map)가 rent_stat 과 한 줄도 안 이어집니다 "
+                        "(적재 전이거나 이름이 통째로 바뀜 · build_rone_map.py 로 짝 다시 짓기)")]
+    by_type = {}
+    for bld_type, district_q, type_q, n in rows:
+        st = by_type.setdefault(bld_type, {"latest": type_q, "total": 0, "lag": 0, "behind": set()})
+        st["total"] += n
+        if district_q < type_q:
+            st["lag"] += n
+            st["behind"].add(district_q)
+    found = []
+    for bld_type in sorted(by_type):
+        st = by_type[bld_type]
+        if st["lag"]:
+            found.append(("주의", "부동산원 임대 동향 — {}: 짝 지은 상권 {}/{}곳이 이 종류 최신 {} 보다 뒤처짐({}) — "
+                                  "부동산원이 상권 이름을 바꿨을 수 있습니다(#422 · build_rone_map.py 로 짝 다시 짓기)"
+                          .format(bld_type, st["lag"], st["total"], st["latest"],
+                                  "·".join(sorted(st["behind"], reverse=True)))))
+    if not found:
+        found.append(("정상", "부동산원 임대 동향 — 짝 지은 상권이 종류마다 그 종류의 최신 분기까지 이어짐 ({})".format(
+            " · ".join("{} {}".format(t, by_type[t]["latest"]) for t in sorted(by_type)))))
+    return found
+
+
+def read_rone_type_lag():
+    """종류별 짝 신선도를 읽어 판정 함수의 인자로. 모양이 다르면 예외."""
+    raw = query_one(RONE_TYPE_LAG_SQL)
+    rows = []
+    for line in (raw.splitlines() if raw else []):
+        parts = line.split("|")
+        if len(parts) != 4:
+            raise ValueError("종류별 짝 신선도 응답 모양이 다릅니다: {!r}".format(raw[:200]))
+        rows.append((parts[0].strip(), parts[1].strip(), parts[2].strip(), int(parts[3])))
+    return rows
+
+
+def report_rone_type_lag():
+    """종류별 짝 신선도를 재서 찍는다. **종료 코드에 영향을 주지 않는다**([주의]까지만).
+
+    조회가 실패해도 --check 전체를 죽이지 않는다 — [주의] 한 줄로 알리고 넘어간다."""
+    try:
+        rows = read_rone_type_lag()
+    except Exception as exc:  # noqa: BLE001 — 표가 없거나 접속 실패
+        print("[주의] 부동산원 종류별 짝 신선도를 읽지 못했습니다: {}".format(_psql_failure_reason(exc)))
+        return
+    for level, msg in judge_rone_type_lag(rows):
+        print("[{}] {}".format(level, msg))
 
 
 def precheck_snapshot_release():
@@ -2392,6 +2467,8 @@ def main(argv=None):
         ledger_fatal = report_ledger_release()
         # 가게 이력 표지(2026-11-01a · 결정 0045 PR④) — 어긋나도 [주의]까지만(종료 코드 무관 · 표지의 예외).
         report_store_history_release()
+        # 부동산원 종류별 짝 신선도(#422) — 뒤처져도 [주의]까지만(종료 코드 무관 · 못 지은 「기타」 자루 상권이 늘 남는다).
+        report_rone_type_lag()
         return 1 if (stale or map_stale or tx_stale or cov_stale or mix_stale or names_stale
                      or floor_stale or floor_mismatch or median_stale or median_mismatch
                      or median_m_stale or median_m_mismatch or exposed or writable or bad_index or drifted
