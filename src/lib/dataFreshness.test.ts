@@ -316,6 +316,15 @@ describe('cardSourceLine — 카드 제목 아래 날짜 줄 (S3)', () => {
     expect(cardSourceLine(SECTION_PLAN.rent.sources, q3.filter((r) => r.src !== '상권 임대 동향 (부동산원)'), own)).toBeNull();
   });
 
+  it('★ 카드 글이 null 이면 그 조각만 뺀다 — 값을 하나도 안 그린 자료의 분기를 말하지 않게(#420 검사 🟡3)', () => {
+    const q3 = rows1016().map((r) => (r.src === '상권 임대 동향 (부동산원)' ? { ...r, basis: '2026Q3' } : r));
+    expect(cardSourceLine(SECTION_PLAN.floorgap.sources, q3, { rone: null })).toBe(
+      `자료: 국세청 기준시가 2026년 1월 1일 고시 · ${TX_PIECE}`,
+    );
+    // 조각이 하나도 안 남으면 줄이 없다(위 ⛔ 와 같은 규칙).
+    expect(cardSourceLine(SECTION_PLAN.rent.sources, q3, { rone: null })).toBeNull();
+  });
+
   it('⛔ 표를 못 받았으면(null) 줄이 없다 — 모르는 것을 \'자료 없음\'이라 적지 않는다', () => {
     expect(cardSourceLine(SECTION_PLAN.floors.sources, null)).toBeNull();
     // 양성 대조 — 같은 카드가 표를 받으면 줄이 있다(위 null 이 '늘 null' 이라서가 아니다).

@@ -239,6 +239,48 @@ describe('rentTrend — 부동산원 새 표 경계 (결정 0046)', () => {
     for (const c of t.charts) expect(c.aria, c.key).not.toContain('새 표');
   });
 
+  /** 2024Q4~2026Q3 창 · 옛 표 분기(0~6번)와 새 표 분기(7번) 줄은 모두 있고 값만 `old`·`fresh` 로 비운다. */
+  function split(
+    old: Partial<RentStatHistory>,
+    fresh: Partial<RentStat & RentStatHistory>,
+  ): [RentStatHistory[], RentStat] {
+    const card = stat({ quarter: '2026Q3', vacancy_rate: 6.74, rent_per_m2: 74.6, yield_rate: 1.91, ...fresh });
+    const rows = (quarterSeq('2026Q3', RENT_TREND_QUARTERS) ?? []).map((q) =>
+      q === '2026Q3'
+        ? h(q, { vacancy_rate: card.vacancy_rate, rent_per_m2: card.rent_per_m2, yield_rate: card.yield_rate })
+        : h(q, old),
+    );
+    return [rows, card];
+  }
+  const NONE = { vacancy_rate: null, rent_per_m2: null, yield_rate: null };
+
+  it.each([
+    // 줄은 옛·새 양쪽에 있다 — 옛 코드(줄 유무로 판정)는 셋 다 점선·안내를 세웠다(#420 검사 🟡1).
+    ['옛 표 쪽 값만 전부 빔', split(NONE, {})],
+    ['새 표 쪽 값만 전부 빔', split({}, NONE)],
+    ['지표마다 한쪽이 빔(공실률은 옛만 · 임대료·수익률은 새만)', split({ rent_per_m2: null, yield_rate: null }, { vacancy_rate: null })],
+  ])('★ %s → 어느 그림에도 점선 없음 · 안내 0(newTableAt null)', (_name, [rows, card]) => {
+    const t = rentTrend(rows, card);
+    expect(t).not.toBeNull();
+    expect(t?.newTableAt).toBeNull();
+    for (const c of t?.charts ?? []) {
+      expect(c.newTableAt, c.key).toBeNull();
+      expect(c.aria, c.key).not.toContain('새 표');
+    }
+  });
+
+  it('★ 점선은 지표마다 — 옛·새 양쪽에 값이 있는 그림(공실률)만 · 안내 자리는 그 그림의 자리', () => {
+    const [rows, card] = split({ rent_per_m2: null, yield_rate: null }, {});
+    const t = rentTrend(rows, card);
+    const charts = t?.charts ?? [];
+    const at = Object.fromEntries(charts.map((c) => [c.key, c.newTableAt]));
+    expect(at).toEqual({ vacancy: 7, rent: null, yield: null });
+    expect(t?.newTableAt).toBe(7);
+    const aria = Object.fromEntries(charts.map((c) => [c.key, c.aria]));
+    expect(aria.vacancy).toContain('2026년 3분기부터 새 표');
+    expect(aria.rent).not.toContain('새 표');
+  });
+
   it('안내 한 줄 · 그림 아래 작은 글 — 글자 그대로(👤 그림 2 「가」)', () => {
     expect(RENT_NEW_TABLE_NOTE).toBe(
       '2026년 3분기부터 부동산원이 조사 표를 새로 시작했습니다 — 점선 앞뒤는 다른 표의 값이라 바로 이어 보지 마세요.',

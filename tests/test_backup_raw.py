@@ -82,6 +82,14 @@ class TestNoMirrorFlag:
         assert "/XD" in cmd
         assert cmd[cmd.index("/XD") + 1] == ".*"
 
+    def test_converted_ledger_folders_excluded(self):
+        """👤 2026-12-16 「백업에서 빼기」 — 대장 변환 폴더(판마다 약 20GB)는 원본 zip 에서 다시 만든다.
+        /XD 이름 목록 안(다음 / 옵션 전)에 와일드카드 꼴로 있어야 robocopy 가 뺀다."""
+        cmd = build_robocopy_command("src", "dst", "log.txt")
+        start = cmd.index("/XD") + 1
+        end = next(i for i in range(start, len(cmd)) if cmd[i].startswith("/"))
+        assert "bldrgst_bulk_converted*" in cmd[start:end]
+
 
 # ── 2. 인자 파싱 ────────────────────────────────────────────────────────────
 
@@ -170,6 +178,15 @@ class TestScanSource:
         _write(str(tmp_path / "sub" / "b.txt"), b"y")
         entries = scan_source(str(tmp_path))
         assert entries == [("sub/b.txt", 1)]
+
+    def test_converted_ledger_folders_are_excluded(self, tmp_path):
+        """👤 2026-12-16 — 변환 폴더(옛 이름·판 붙은 이름 둘 다)는 매니페스트·대조 대상이 아니다.
+        원본 zip 폴더(`bldrgst_bulk/<판>`)는 그대로 남아야 한다(다시 받을 수 없는 쪽)."""
+        _write(str(tmp_path / "bldrgst_bulk" / "202610" / "title.zip"), b"zip")
+        _write(str(tmp_path / "bldrgst_bulk_converted" / "11680" / "title.jsonl"), b"old")
+        _write(str(tmp_path / "bldrgst_bulk_converted_202610" / "11680" / "title.jsonl"), b"new")
+        entries = scan_source(str(tmp_path))
+        assert entries == [("bldrgst_bulk/202610/title.zip", 3)]
 
 
 # ── 4. 크기 표기 ────────────────────────────────────────────────────────────

@@ -394,7 +394,7 @@ function RentTrendFigure({ trend }: { trend: RentTrend }) {
         {`최근 ${RENT_TREND_QUARTERS}분기 흐름 — 조사 상권 평균, 이 건물 값이 아님`}
         <span className="rent-trend__dir">{`왼쪽 ${trend.first} → 오른쪽 ${trend.last}`}</span>
       </figcaption>
-      {/* 창이 옛 표·새 표에 걸칠 때만(결정 0046 · 👤 그림 2 「가」) — 표가 바뀐 곳을 시세 변화로 읽지 않게. */}
+      {/* 점선을 그린 그림이 하나라도 있을 때만(결정 0046 · 👤 그림 2 「가」) — 표가 바뀐 곳을 시세 변화로 읽지 않게. */}
       {trend.newTableAt !== null && <p className="rent-trend__break-note">{RENT_NEW_TABLE_NOTE}</p>}
       <div className="rent-trend__charts">
         {trend.charts.map((c) => (
@@ -416,8 +416,8 @@ function RentTrendFigure({ trend }: { trend: RentTrend }) {
                     data-quarter={b.quarter}
                     title={`${b.label} ${b.text ?? '공표값 없음'}`}
                   >
-                    {/* 첫 새 표 칸의 왼쪽 틈에 세로 점선(칸 틈 3px 가운데 · CSS). */}
-                    {i === trend.newTableAt && <span className="rent-trend__break" />}
+                    {/* 첫 새 표 칸의 왼쪽 틈에 세로 점선(칸 틈 3px 가운데 · CSS) — 이 지표가 옛·새 양쪽에 값이 있을 때만. */}
+                    {i === c.newTableAt && <span className="rent-trend__break" />}
                     {b.geom ? (
                       <span
                         className={`rent-trend__bar${b.geom.neg ? ' rent-trend__bar--neg' : ''}`}
@@ -430,7 +430,7 @@ function RentTrendFigure({ trend }: { trend: RentTrend }) {
                 ))}
               </div>
             </div>
-            {trend.newTableAt !== null && <NewTableTag at={trend.newTableAt} n={c.bars.length} />}
+            {c.newTableAt !== null && <NewTableTag at={c.newTableAt} n={c.bars.length} />}
           </div>
         ))}
       </div>

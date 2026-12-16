@@ -55,6 +55,11 @@ DEFAULT_SOURCE = os.path.join(REPO_ROOT, "data", "raw")
 MANIFEST_NAME = "manifest-sha256.json"
 LOG_DIR_NAME = "_backup_logs"
 
+# 백업에서 빼는 디렉터리 이름(앞부분 · robocopy /XD 와일드카드와 같은 꼴). 건축물대장 변환 폴더
+# (`bldrgst_bulk_converted_<판>`)는 원본 zip(`bldrgst_bulk/<판>`)에서 `convert_bldrgst_bulk.py` 로
+# 언제든 다시 만들 수 있는데 판마다 약 20GB 라 외장 SSD 를 채운다(👤 2026-12-16 「백업에서 빼기」).
+EXCLUDED_DIR_PREFIXES = ("bldrgst_bulk_converted",)
+
 KST = timezone(timedelta(hours=9))
 
 # robocopy 종료 코드는 비트 플래그다. 8 이상만 실제 실패.
@@ -127,10 +132,12 @@ def scan_source(source):
     디렉터리를 cwd로 써서 남긴 도구 상태 파일이지 원본 데이터가 아니다. 이
     함수가 매니페스트(build_manifest)·1차 대조(compare_counts) 양쪽의 대상
     목록을 결정하므로, 여기서 빼면 해시 계산에서도 자동으로 빠진다.
+    다시 만들 수 있는 변환 폴더(EXCLUDED_DIR_PREFIXES)도 같은 자리에서 뺀다 — robocopy /XD 와 짝.
     """
     entries = []
     for dirpath, dirnames, filenames in os.walk(source):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        dirnames[:] = [d for d in dirnames
+                       if not d.startswith(".") and not d.startswith(EXCLUDED_DIR_PREFIXES)]
         for name in sorted(filenames):
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, source).replace("\\", "/")
@@ -199,6 +206,7 @@ def build_robocopy_command(source, dest, log_path):
     /XD  점(.)으로 시작하는 디렉터리 제외(예: .omc) — 다른 세션이 그 디렉터리를
          cwd로 써서 남긴 도구 상태 파일이지 원본 데이터가 아니다. robocopy는
          디렉터리 이름에 MS-DOS 와일드카드(*)를 허용하므로 ".*"로 전부 잡는다.
+         다시 만들 수 있는 변환 폴더(EXCLUDED_DIR_PREFIXES + "*")도 같은 /XD 뒤에 — scan_source 와 짝.
     /R:2 /W:5   읽기 실패 시 2회만 재시도(기본값은 100만 회라 사실상 멈춘 것처럼 보인다)
     /NFL /NDL   파일·폴더 목록은 로그 파일에만, 화면에는 요약만
     /NP  퍼센트 표시 생략(로그가 제어문자로 더러워진다)
@@ -208,7 +216,7 @@ def build_robocopy_command(source, dest, log_path):
         source,
         dest,
         "/E",
-        "/XD", ".*",
+        "/XD", ".*", *(p + "*" for p in EXCLUDED_DIR_PREFIXES),
         "/R:2",
         "/W:5",
         "/NFL",

@@ -591,7 +591,10 @@ def collect_one(session, key, bld_type, metric, quarter_id_, raw_dir, **kwargs):
     try:
         rows, calls, truncated, total_count = fetch_all_pages(
             session, key, statbl_id, quarter_id_, call_counter=counter, **kwargs)
-    except (QuotaExceededError, ServiceKeyError):
+    except (QuotaExceededError, ServiceKeyError) as e:
+        # 멈추는 오류에도 그때까지 보낸 호출 수를 실어 올린다 — 2쪽째에서 멈추면 1쪽 몫도 포털 한도를
+        # 먹었으므로 main 이 장부(api_quota_log)에 더한다(s559 · 시험이 찾은 덜 세기).
+        e.calls = counter[0]
         raise
     except ApiError as e:
         return {"status": "failed", "row_count": None,
@@ -1032,11 +1035,11 @@ def main():
                     session, service_key, bld_type, metric, quarter_id_, opts["raw_dir"])
             except QuotaExceededError as e:
                 stop_reason = "포털 쿼터 초과 — 자정(KST) 리셋 후 이어받기 ({})".format(e)
-                session_calls += 1
+                session_calls += getattr(e, "calls", 1)   # collect_one 이 실은 호출 수(앞 쪽 몫 포함)
                 break
             except ServiceKeyError as e:
                 stop_reason = "서비스키 문제 — 활용신청·키를 확인하세요 ({})".format(e)
-                session_calls += 1
+                session_calls += getattr(e, "calls", 1)
                 break
 
             session_calls += result["calls"]

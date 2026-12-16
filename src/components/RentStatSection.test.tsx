@@ -901,6 +901,42 @@ describe('RentStatSection — 부동산원 새 표 (결정 0046)', () => {
     expect(container.querySelector('.rent-trend__chart')?.getAttribute('aria-label')).not.toContain('새 표');
   });
 
+  it('★ 점선은 지표마다 — 옛 쪽 값이 없는 그림(임대료·수익률)엔 점선·글·aria 0 · 안내 한 줄은 공실률 하나로 선다', async () => {
+    const coll = stat({ quarter: '2026Q3', vacancy_rate: 14.6, rent_per_m2: 58.2, yield_rate: 0.55 });
+    responses.rent = { data: [coll], error: null };
+    // 옛 분기 줄은 공실률만 있다(#420 검사 재현 A) — 임대료·수익률 그림의 점선 앞은 전부 「–」.
+    const hist = histOf(Q_NEW, coll).map((r, i) => (i < 7 ? { ...r, rent_per_m2: null, yield_rate: null } : r));
+    responses.history = { data: hist, error: null };
+    const { container } = render(<RentStatSection pnu={PNU} />);
+    await openCard();
+    await waitFor(() => expect(container.querySelector('.rent-trend')).not.toBeNull());
+
+    expect(container.querySelector('.rent-trend__break-note')).not.toBeNull();
+    const byKey = (k: string) => container.querySelector(`.rent-trend__chart[data-metric="${k}"]`) as HTMLElement;
+    expect(byKey('vacancy').querySelectorAll('.rent-trend__break')).toHaveLength(1);
+    expect(byKey('vacancy').getAttribute('aria-label')).toContain('2026년 3분기부터 새 표');
+    for (const k of ['rent', 'yield']) {
+      expect(byKey(k).querySelectorAll('.rent-trend__break'), k).toHaveLength(0);
+      expect(byKey(k).querySelector('.rent-trend__tag'), k).toBeNull();
+      expect(byKey(k).getAttribute('aria-label'), k).not.toContain('새 표');
+    }
+  });
+
+  it('★ 옛 줄은 있어도 어느 지표도 옛·새 양쪽에 값이 없으면 안내·점선·글 0', async () => {
+    const coll = stat({ quarter: '2026Q3', vacancy_rate: 14.6, rent_per_m2: 58.2, yield_rate: 0.55 });
+    responses.rent = { data: [coll], error: null };
+    const hist = histOf(Q_NEW, coll).map((r, i) =>
+      i < 7 ? { ...r, vacancy_rate: null, rent_per_m2: null, yield_rate: null } : r,
+    );
+    responses.history = { data: hist, error: null };
+    const { container } = render(<RentStatSection pnu={PNU} />);
+    await openCard();
+    await waitFor(() => expect(container.querySelector('.rent-trend')).not.toBeNull());
+    expect(container.querySelector('.rent-trend__break-note')).toBeNull();
+    expect(container.querySelectorAll('.rent-trend__break')).toHaveLength(0);
+    expect(container.querySelectorAll('.rent-trend__tag')).toHaveLength(0);
+  });
+
   describe('조사구역을 다시 나눈 새 이름 — 흐름이 아직 안 서는 자리의 안내 한 줄 (👤 2026-12-15)', () => {
     const NOTE = '부동산원이 2026년 3분기부터 조사구역을 다시 나눠, 흐름은 다음 분기부터 보입니다';
     const NEW_OFFICE = () =>

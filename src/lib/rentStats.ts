@@ -284,6 +284,7 @@ export function rentSummary(rows: readonly RentStat[], noCoord = false): string 
  *
  * · 머리 = 가장 많은 줄의 분기 · 같으면 더 새 분기.
  * · 괄호 = 머리와 **다른 분기**가 있는 종류만 · 종류 차례는 고르개 차례(`typeOptions`) · 한 종류의 다른 분기가 여럿이면 새 분기부터 '·'.
+ *   그 종류에 머리 분기 줄도 섞여 있으면 「일부」를 붙인다 — '2026년 3분기 조사 (집합상가 일부 2026년 2분기)'.
  * · 셀 줄 = 화면이 실제로 그리는 줄(`toRentRows` 가 남기는 줄 — 값이 하나도 없는 줄은 화면에 없다) · 분기를 못 읽는 줄은 뺀다.
  * · 셀 줄이 없으면 **null** — 그때 날짜 줄은 서버 값 그대로다(`cardSourceLine` 의 `basisOverride` 를 안 준다).
  */
@@ -307,7 +308,9 @@ export function rentSourceBasis(rows: readonly RentStat[]): string | null {
   const others: string[] = [];
   for (const [type, qs] of byType) {
     const rest = [...qs].filter((q) => q !== head).sort().reverse();
-    if (rest.length > 0) others.push(`${type} ${rest.map((q) => quarterLabel(q)).join('·')}`);
+    // 그 종류에 머리 분기 줄도 있으면 「일부」 — 없으면 괄호가 그 종류 전체를 그 분기로 읽히게 한다(#420 검사 🟡2).
+    const some = qs.has(head) ? '일부 ' : '';
+    if (rest.length > 0) others.push(`${type} ${some}${rest.map((q) => quarterLabel(q)).join('·')}`);
   }
   const paren = others.length > 0 ? ` (${others.join(', ')})` : '';
   return `${quarterLabel(head)}${CARD_SOURCES.rone.ending}${paren}`;

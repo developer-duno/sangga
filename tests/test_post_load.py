@@ -1964,6 +1964,9 @@ class TestStoreHistoryRelease:
 # ── 부동산원 종류별 짝 신선도 (#422 · 2026-12-14) — [주의]까지만, 종료 코드 무관 ─────────────────────
 
 _REAL_RONE_TYPE_LAG = post_load.report_rone_type_lag
+# 뒤처짐 [주의] 줄의 꼬리(까닭 · 처방 · 일부러 안 이은 「기타」 묶음 안내).
+_LAG_TAIL = ("부동산원이 상권 이름을 바꿨을 수 있습니다(#422 · build_rone_map.py 로 짝 다시 짓기 · "
+             "새 이름이 「기타」 묶음뿐인 상권은 일부러 안 이음 — docs/알려진한계.md)")
 
 
 class TestRoneTypeLag:
@@ -1985,7 +1988,15 @@ class TestRoneTypeLag:
             "중대형상가|2026Q3|2026Q3|365",
         ]))
         assert out == ["[주의] 부동산원 임대 동향 — 오피스: 짝 지은 상권 137/143곳이 이 종류 최신 2026Q3 보다 "
-                       "뒤처짐(2026Q2) — 부동산원이 상권 이름을 바꿨을 수 있습니다(#422 · build_rone_map.py 로 짝 다시 짓기)"]
+                       "뒤처짐(2026Q2) — " + _LAG_TAIL]
+
+    def test_warning_says_the_gita_districts_are_left_on_purpose(self, monkeypatch, capsys):
+        """★ 이 [주의]는 늘 뜬다(일부러 안 이은 「기타」 묶음 상권) — 「짝 다시 짓기」만 읽고 그 몫까지 잇지 않게
+        문구가 「일부러 안 이음 · 알려진한계」를 함께 말한다(#422 검사 🟡3)."""
+        out = self._run(monkeypatch, capsys, "오피스|2026Q2|2026Q3|98\n오피스|2026Q3|2026Q3|45")
+        assert len(out) == 1
+        assert "새 이름이 「기타」 묶음뿐인 상권은 일부러 안 이음 — docs/알려진한계.md" in out[0]
+        assert "build_rone_map.py 로 짝 다시 짓기" in out[0]
 
     def test_all_types_current_is_normal(self, monkeypatch, capsys):
         """반대 방향 — 전 종류가 같은 분기면 경고 0."""
@@ -2129,10 +2140,12 @@ class TestRoneTypeLagRealRun:
         return capsys.readouterr().out.strip().splitlines()
 
     def test_a_district_stuck_on_the_old_name_warns(self, lag_pg, monkeypatch, capsys):
-        """★ 뒤처짐 있음 — D1 은 옛 이름만(오피스 2026Q2), D2 는 옛·새 둘(오피스 2026Q3) → 오피스 1/2 [주의] 한 줄만."""
-        out = self._run(lag_pg, monkeypatch, capsys, [("D1", _LAG_OLD), ("D2", _LAG_OLD), ("D2", _LAG_NEW)])
-        assert out == ["[주의] 부동산원 임대 동향 — 오피스: 짝 지은 상권 1/2곳이 이 종류 최신 2026Q3 보다 "
-                       "뒤처짐(2026Q2) — 부동산원이 상권 이름을 바꿨을 수 있습니다(#422 · build_rone_map.py 로 짝 다시 짓기)"]
+        """★ 뒤처짐 있음 — D1·D3 은 옛 이름만(오피스 2026Q2), D2 는 옛·새 둘(오피스 2026Q3) → 오피스 2/3 [주의] 한 줄만.
+        뒤처진 상권을 둘로 둔다 — 하나면 SQL 의 상권 수(count)가 늘 1 로 바뀌어도 숫자가 같아 못 잡는다(#422 검사 🟡2)."""
+        out = self._run(lag_pg, monkeypatch, capsys,
+                        [("D1", _LAG_OLD), ("D2", _LAG_OLD), ("D2", _LAG_NEW), ("D3", _LAG_OLD)])
+        assert out == ["[주의] 부동산원 임대 동향 — 오피스: 짝 지은 상권 2/3곳이 이 종류 최신 2026Q3 보다 "
+                       "뒤처짐(2026Q2) — " + _LAG_TAIL]
 
     def test_all_districts_current_is_normal(self, lag_pg, monkeypatch, capsys):
         """반대 방향 — D1 에도 새 이름을 이으면 뒤처짐 0 → [정상] 한 줄(늦게 공표한 중대형상가 2026Q2 도 정상)."""

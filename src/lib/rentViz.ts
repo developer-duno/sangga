@@ -130,6 +130,11 @@ export type TrendChart = {
   bars: TrendBar[];
   /** 읽어 주는 기기용 — 분기마다 값(옆 글에 없는 내용이라 그림 이름으로 단다 · §2-1). */
   aria: string;
+  /**
+   * 이 그림의 점선 자리(첫 새 표 칸 번호) — 이 지표의 옛 표 칸·새 표 칸에 값이 **둘 다** 있을 때만 · 아니면 null.
+   * 한쪽이 전부 「–」면 이을 값이 없으니 점선·「새 표 →」·aria 의 새 표 말을 안 붙인다(#420 검사 🟡1 · 2u 세션 554 🟠3).
+   */
+  newTableAt: number | null;
 };
 
 export type RentTrend = {
@@ -140,14 +145,14 @@ export type RentTrend = {
   /** 빠진 분기가 하나라도 있다(→ 까닭 한 줄). */
   hasGap: boolean;
   /**
-   * 첫 새 표 칸의 자리(`bars` 의 번호 — 그 칸 **앞**에 점선 · 결정 0046). 창 안에 `RENT_NEW_TABLE_QUARTER` 보다 앞
-   * 분기의 줄과 그 이후 분기의 줄이 **둘 다** 있을 때만 · 아니면(전부 옛 표 · 전부 새 표 · 옛 표 칸이 전부 빔) null.
+   * 첫 새 표 칸의 자리(`bars` 의 번호 — 그 칸 **앞**에 점선 · 결정 0046) — 점선을 그린 그림(`TrendChart.newTableAt`)이
+   * **하나라도** 있을 때만 · 아니면(전부 옛 표 · 전부 새 표 · 어느 지표도 옛·새 양쪽에 값이 없음) null. 안내 한 줄의 조건이다.
    * ⓘ 자리는 값이 있는 첫 막대가 아니라 그 분기 **칸**이다(그 분기가 「–」여도 표가 바뀐 곳은 거기다).
    */
   newTableAt: number | null;
 };
 
-/** 창(옛 → 최근 분기)과 분기마다 줄 유무 → 첫 새 표 칸 번호 · 둘 다 없으면 null(`RentTrend.newTableAt`). */
+/** 창(옛 → 최근 분기)과 분기마다 값 유무 → 첫 새 표 칸 번호 · 옛·새 어느 쪽이든 값이 없으면 null(`TrendChart.newTableAt`). */
 function newTableIndex(quarters: readonly string[], present: readonly boolean[]): number | null {
   // 'YYYYQn' 끼리는 글자 차례가 분기 차례와 같다(네 자리 해 · `quarterSeq` 가 만든 꼴).
   const at = quarters.findIndex((q) => q >= RENT_NEW_TABLE_QUARTER);
@@ -230,15 +235,8 @@ export function rentTrend(
   }
   const rowsInWindow = quarters.map((q) => byQuarter.get(q) ?? null);
   if (rowsInWindow.filter((r) => r !== null).length < 2) return null;
-  const newTableAt = newTableIndex(
-    quarters,
-    rowsInWindow.map((r) => r !== null),
-  );
-  // 읽어 주는 기기에도 점선의 뜻을(결정 0046 항목 4) — 그림 이름 끝에 한 마디.
-  const breakAria =
-    newTableAt === null
-      ? ''
-      : ` — ${quarterLabel(RENT_NEW_TABLE_QUARTER) ?? RENT_NEW_TABLE_QUARTER}부터 새 표(점선 앞뒤는 다른 표의 값)`;
+  // 읽어 주는 기기에도 점선의 뜻을(결정 0046 항목 4) — 점선을 그린 그림의 이름 끝에만 한 마디.
+  const breakAria = ` — ${quarterLabel(RENT_NEW_TABLE_QUARTER) ?? RENT_NEW_TABLE_QUARTER}부터 새 표(점선 앞뒤는 다른 표의 값)`;
 
   const charts: TrendChart[] = [];
   for (const m of TREND_METRICS) {
@@ -247,6 +245,11 @@ export function rentTrend(
       return typeof v === 'number' && Number.isFinite(v) ? v : null;
     });
     if (values.every((v) => v === null)) continue;
+    // 점선은 지표마다 — 줄이 있어도 이 지표 값이 옛 쪽(또는 새 쪽)에 하나도 없으면 이을 값이 없다.
+    const at = newTableIndex(
+      quarters,
+      values.map((v) => v !== null),
+    );
     const g = trendGeometry(values);
     const bars: TrendBar[] = quarters.map((q, i) => {
       const v = values[i];
@@ -259,8 +262,16 @@ export function rentTrend(
     });
     const aria = `${m.label} 최근 ${RENT_TREND_QUARTERS}분기(옛 분기부터): ${bars
       .map((b) => `${b.label} ${b.text ?? '공표값 없음'}`)
-      .join(' · ')}${breakAria}`;
-    charts.push({ key: m.key, label: m.label, scale: scaleText(g.top, g.bottom, m.fmt), zero: g.zero, bars, aria });
+      .join(' · ')}${at === null ? '' : breakAria}`;
+    charts.push({
+      key: m.key,
+      label: m.label,
+      scale: scaleText(g.top, g.bottom, m.fmt),
+      zero: g.zero,
+      bars,
+      aria,
+      newTableAt: at,
+    });
   }
   if (charts.length === 0) return null;
 
@@ -269,7 +280,8 @@ export function rentTrend(
     last: quarterLabel(quarters[quarters.length - 1]) ?? quarters[quarters.length - 1],
     charts,
     hasGap: charts.some((c) => c.bars.some((b) => b.geom === null)),
-    newTableAt,
+    // 자리는 창의 분기 칸이라 그림마다 같다 — 점선 그린 그림이 있으면 그 자리, 없으면 null(안내 한 줄도 없음).
+    newTableAt: charts.find((c) => c.newTableAt !== null)?.newTableAt ?? null,
   };
 }
 

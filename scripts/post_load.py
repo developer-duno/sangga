@@ -1159,8 +1159,11 @@ def judge_rone_type_lag(rows):
     for bld_type in sorted(by_type):
         st = by_type[bld_type]
         if st["lag"]:
+            # 「기타」 묶음 안내 — 이 줄이 늘 뜨므로(#422 뒤 오피스 98곳) 그 몫까지 「짝 다시 짓기」로 읽혀 일부러
+            # 안 이은 상권을 누가 잇지 않게(#422 검사 🟡3).
             found.append(("주의", "부동산원 임대 동향 — {}: 짝 지은 상권 {}/{}곳이 이 종류 최신 {} 보다 뒤처짐({}) — "
-                                  "부동산원이 상권 이름을 바꿨을 수 있습니다(#422 · build_rone_map.py 로 짝 다시 짓기)"
+                                  "부동산원이 상권 이름을 바꿨을 수 있습니다(#422 · build_rone_map.py 로 짝 다시 짓기 · "
+                                  "새 이름이 「기타」 묶음뿐인 상권은 일부러 안 이음 — docs/알려진한계.md)"
                           .format(bld_type, st["lag"], st["total"], st["latest"],
                                   "·".join(sorted(st["behind"], reverse=True)))))
     if not found:

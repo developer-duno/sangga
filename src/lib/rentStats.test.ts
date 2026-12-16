@@ -465,4 +465,18 @@ describe('rentSourceBasis — 카드 날짜 줄의 부동산원 조각 (결정 0
     ];
     expect(rentSourceBasis(many)).toBe('2026년 3분기 조사 (오피스 2026년 2분기·2026년 1분기)');
   });
+
+  it('★ 한 종류에 머리 분기와 다른 분기가 섞이면 「일부」 — 그 종류 전체가 옛 분기로 읽히지 않게(#420 검사 🟡2)', () => {
+    // 집합상가 3분기 2줄 + 2분기 1줄 → 머리 3분기 · 집합상가는 일부만 2분기.
+    const rows = [
+      stat({ quarter: '2026Q3' }),
+      stat({ quarter: '2026Q3', rone_region_nm: '서울>강남>신사역' }),
+      stat({ quarter: '2026Q2', rone_region_nm: '서울>강남>논현역' }),
+    ];
+    expect(rentSourceBasis(rows)).toBe('2026년 3분기 조사 (집합상가 일부 2026년 2분기)');
+    // 섞인 종류와 통째로 다른 종류가 함께면 앞만 「일부」.
+    expect(rentSourceBasis([...rows, stat({ bld_type: '오피스', quarter: '2026Q2' })])).toBe(
+      '2026년 3분기 조사 (집합상가 일부 2026년 2분기, 오피스 2026년 2분기)',
+    );
+  });
 });
