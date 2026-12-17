@@ -133,11 +133,14 @@ def scan_source(source):
     함수가 매니페스트(build_manifest)·1차 대조(compare_counts) 양쪽의 대상
     목록을 결정하므로, 여기서 빼면 해시 계산에서도 자동으로 빠진다.
     다시 만들 수 있는 변환 폴더(EXCLUDED_DIR_PREFIXES)도 같은 자리에서 뺀다 — robocopy /XD 와 짝.
+    대소문자는 무시한다 — robocopy /XD 도 그렇게 맞춘다고 보고(공식 문서 미확인 · 추정) 둘이 어긋나지 않게
+    (2u 세션 561 · #428 검사 🟡4).
     """
     entries = []
     for dirpath, dirnames, filenames in os.walk(source):
         dirnames[:] = [d for d in dirnames
-                       if not d.startswith(".") and not d.startswith(EXCLUDED_DIR_PREFIXES)]
+                       if not d.startswith(".")
+                       and not any(d.lower().startswith(p.lower()) for p in EXCLUDED_DIR_PREFIXES)]
         for name in sorted(filenames):
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, source).replace("\\", "/")

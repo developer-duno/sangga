@@ -88,7 +88,8 @@ class TestNoMirrorFlag:
         cmd = build_robocopy_command("src", "dst", "log.txt")
         start = cmd.index("/XD") + 1
         end = next(i for i in range(start, len(cmd)) if cmd[i].startswith("/"))
-        assert "bldrgst_bulk_converted*" in cmd[start:end]
+        # 목록 전체를 같음으로 — 「포함」만 보면 원본(`bldrgst_bulk*`)까지 빼는 덧붙임을 못 잡는다(#428 검사 🟡4).
+        assert cmd[start:end] == [".*", "bldrgst_bulk_converted*"]
 
 
 # ── 2. 인자 파싱 ────────────────────────────────────────────────────────────
@@ -187,6 +188,21 @@ class TestScanSource:
         _write(str(tmp_path / "bldrgst_bulk_converted_202610" / "11680" / "title.jsonl"), b"new")
         entries = scan_source(str(tmp_path))
         assert entries == [("bldrgst_bulk/202610/title.zip", 3)]
+
+    def test_converted_folder_match_ignores_case(self, tmp_path):
+        """대문자가 섞인 변환 폴더도 뺀다 — robocopy /XD 와 같이 대소문자 무시(robocopy 쪽은 공식 문서 미확인 · 추정).
+        대조: 원본 `bldrgst_bulk` 은 그대로 남는다(#428 검사 🟡4)."""
+        _write(str(tmp_path / "bldrgst_bulk" / "202610" / "title.zip"), b"zip")
+        _write(str(tmp_path / "Bldrgst_Bulk_Converted_x" / "11680" / "title.jsonl"), b"conv")
+        # 반대 방향(s561 검사 🟡1): 접두어가 아닌 원본 이름은 남는다 — 빼는 꼴이 넓어지면 빨간불
+        _write(str(tmp_path / "bldrgst_bulk_raw" / "a.zip"), b"raw")
+        _write(str(tmp_path / "my_bldrgst_bulk_converted" / "b.zip"), b"mine")
+        entries = scan_source(str(tmp_path))
+        assert entries == [
+            ("bldrgst_bulk/202610/title.zip", 3),
+            ("bldrgst_bulk_raw/a.zip", 3),
+            ("my_bldrgst_bulk_converted/b.zip", 4),
+        ]
 
 
 # ── 4. 크기 표기 ────────────────────────────────────────────────────────────

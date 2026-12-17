@@ -480,12 +480,14 @@ def budget_verdict(calls_used, planned_calls, budget):
 
 def fetch_page(session, key, statbl_id, quarter_id_, page_no,
                retry_count=RETRY_COUNT, backoff_base=RETRY_BACKOFF_BASE_SEC,
-               sleep=time.sleep):
+               sleep=time.sleep, call_counter=None):
     """한 페이지를 받아 JSON(dict)을 돌려준다.
 
     네트워크 오류·5xx는 지수 백오프로 재시도. 쿼터 초과는 QuotaExceededError,
     서비스키 문제는 ServiceKeyError, 그 외는 ApiError. 모든 예외 문자열은
     mask_secret()을 통과시킨다.
+    call_counter([정수] 한 칸)를 넘기면 보낸 요청마다 1씩 올린다 — 재시도도 포털 한도를 먹으므로
+    장부(api_quota_log)에 쪽 수가 아니라 실제 요청 수가 남는다(2u 세션 561 · #428 검사 🟡5).
     """
     query = {
         "KEY": key,
@@ -503,6 +505,8 @@ def fetch_page(session, key, statbl_id, quarter_id_, page_no,
 
     last_err = None
     for attempt in range(1, retry_count + 1):
+        if call_counter is not None:
+            call_counter[0] += 1
         try:
             r = session.get(url, params=query, timeout=API_TIMEOUT_SEC)
         except requests.RequestException as e:
@@ -541,7 +545,7 @@ def fetch_all_pages(session, key, statbl_id, quarter_id_, call_counter=None, **k
 
     call_counter를 넘기면 예외로 중단되더라도 그때까지 보낸 호출 수가 남는다
     (collect_transactions.py의 fetch_all_pages와 같은 이유 — 실패한 호출도
-    포털 한도를 먹는다).
+    포털 한도를 먹는다). 세는 자리는 fetch_page 안 — 재시도한 요청까지 하나씩 센다(2u 세션 561).
     """
     rows = []
     page_no = 1
@@ -549,9 +553,9 @@ def fetch_all_pages(session, key, statbl_id, quarter_id_, call_counter=None, **k
     total_count = 0
     counter = call_counter if call_counter is not None else [0]
     while True:
-        counter[0] += 1
         try:
-            payload = fetch_page(session, key, statbl_id, quarter_id_, page_no, **kwargs)
+            payload = fetch_page(session, key, statbl_id, quarter_id_, page_no,
+                                 call_counter=counter, **kwargs)
         except ApiError as e:
             if page_no == 1:
                 raise
