@@ -857,3 +857,62 @@ def test_retry_failed_with_an_empty_quarter_set_reopens_nothing(monkeypatch):
     sent = _saved(monkeypatch)
     assert target.retry_failed("u", {}, quarters=set()) == 0
     assert sent == []
+
+
+# ── 14. 장부(api_quota_log) 호출 수 = 실제로 보낸 요청 수 (2u 세션 561 · #428 검사 🟡1·🟡5) ──
+
+
+@pytest.mark.parametrize("tokens_attr,exc", _STOP_ERRORS)
+def test_main_keeps_earlier_combos_calls_when_a_later_combo_stops(monkeypatch, tmp_path, tokens_attr, exc):
+    """★ A done(2쪽) → B done(1쪽) → C 2쪽째 멈춤 = 실제 요청 5번 → 장부 마지막 값 5.
+
+    멈출 때 C 몫을 「더하지」 않고 「덮어쓰면」 앞 조합 몫(3)이 사라져 2로 적힌다 — 한 조합만 도는 시험으로는 안 보인다.
+    """
+    flushed = []
+    real_collect_one = target.collect_one
+    pending = [("집합상가", m, "202603", 0) for m in ("floor_util", "region_rent", "vacancy")]
+    _stub_main_deps(monkeypatch, pending, flushed)
+    monkeypatch.setattr(target, "collect_one", real_collect_one)
+    monkeypatch.setattr(target, tokens_attr, ("STOPSIGNALXYZ",))
+    session = _FakeSession([
+        _FakeResponse(200, envelope([ROW_FLOOR_UTIL] * 1000, total_count=1500)),   # A 1쪽
+        _FakeResponse(200, envelope([ROW_FLOOR_UTIL] * 500, total_count=1500)),    # A 2쪽 → done
+        _FakeResponse(200, envelope([ROW_REGION_RENT])),                           # B 1쪽 → done
+        _FakeResponse(200, envelope([ROW_FLOOR_UTIL] * 1000, total_count=1500)),   # C 1쪽
+        _FakeResponse(200, text="STOPSIGNALXYZ"),                                  # C 2쪽째 멈춤
+    ])
+    monkeypatch.setattr(target.requests, "Session", lambda: session)
+    monkeypatch.setattr(sys, "argv", ["prog", "--end-qid", "202603", "--quarters", "1",
+                                      "--raw-dir", str(tmp_path)])
+    assert target.main() == 0
+    assert len(session.calls) == 5
+    assert flushed and flushed[-1] == 5, "멈춘 조합 몫을 앞 조합 몫에 더해야 한다(덮어쓰면 2)"
+
+
+def _stub_sleep(_s):
+    return None
+
+
+@pytest.mark.parametrize("name,responses,status,calls", [
+    ("네트워크 오류 3회 소진", [requests.RequestException("boom")] * 3, "failed", 3),
+    ("5xx 2번 뒤 성공", [_FakeResponse(503, None, text="bad"), _FakeResponse(502, None, text="bad"),
+                       _FakeResponse(200, envelope([ROW_FLOOR_UTIL]))], "done", 3),
+    ("1쪽 정상", [_FakeResponse(200, envelope([ROW_FLOOR_UTIL]))], "done", 1),
+])
+def test_collect_one_counts_every_request_including_retries(tmp_path, name, responses, status, calls):
+    """★ 재시도도 포털 한도를 먹는다 — 쪽 수가 아니라 실제로 보낸 요청 수를 센다(옛 판은 앞 둘을 1로 적었다)."""
+    session = _FakeSession(responses)
+    r = target.collect_one(session, "K", "집합상가", "floor_util", "202603", str(tmp_path), sleep=_stub_sleep)
+    assert r["status"] == status, name
+    assert len(session.calls) == calls, name
+    assert r["calls"] == calls, name
+
+
+def test_fetch_page_counts_each_attempt_only_when_given_a_counter():
+    """counter 를 넘기면 시도마다 1 · 안 넘기면(기본값) 지금처럼 동작만 한다."""
+    counter = [0]
+    s = _FakeSession([_FakeResponse(503, None, text="bad"), _FakeResponse(200, envelope([ROW_FLOOR_UTIL]))])
+    target.fetch_page(s, "K", "T1", "202603", 1, sleep=_stub_sleep, call_counter=counter)
+    assert counter == [2]
+    s2 = _FakeSession([_FakeResponse(200, envelope([ROW_FLOOR_UTIL]))])
+    assert target.extract_rows(target.fetch_page(s2, "K", "T1", "202603", 1)) == [ROW_FLOOR_UTIL]

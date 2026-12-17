@@ -281,6 +281,16 @@ describe('rentTrend — 부동산원 새 표 경계 (결정 0046)', () => {
     expect(aria.rent).not.toContain('새 표');
   });
 
+  it('★ 공실률은 점선 없음 · 임대료만 점선 → 안내 자리는 임대료 그림의 자리(첫 그림 것이 아니다 · #428 검사 🟡2)', () => {
+    const [rows, card] = split({ vacancy_rate: null, yield_rate: null }, {});
+    const t = rentTrend(rows, card);
+    const charts = t?.charts ?? [];
+    expect(charts.map((c) => c.key)).toEqual(['vacancy', 'rent', 'yield']); // 첫 그림은 점선 없는 공실률
+    const at = Object.fromEntries(charts.map((c) => [c.key, c.newTableAt]));
+    expect(at).toEqual({ vacancy: null, rent: 7, yield: null });
+    expect(t?.newTableAt).toBe(7);
+  });
+
   it('안내 한 줄 · 그림 아래 작은 글 — 글자 그대로(👤 그림 2 「가」)', () => {
     expect(RENT_NEW_TABLE_NOTE).toBe(
       '2026년 3분기부터 부동산원이 조사 표를 새로 시작했습니다 — 점선 앞뒤는 다른 표의 값이라 바로 이어 보지 마세요.',

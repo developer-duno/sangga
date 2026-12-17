@@ -234,6 +234,17 @@ describe('FloorGapSection — 날짜 줄의 부동산원 조각 (결정 0046)', 
   const WITHOUT_RONE =
     '자료: 국세청 기준시가 2026년 1월 1일 고시 · 국토부 실거래 2026년 10월 계약분까지 (최근 두 달은 신고 중)';
 
+  it('★ 층 하나만 부동산원 값이 있어도(다른 층은 –) 날짜 줄의 부동산원 조각은 남는다(#428 검사 🟡3)', async () => {
+    responses.freshness = FRESH;
+    responses.rent = { data: [{ ...rent(), floor_rent: { '1': 74.6 } }], error: null };
+    const { container } = render(
+      <FloorGapSection floors={[floor(1), floor(5)]} basePrices={BASES} txStats={TX} pnu={PNU} />,
+    );
+    await waitFor(() => expect(cellText(container, 1, 'rent')).toBe('74.6'));
+    expect(cellText(container, 5, 'rent')).toBe('–');
+    expect(await srcLine(container)).toBe(`${WITHOUT_RONE} · 부동산원 2026년 2분기 조사`);
+  });
+
   it('★ 부동산원 줄을 못 받았으면(실패) 부동산원 칸이 전부 – 라 그 조각을 뺀다 — 서버 3분기를 말하지 않는다(#420 검사 🟡3)', async () => {
     responses.freshness = FRESH;
     responses.rent = { data: null, error: { code: 'PGRST202' } };
