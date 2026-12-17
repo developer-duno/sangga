@@ -54,9 +54,9 @@ type Props = {
   onToggle?: (open: boolean) => void;
   /**
    * 날짜 줄의 자료 조각 중 **카드가 제 줄들로 아는 기준 글**(이름 뒤 글 전체 · `cardSourceLine` 의 `basisOverride`).
-   * 지금은 부동산원 조각만(결정 0046 — 임대 동향 · 층별 공표값 카드). 안 주면 서버 표 값 그대로.
+   * 지금은 부동산원 조각만(결정 0046 — 임대 동향 · 층별 공표값 카드). 안 주면 서버 표 값 그대로 · null 이면 그 조각을 뺀다.
    */
-  sourceBasis?: Partial<Record<CardSourceKey, string>>;
+  sourceBasis?: Partial<Record<CardSourceKey, string | null>>;
 };
 
 export function SectionCard({
@@ -173,7 +173,7 @@ function CardSourceLine({
   basis,
 }: {
   sources: readonly CardSourceKey[];
-  basis?: Partial<Record<CardSourceKey, string>>;
+  basis?: Partial<Record<CardSourceKey, string | null>>;
 }) {
   const [rows, setRows] = useState<DataFreshnessRow[] | null>(null);
 

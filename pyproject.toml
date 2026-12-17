@@ -8,4 +8,5 @@ extraPaths = ["scripts", "scripts/collectors"]
 # 기본 규칙(E4·E7·E9·F)에 S110(except …: pass — 실패를 조용히 삼킴)을 더한다(2u 세션554 · 2026-12-14 사장님 결정).
 # 이미 있던 47곳은 줄 끝에 `# noqa: S110` 을 달아 기준선으로 두고, 새로 생기는 곳만 CI 가 막는다.
 # 새 자리는 except 안에서 사유를 남기거나(print·log) 좁은 예외로 바꾼다 — 꼭 삼켜야 하면 noqa 와 그 이유 주석을 같이.
+# 이유 주석 자리 = except 줄 끝, noqa 뒤(`except Exception:  # noqa: S110 — 정리 실패는 무시해도 된다` · ruff 0.15.9 로 통과 확인).
 extend-select = ["S110"]

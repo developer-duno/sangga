@@ -799,3 +799,61 @@ def test_info_200_counts_as_attempt_only_from_the_second_page(monkeypatch, tmp_p
     target.save_progress("u", {}, "집합상가", "floor_util", "202603", r, before)
     assert rows[0]["attempts"] == after
     assert target.can_retry(rows[0]) is (page == 1)     # 2쪽째는 다섯 번째에 잠긴다
+
+
+# ── 13. 2쪽째 쿼터·키 오류는 실행을 멈춘다 · 빈 분기 집합은 0 (2u 세션 559 · #419 검사 🟡1·🟡2) ──
+
+# 두 오류의 진짜 문구는 아직 실측 못 해 토큰이 비어 있다 — 시험은 가짜 토큰을 끼워 그 길을 탄다.
+_STOP_ERRORS = [
+    ("QUOTA_EXCEEDED_TOKENS", target.QuotaExceededError),
+    ("SERVICE_KEY_ERROR_TOKENS", target.ServiceKeyError),
+]
+
+
+def _first_page_then(tokens_attr, monkeypatch):
+    """1쪽(1,000행 · 전체 1,500)은 정상 → 2쪽째에 그 오류 문구."""
+    monkeypatch.setattr(target, tokens_attr, ("STOPSIGNALXYZ",))
+    return [_FakeResponse(200, envelope([ROW_FLOOR_UTIL] * 1000, total_count=1500)),
+            _FakeResponse(200, text="STOPSIGNALXYZ")]
+
+
+@pytest.mark.parametrize("tokens_attr,exc", _STOP_ERRORS)
+def test_collect_one_lets_second_page_stop_errors_through(monkeypatch, tmp_path, tokens_attr, exc):
+    """★ 2쪽째의 쿼터 초과·키 오류를 「failed」로 삼키면 조합마다 같은 오류를 맞으며 하루 예산을 헛쓴다."""
+    session = _FakeSession(_first_page_then(tokens_attr, monkeypatch))
+    with pytest.raises(exc) as caught:
+        target.collect_one(session, "K", "집합상가", "floor_util", "202603", str(tmp_path))
+    assert len(session.calls) == 2
+    assert caught.value.calls == 2, "멈추는 오류에 1쪽 몫까지 보낸 호출 수가 실려야 main 이 장부에 더한다"
+    assert not os.path.exists(target.raw_path(str(tmp_path), "집합상가", "floor_util"))
+
+
+@pytest.mark.parametrize("tokens_attr,exc", _STOP_ERRORS)
+def test_main_stops_on_second_page_stop_error_without_marking_the_ledger(
+        monkeypatch, tmp_path, capsys, tokens_attr, exc):
+    """★ main 은 그 조합을 장부에 done·failed 로 적지 않고 멈추며, 호출 수에 1쪽 몫까지 센다."""
+    flushed = []
+    real_collect_one = target.collect_one
+    _stub_main_deps(monkeypatch, [("집합상가", "floor_util", "202603", 0)], flushed)
+    monkeypatch.setattr(target, "collect_one", real_collect_one)   # 진짜 수집 길(가짜는 R-ONE 응답만)
+    saved = []
+    monkeypatch.setattr(target, "save_progress", lambda *a, **kw: saved.append(a))
+    session = _FakeSession(_first_page_then(tokens_attr, monkeypatch))
+    monkeypatch.setattr(target.requests, "Session", lambda: session)
+    monkeypatch.setattr(sys, "argv", ["prog", "--end-qid", "202603", "--quarters", "1",
+                                      "--raw-dir", str(tmp_path)])
+    assert target.main() == 0
+    stop = {"QuotaExceededError": "포털 쿼터 초과", "ServiceKeyError": "서비스키 문제"}[exc.__name__]
+    assert "수집 종료 — " + stop in capsys.readouterr().out
+    assert saved == []
+    assert len(session.calls) == 2
+    assert flushed and flushed[-1] == 2, "2쪽째에서 멈춰도 1쪽 호출까지 장부(api_quota_log)에 남아야 한다"
+
+
+def test_retry_failed_with_an_empty_quarter_set_reopens_nothing(monkeypatch):
+    """빈 분기 집합은 「분기 제한 없음」(None)이 아니다 — 아무것도 되돌리지 않는다."""
+    rows = [_row("202603", attempts=1, msg="HTTP 503")]
+    monkeypatch.setattr(target, "rest_select", lambda *a, **kw: [dict(r) for r in rows])
+    sent = _saved(monkeypatch)
+    assert target.retry_failed("u", {}, quarters=set()) == 0
+    assert sent == []

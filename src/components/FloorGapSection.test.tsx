@@ -231,12 +231,31 @@ describe('FloorGapSection — 날짜 줄의 부동산원 조각 (결정 0046)', 
     );
   });
 
-  it('부동산원 줄을 못 받았으면(실패) 그 조각은 서버 값 그대로', async () => {
+  const WITHOUT_RONE =
+    '자료: 국세청 기준시가 2026년 1월 1일 고시 · 국토부 실거래 2026년 10월 계약분까지 (최근 두 달은 신고 중)';
+
+  it('★ 부동산원 줄을 못 받았으면(실패) 부동산원 칸이 전부 – 라 그 조각을 뺀다 — 서버 3분기를 말하지 않는다(#420 검사 🟡3)', async () => {
     responses.freshness = FRESH;
     responses.rent = { data: null, error: { code: 'PGRST202' } };
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { container } = render(<FloorGapSection floors={[floor(1)]} basePrices={BASES} txStats={TX} pnu={PNU} />);
-    expect(await srcLine(container)).toContain('부동산원 2026년 3분기 조사');
+    await waitFor(() => expect(cardCalls()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await srcLine(container)).toBe(WITHOUT_RONE);
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['조사 대상 아님(빈 답)', () => ({ data: [], error: null })],
+    // 줄은 있지만 이 건물 층(1층)에 맞는 층별 값이 없다 — 칸은 전부 – 인데 줄의 분기(2분기)도 말하지 않는다.
+    ['이 건물 층에 맞는 층별 값 없음', () => ({ data: [{ ...rent(), floor_rent: { '5': 30.1 } }], error: null })],
+  ])('★ %s → 부동산원 칸이 전부 – 면 날짜 줄에서 부동산원 조각을 뺀다', async (_name, answer) => {
+    responses.freshness = FRESH;
+    responses.rent = answer();
+    const { container } = render(<FloorGapSection floors={[floor(1)]} basePrices={BASES} txStats={TX} pnu={PNU} />);
+    await waitFor(() => expect(cardCalls()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 0)); // 부동산원 답을 받은 뒤의 화면을 본다(받기 전에도 칸은 – 다)
+    expect(await srcLine(container)).toBe(WITHOUT_RONE);
+    expect(cellText(container, 1, 'rent')).toBe('–');
   });
 });

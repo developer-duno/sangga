@@ -92,17 +92,16 @@ export function FloorGapSection({
   // 기준시가 빈 칸의 이유 한 줄(👤 2026-10-18 ②) — 상가 기준시가 없음 / 불러오지 못함 / (아직·값 있음이면 없음).
   const baseNote = baseHeadNote(basePrices, basePricesFailed);
   const total = txTotal(txStats);
-  // 날짜 줄의 부동산원 조각 = 이 카드가 쓰는 그 한 줄(`pickRentRow`)의 분기(결정 0046) · 그 줄이 없으면 서버 값 그대로.
+  // 날짜 줄의 부동산원 조각 = 이 카드가 쓰는 그 한 줄(`pickRentRow`)의 분기(결정 0046).
+  // 부동산원 칸이 층마다 전부 '–'(못 받음 · 조사 대상 아님 · 이 건물 층에 맞는 값 없음)면 그 조각을 뺀다 —
+  // 값을 하나도 안 그리는데 날짜 줄이 서버 분기를 말하지 않게(#420 검사 🟡3).
+  const roneShown = rows.some((r) => r.rent.sub !== null);
   const rentRow = pickRentRow(rentRows);
   const roneBasis = rentRow === null ? null : rentSourceBasis([rentRow]);
+  const sourceBasis = !roneShown ? { rone: null } : roneBasis === null ? undefined : { rone: roneBasis };
 
   return (
-    <SectionCard
-      plan={plan}
-      className="gap card--floorgap"
-      summary={FLOOR_GAP_SUMMARY}
-      sourceBasis={roneBasis === null ? undefined : { rone: roneBasis }}
-    >
+    <SectionCard plan={plan} className="gap card--floorgap" summary={FLOOR_GAP_SUMMARY} sourceBasis={sourceBasis}>
       <ol className="gap__heads">
         <li className="gap__head gap__head--base">
           <span className="grade__badge">A등급 · 공식 고시</span> {heads.base}

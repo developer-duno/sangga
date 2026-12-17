@@ -209,18 +209,20 @@ export type CardSourceKey = keyof typeof CARD_SOURCES;
  * ⓘ `basisOverride` — 카드가 **자기가 그린 줄들로** 아는 기준 글(이름 뒤 글 전체 · 끝말 포함)이 있으면 서버 표 값 대신 쓴다
  *   (결정 0046 — 부동산원은 서버 표가 표 전체 최댓값이라 종류·상권마다 분기가 다르면 그 카드에 틀린 분기를 말한다).
  *   빈 글이면 없는 것과 같다(서버 값). 표를 못 받았거나 그 자료 줄이 없을 때의 규칙(위 두 ⛔)은 그대로다.
+ *   **null** 이면 그 조각을 뺀다 — 카드가 그 자료 값을 하나도 안 그릴 때 값 없는 분기를 말하지 않게(층별 공표값 카드 ·
+ *   #420 검사 🟡3).
  */
 export function cardSourceLine(
   keys: readonly CardSourceKey[] | undefined,
   rows: readonly DataFreshnessRow[] | null,
-  basisOverride?: Partial<Record<CardSourceKey, string>>,
+  basisOverride?: Partial<Record<CardSourceKey, string | null>>,
 ): string | null {
   if (!keys || keys.length === 0 || rows === null) return null;
   const pieces: string[] = [];
   for (const key of keys) {
     const s = CARD_SOURCES[key];
     const row = rows.find((r) => r.src === s.src);
-    if (!row) continue;
+    if (!row || basisOverride?.[key] === null) continue;
     const own = basisOverride?.[key]?.trim();
     if (own) {
       pieces.push(`${s.label} ${own}`);
