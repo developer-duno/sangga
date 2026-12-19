@@ -11,7 +11,7 @@
 - **상세 계획** — `docs/상세계획.md` (데이터 소스·분석 로직·검증 설계·로드맵 전부)
 - **DB 스키마** — `supabase/schema.sql`
 - **부동산 데이터 처리 규격** — 이 문서의 절대 규칙·확정 설계 + 층 정규화 정본 `scripts/normalize_floor.py`(재구현 금지) + 자료 출처 `docs/데이터백서.md`. ⛔ 옛 `budongsan-data` 스킬(2026-08-06판 · `docs/archive/`)은 **쓰지 않는다** — 임대료 역산식·층별효용비율 보정이 들어 있어 절대 규칙 5·결정 0031 과 어긋난다(레포·전역 어디에도 설치돼 있지 않다 · 2026-10-09 👤)
-- **현재 Phase** — (낡음 — 2026-12-08 확인: git log 에 Phase 2 통과(#241) 뒤 새 Phase 판정 기록이 없다 · 그 뒤 일은 결정 0036~0045 와 물결 1~3 — 정본 `docs/PROGRESS.md`) **Phase 1 통과**(2026-08-09, 조인률 95.92%/96.86%) → 1단계 서비스범위(서울+대전) 확장 완료(결정 0006) → **Phase 2 통과**(2026-10-07 — 층별 스택 화면, 건물 10/10 원장 대조 일치 · `docs/PROGRESS.md` 「2026-10-07 (6)」). **라이브 https://sangga-one.vercel.app** (Vercel 프로젝트 `sangga`, GitHub 연결이라 **main push 가 곧 배포**. ⛔ **새 배포 주소가 생기면 카카오 콘솔에 그 주소를 등록해야 지도가 뜬다**(미분양아파트 앱 1398824 의 "플랫폼 키 > JS 키 수정 > JavaScript SDK 도메인")). 진행 기록 정본 = `docs/PROGRESS.md` · 결정 = `docs/decisions/`
+- **현재 Phase** — (낡음 — 2026-12-08 확인: git log 에 Phase 2 통과(#241) 뒤 새 Phase 판정 기록이 없다 · 그 뒤 일은 결정 0036~0045 와 물결 1~3 — 정본 `docs/PROGRESS.md`) **Phase 1 통과**(2026-08-09, 조인률 95.92%/96.86%) → 1단계 서비스범위(서울+대전) 확장 완료(결정 0006) → **Phase 2 통과**(2026-10-07 — 층별 스택 화면, 건물 10/10 원장 대조 일치 · `docs/PROGRESS.md` 「2026-10-07 (6)」). **라이브 「그상가얼마」 https://xn--o39a90bi5t73ggug.com**(= 그상가얼마.com · 2026-12-20 부터 이름·대표 주소 · 옛 주소 `sangga-one.vercel.app`) (Vercel 프로젝트 `sangga`, GitHub 연결이라 **main push 가 곧 배포**. ⛔ **새 배포 주소가 생기면 카카오 콘솔에 그 주소를 등록해야 지도가 뜬다**(미분양아파트 앱 1398824 의 "플랫폼 키 > JS 키 수정 > JavaScript SDK 도메인")). 진행 기록 정본 = `docs/PROGRESS.md` · 결정 = `docs/decisions/`
 - **기능별 경위·⛔ 주의사항** = **`.claude/rules/feature-notes.md`** — 화면 코드(`src/`)·DB 정본(`supabase/`)·`e2e/`·마이그레이션 시험을 열면 자동으로 읽힌다. ⚠️ **파일을 안 열고 기능을 바꾸거나 설명하거나 DB 함수·마이그레이션을 다룰 때는 그 파일을 먼저 직접 연다** — 그 안의 ⛔ 는 어기면 에러 없이 조용히 틀리는 것들이다. (상세: .claude/rules-detail/CLAUDE-root.md §feature-notes 에 담긴 것)
 
 ### 🔴 운영 7계명 (매 세션 확인 — 어기면 복구 불가하거나 조용히 깨진다)
@@ -212,14 +212,14 @@ DID=$(gh api "repos/developer-duno/sangga/deployments?sha=$SHA&environment=Produ
 gh api "repos/developer-duno/sangga/deployments/$DID/statuses" --jq '.[0].state + " " + .[0].environment + " " + .[0].created_at'
 # 기대: success Production <UTC 시각>(11-04 실측 d916da0 = success Production 2026-11-01T21:47:05Z) · DID 가 비면 아직 안 올라옴(머지 1~5분 뒤 다시) · failure/error 면 `vercel ls`(CLI 있음)·대시보드 빌드 로그부터 · 빌드 0ms + `git_info_fail` 은 재push(메모리 session-2026-10-10b)
 ```
-③ **라이브 확인**(전부 공개 주소 · 로그인 없음):
+③ **라이브 확인**(전부 공개 주소 · 로그인 없음 · `xn--…` = 그상가얼마.com 의 기계용 꼴):
 ```bash
 python scripts/check_live_health.py                                                   # 기대: 「라이브 정상입니다.」(첫 HTML·구 입구 허브 200 · 반쪽 배포까지 잡는다)
-curl -s -o /dev/null -w '%{http_code}' https://sangga-one.vercel.app/ ; echo            # 200
-curl -s -o /dev/null -w '%{http_code}' "https://sangga-one.vercel.app/?sgg=11680" ; echo  # 200 (구 입구 허브 · middleware 갈래 · 결정 0043)
-curl -s -o /dev/null -w '%{http_code}' https://sangga-one.vercel.app/sitemap.xml ; echo  # 200
-curl -s https://sangga-one.vercel.app/ | grep -o 'assets/index-[A-Za-z0-9_-]*[.]js' | head -1   # 번들 이름(배포마다 바뀐다 · 11-04 실측 index-D2YLM-D8.js)
-curl -s "https://sangga-one.vercel.app/<위 번들 경로>" | grep -c '<바뀐 글자>'              # 화면 글자를 바꿨으면 ≥ 1 · 0 이면 옛 번들(캐시) 또는 배포 전 — 숫자로 보고
+curl -s -o /dev/null -w '%{http_code}' https://xn--o39a90bi5t73ggug.com/ ; echo            # 200
+curl -s -o /dev/null -w '%{http_code}' "https://xn--o39a90bi5t73ggug.com/?sgg=11680" ; echo  # 200 (구 입구 허브 · middleware 갈래 · 결정 0043)
+curl -s -o /dev/null -w '%{http_code}' https://xn--o39a90bi5t73ggug.com/sitemap.xml ; echo  # 200
+curl -s https://xn--o39a90bi5t73ggug.com/ | grep -o 'assets/index-[A-Za-z0-9_-]*[.]js' | head -1   # 번들 이름(배포마다 바뀐다 · 11-04 실측 index-D2YLM-D8.js)
+curl -s "https://xn--o39a90bi5t73ggug.com/<위 번들 경로>" | grep -c '<바뀐 글자>'              # 화면 글자를 바꿨으면 ≥ 1 · 0 이면 옛 번들(캐시) 또는 배포 전 — 숫자로 보고
 ```
 바뀐 화면·버튼·그림은 응답 코드만으로 끝내지 않는다 — 스킬 **`live-verify`**(playwright chromium·webkit · 휴대폰 390 + PC 1280 · 바뀐 자리가 **실제로 보이는지**, 본보기 = 11-02 PR⑥ 라이브 확인 7곳(`docs/PROGRESS.md` 「2026-11-02 (3)」 — 그때 쓴 스크립트는 세션 임시 폴더에 있었고 레포에는 없다 · 2026-12-08 확인) · 결과는 「N/N」 숫자로). DB 함수·권한을 바꿨으면 `python scripts/post_load.py --check`(허용 N · 정본 함수 드리프트 0)도 같이.
 ④ **로그인 뒤 화면 = 해당 없음**(이 사이트엔 로그인이 없다).

@@ -20,7 +20,7 @@
 
 ### 1. 사이트를 눈으로 확인 (30초)
 
-주소를 직접 열어 봅니다: <https://sangga-one.vercel.app>
+주소를 직접 열어 봅니다: <https://xn--o39a90bi5t73ggug.com>
 
 - **하얗다 / 안 열린다** → 감시 고장과 사이트 다운이 겹쳤습니다. 복구가 먼저입니다.
   '사이트 다운' 대본(`.github/live-health-failure-issue.md`)의 **"되돌리기"** 대로

@@ -17,8 +17,8 @@
     치환 자리는 전부 `index.html` 에 미리 둔 것이고 규칙(정확히 1번 · 함수 치환 · 뷰·함수 값만)은 그대로다.
 */
 
-export const SITE_ORIGIN = 'https://sangga-one.vercel.app';
-export const SITE_NAME = '상가 층별 스택뷰';
+export const SITE_ORIGIN = 'https://xn--o39a90bi5t73ggug.com';
+export const SITE_NAME = '그상가얼마';
 
 /** 소개문 층 목록에 싣는 최대 층 수. 넘으면 끝에 ` 외 N층`. */
 export const MAX_INTRO_FLOORS = 12;

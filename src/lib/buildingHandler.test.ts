@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { withNoindex, type BuildingRow } from './buildingHead';
+import { SITE_ORIGIN, withNoindex, type BuildingRow } from './buildingHead';
 import {
   CACHE_BUILDING,
   CACHE_HOME,
@@ -13,6 +13,8 @@ import {
   RETRY_AFTER_S,
   handleBuilding,
   homeSource,
+  OLD_SITE_HOST,
+  SITE_HOST,
   type HandlerDeps,
 } from './buildingHandler';
 
@@ -54,7 +56,7 @@ function fakeFetch(db: () => Response | Promise<Response>, home: () => Response 
 }
 
 function req(query: string, headers: Record<string, string> = {}): Request {
-  return new Request(`https://sangga-one.vercel.app/api/building${query}`, { headers });
+  return new Request(`https://xn--o39a90bi5t73ggug.com/api/building${query}`, { headers });
 }
 
 async function run(query: string, db: () => Response | Promise<Response>, env: HandlerDeps['env'] = ENV) {
@@ -150,7 +152,7 @@ describe('handleBuilding', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe(CACHE_BUILDING);
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
-    expect(title(body)).toBe('테헤란빌딩 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+    expect(title(body)).toBe('테헤란빌딩 — 강남구 테헤란로 1 | 그상가얼마');
     expect(body).toContain(`?sgg=11680&amp;bld=${BLD}"`);
 
     // Supabase 요청 모양 — 화면과 같은 뷰 · api 스키마 · 공개키 · 시간 제한.
@@ -164,7 +166,7 @@ describe('handleBuilding', () => {
     expect(h).toEqual({ apikey: 'anon-test', Authorization: 'Bearer anon-test', 'Accept-Profile': 'api' });
     expect(db.init!.signal).toBeInstanceOf(AbortSignal);
     const home = calls.find((c) => c.url.endsWith('/index.html'))!;
-    expect(home.url).toBe('https://sangga-one.vercel.app/index.html');
+    expect(home.url).toBe('https://xn--o39a90bi5t73ggug.com/index.html');
     expect(home.init!.signal).toBeInstanceOf(AbortSignal);
   });
 
@@ -173,7 +175,7 @@ describe('handleBuilding', () => {
     const { res, body } = await run(`?bld=${BLD}`, () => new Response(JSON.stringify(apt)));
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe(CACHE_BUILDING);
-    expect(title(body)).toBe('래미안 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+    expect(title(body)).toBe('래미안 — 강남구 테헤란로 1 | 그상가얼마');
     expect(body.split('<meta name="robots" content="noindex" />').length - 1).toBe(1);
   });
 
@@ -181,7 +183,7 @@ describe('handleBuilding', () => {
     const dot = await run(`?bld=${BLD}`, () => new Response(JSON.stringify(rows('.'))));
     expect(dot.res.status).toBe(200);
     expect(dot.res.headers.get('cache-control')).toBe(CACHE_BUILDING);
-    expect(title(dot.body)).toBe('. — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+    expect(title(dot.body)).toBe('. — 강남구 테헤란로 1 | 그상가얼마');
     expect(dot.body.split('<meta name="robots" content="noindex" />').length - 1).toBe(1);
     const ga = await run(`?bld=${BLD}`, () => new Response(JSON.stringify(rows('가'))));
     expect(ga.body.split('<meta name="robots" content="noindex" />').length - 1).toBe(0);
@@ -248,8 +250,8 @@ describe('handleBuilding', () => {
       const res = await handleBuilding(new Request(u), { fetch: f.fn, env: ENV });
       return [res.status, res.headers.get('cache-control'), await res.text()];
     };
-    expect(await via(`https://sangga-one.vercel.app/api/building?bld=${BLD}`)).toEqual(
-      await via(`https://sangga-one.vercel.app/?sgg=11680&bld=${BLD}`),
+    expect(await via(`https://xn--o39a90bi5t73ggug.com/api/building?bld=${BLD}`)).toEqual(
+      await via(`https://xn--o39a90bi5t73ggug.com/?sgg=11680&bld=${BLD}`),
     );
   });
 
@@ -297,7 +299,7 @@ describe('handleBuilding', () => {
       expect(sib[0].init!.method ?? 'GET').toBe('GET');
       expect(sib[0].init!.headers).toEqual({ apikey: 'anon-test', Authorization: 'Bearer anon-test', 'Accept-Profile': 'api' });
       expect(sib[0].init!.signal).toBeInstanceOf(AbortSignal);
-      expect(title(body)).toBe('테헤란빌딩 A동 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+      expect(title(body)).toBe('테헤란빌딩 A동 — 강남구 테헤란로 1 | 그상가얼마');
       expect(body).toContain(`<a href="/?sgg=11680&amp;bld=${SIB}">테헤란빌딩 B동</a>`);
     });
 
@@ -317,7 +319,7 @@ describe('handleBuilding', () => {
         // 일시 실패 한 번이 동 구분 없는 제목(구글 중복)을 하루+일주일 굳히지 않게.
         expect(res.headers.get('cache-control')).toBe(CACHE_PARTIAL);
         expect(CACHE_PARTIAL).toBe('public, s-maxage=600');
-        expect(title(await res.text())).toBe('테헤란빌딩 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+        expect(title(await res.text())).toBe('테헤란빌딩 — 강남구 테헤란로 1 | 그상가얼마');
       }
     });
 
@@ -348,7 +350,7 @@ describe('handleBuilding', () => {
 describe('허용 호스트 — 남의 호스트로 cookie 를 실어 요청하지 않는다(적대 검사 🔴 2026-10-09)', () => {
   const PREVIEW = { ...ENV, VERCEL_URL: 'sangga-abc123.vercel.app', VERCEL_BRANCH_URL: 'sangga-git-feat-x.vercel.app' };
 
-  async function homeCall(headers: Record<string, string>, env: HandlerDeps['env'] = ENV, url = `https://sangga-one.vercel.app/api/building?bld=${BLD}`) {
+  async function homeCall(headers: Record<string, string>, env: HandlerDeps['env'] = ENV, url = `https://xn--o39a90bi5t73ggug.com/api/building?bld=${BLD}`) {
     const f = fakeFetch(() => new Response(JSON.stringify(rows('테헤란빌딩'))));
     await handleBuilding(new Request(url, { headers }), { fetch: f.fn, env });
     return f.calls.find((c) => c.url.endsWith('/index.html'))!;
@@ -357,19 +359,43 @@ describe('허용 호스트 — 남의 호스트로 cookie 를 실어 요청하�
   it('남의 호스트(x-forwarded-host) → 정식 주소로 요청 · cookie 헤더 없음', async () => {
     for (const host of ['evil.example.com', '169.254.169.254', 'localhost:6379', 'sangga-one.vercel.app.evil.com', 'SANGGA-ONE.vercel.app']) {
       const call = await homeCall({ 'x-forwarded-host': host, 'x-forwarded-proto': 'http', cookie: '_vercel_jwt=SECRET' }, PREVIEW);
-      expect(call.url, host).toBe('https://sangga-one.vercel.app/index.html');
+      expect(call.url, host).toBe('https://xn--o39a90bi5t73ggug.com/index.html');
       expect(call.init!.headers, host).toEqual({});
     }
   });
 
+  it('새 정식 주소의 앞뒤를 속인 호스트 → 정식 주소로 요청 · cookie 헤더 없음', async () => {
+    const fakes = [
+      'xn--o39a90bi5t73ggug.com.evil.com', // 뒤에 붙임
+      'evil-xn--o39a90bi5t73ggug.com', // 앞에 붙임
+      'evil.xn--o39a90bi5t73ggug.com', // 하위 도메인
+      'www.xn--o39a90bi5t73ggug.com',
+      'xn--o39a90bi5t73ggug.com:8443', // 포트
+      'xn--o39a90bi5t73ggug.com.', // 끝 점
+      'XN--O39A90BI5T73GGUG.COM', // 대문자
+      'xn--o39a90bi5t73ggug.co', // 끝 글자 빠짐
+      'xn--o39a90bi5t73ggug.com@evil.com', // 계정 자리로 속임
+    ];
+    for (const host of fakes) {
+      const call = await homeCall({ 'x-forwarded-host': host, cookie: '_vercel_jwt=SECRET' }, PREVIEW);
+      expect(call.url, host).toBe('https://xn--o39a90bi5t73ggug.com/index.html');
+      expect(call.init!.headers, host).toEqual({});
+    }
+  });
+
+  it('SITE_HOST 는 SITE_ORIGIN(canonical·사이트맵)의 호스트와 같다', () => {
+    expect(`https://${SITE_HOST}`).toBe(SITE_ORIGIN);
+    expect(OLD_SITE_HOST).toBe('sangga-one.vercel.app');
+  });
+
   it('요청 주소의 host 가 남의 것이어도 같다(헤더가 없을 때)', async () => {
     const call = await homeCall({ cookie: 'a=1' }, ENV, `https://evil.example.com/api/building?bld=${BLD}`);
-    expect(call.url).toBe('https://sangga-one.vercel.app/index.html');
+    expect(call.url).toBe('https://xn--o39a90bi5t73ggug.com/index.html');
     expect(call.init!.headers).toEqual({});
   });
 
-  it('허용 호스트(정식 · VERCEL_URL · VERCEL_BRANCH_URL) → 그 배포에서 · cookie 전달 · 늘 https', async () => {
-    for (const host of ['sangga-one.vercel.app', PREVIEW.VERCEL_URL, PREVIEW.VERCEL_BRANCH_URL]) {
+  it('허용 호스트(정식 · 옛 주소 · VERCEL_URL · VERCEL_BRANCH_URL) → 그 배포에서 · cookie 전달 · 늘 https', async () => {
+    for (const host of ['xn--o39a90bi5t73ggug.com', 'sangga-one.vercel.app', PREVIEW.VERCEL_URL, PREVIEW.VERCEL_BRANCH_URL]) {
       const call = await homeCall({ 'x-forwarded-host': host, 'x-forwarded-proto': 'http', cookie: '_vercel_jwt=abc' }, PREVIEW);
       expect(call.url, host).toBe(`https://${host}/index.html`);
       expect(call.init!.headers, host).toEqual({ cookie: '_vercel_jwt=abc' });
@@ -378,14 +404,14 @@ describe('허용 호스트 — 남의 호스트로 cookie 를 실어 요청하�
 
   it('VERCEL_URL 이 함수 환경에 없으면 미리보기 호스트도 남의 것으로 친다', async () => {
     const call = await homeCall({ 'x-forwarded-host': 'sangga-abc123.vercel.app', cookie: 'a=1' }, ENV);
-    expect(call.url).toBe('https://sangga-one.vercel.app/index.html');
+    expect(call.url).toBe('https://xn--o39a90bi5t73ggug.com/index.html');
     expect(call.init!.headers).toEqual({});
   });
 
   it('homeSource — 여러 값이면 첫 값만 · 허용 여부를 함께 준다', () => {
-    const r = (h: Record<string, string>) => new Request('https://sangga-one.vercel.app/', { headers: h });
-    expect(homeSource(r({ 'x-forwarded-host': 'sangga-one.vercel.app, evil.com' }), ENV)).toEqual({ origin: 'https://sangga-one.vercel.app', trusted: true });
-    expect(homeSource(r({ 'x-forwarded-host': 'evil.com, sangga-one.vercel.app' }), ENV)).toEqual({ origin: 'https://sangga-one.vercel.app', trusted: false });
-    expect(homeSource(r({}), ENV)).toEqual({ origin: 'https://sangga-one.vercel.app', trusted: true });
+    const r = (h: Record<string, string>) => new Request('https://xn--o39a90bi5t73ggug.com/', { headers: h });
+    expect(homeSource(r({ 'x-forwarded-host': 'xn--o39a90bi5t73ggug.com, evil.com' }), ENV)).toEqual({ origin: 'https://xn--o39a90bi5t73ggug.com', trusted: true });
+    expect(homeSource(r({ 'x-forwarded-host': 'evil.com, xn--o39a90bi5t73ggug.com' }), ENV)).toEqual({ origin: 'https://xn--o39a90bi5t73ggug.com', trusted: false });
+    expect(homeSource(r({}), ENV)).toEqual({ origin: 'https://xn--o39a90bi5t73ggug.com', trusted: true });
   });
 });

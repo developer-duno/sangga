@@ -38,7 +38,7 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_SITE = "https://sangga-one.vercel.app"
+DEFAULT_SITE = "https://xn--o39a90bi5t73ggug.com"
 
 # 배포가 느릴 때 조급하게 실패로 판정하지 않는다 — 그런데 예전 RETRIES=3 은 재시도
 # 사이 대기가 **0초**였다(코드에 적힌 "조급하게 판정 안 한다"는 말과 실제 동작이

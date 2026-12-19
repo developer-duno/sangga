@@ -138,7 +138,7 @@ describe('renderBuildingHtml — 실제 index.html', () => {
   const html = render(tower());
   const doc = parse(html);
   const canonical = `${SITE_ORIGIN}/?sgg=11680&bld=${BLD}`;
-  const title = '디아이타워 — 강남구 테헤란로 123 | 상가 층별 스택뷰';
+  const title = '디아이타워 — 강남구 테헤란로 123 | 그상가얼마';
 
   it('바꾼 태그는 각각 정확히 1개', () => {
     for (const sel of [
@@ -163,7 +163,7 @@ describe('renderBuildingHtml — 실제 index.html', () => {
 
   it('h1 = 건물 이름(결정 0042 H1) · #root 안 · 소개문 앞', () => {
     expect(doc.querySelector('#root > h1.seo-title')!.textContent).toBe('디아이타워');
-    expect(parse(HOME).querySelector('h1')!.textContent).toBe('상가 층별 스택뷰 — 서울·대전 상가 건물 층별 공공데이터');
+    expect(parse(HOME).querySelector('h1')!.textContent).toBe('그상가얼마 — 서울·대전 상가 건물 층별 공공데이터');
   });
 
   it('내부 링크(결정 0042 H3) — 동이 하나면 ⓑ 구 찾기 · ⓒ 첫 화면만 · 진짜 a href', () => {
@@ -211,7 +211,7 @@ describe('renderBuildingHtml — 실제 index.html', () => {
       '@context': 'https://schema.org',
       '@type': 'BreadcrumbList',
       itemListElement: [
-        { '@type': 'ListItem', position: 1, name: '상가 층별 스택뷰', item: `${SITE_ORIGIN}/` },
+        { '@type': 'ListItem', position: 1, name: '그상가얼마', item: `${SITE_ORIGIN}/` },
         { '@type': 'ListItem', position: 2, name: '강남구', item: `${SITE_ORIGIN}/?sgg=11680` },
         { '@type': 'ListItem', position: 3, name: '디아이타워', item: canonical },
       ],
@@ -228,7 +228,7 @@ describe('renderBuildingHtml — 실제 index.html', () => {
       url: canonical,
       description: meta(doc, 'meta[name="description"]')[0],
       inLanguage: 'ko',
-      isPartOf: { '@type': 'WebApplication', name: '상가 층별 스택뷰', url: `${SITE_ORIGIN}/` },
+      isPartOf: { '@type': 'WebApplication', name: '그상가얼마', url: `${SITE_ORIGIN}/` },
       about: {
         '@type': 'Place',
         name: '디아이타워',
@@ -283,7 +283,7 @@ describe('renderBuildingHtml — 경계', () => {
   it('이름 A$&B — 함수 치환이라 특수 패턴으로 안 읽힌다(모든 치환 자리)', () => {
     const html = render(tower({ bld_nm: 'A$&B' }));
     const doc = parse(html);
-    expect(doc.title).toBe('A$&B — 강남구 테헤란로 123 | 상가 층별 스택뷰');
+    expect(doc.title).toBe('A$&B — 강남구 테헤란로 123 | 그상가얼마');
     expect(meta(doc, 'meta[property="og:title"]')).toEqual([doc.title]);
     expect(meta(doc, 'meta[name="description"]')[0].startsWith('A$&B(')).toBe(true);
     expect(doc.querySelector('p.seo-intro')!.textContent!.startsWith('A$&B은(는) ')).toBe(true);
@@ -301,7 +301,7 @@ describe('renderBuildingHtml — 경계', () => {
 
   it('도로명주소가 없으면 제목은 이름만 · 설명 괄호·소개 "에 있는"·JSON-LD address 를 뺀다', () => {
     const doc = parse(render(tower({ road_addr: null })));
-    expect(doc.title).toBe('디아이타워 | 상가 층별 스택뷰');
+    expect(doc.title).toBe('디아이타워 | 그상가얼마');
     expect(meta(doc, 'meta[name="description"]')[0].startsWith('디아이타워의 층별 용도')).toBe(true);
     expect(doc.querySelector('p.seo-intro')!.textContent!.startsWith('디아이타워는 지상 12층·지하 3층 건물입니다.')).toBe(true);
     const ld = JSON.parse(doc.querySelector('script[type="application/ld+json"]')!.textContent!);
@@ -325,7 +325,7 @@ describe('renderBuildingHtml — 경계', () => {
   });
 
   it('도로명 한 낱말뿐이면 그대로 쓴다', () => {
-    expect(parse(render(tower({ road_addr: '테헤란로' }))).title).toBe('디아이타워 — 테헤란로 | 상가 층별 스택뷰');
+    expect(parse(render(tower({ road_addr: '테헤란로' }))).title).toBe('디아이타워 — 테헤란로 | 그상가얼마');
   });
 
   it('도로명이 없으면 구 이름을 지어내지 않는다 — 링크 「같은 구 상가 건물 찾기」 · 빵부스러기 가운데 없음', () => {
@@ -333,7 +333,7 @@ describe('renderBuildingHtml — 경계', () => {
     const a = doc.querySelector('nav.seo-links a')!;
     expect([a.getAttribute('href'), a.textContent]).toEqual(['/?sgg=11680', '같은 구 상가 건물 찾기']);
     const crumbs = JSON.parse(doc.querySelectorAll('script[type="application/ld+json"]')[1].textContent!).itemListElement;
-    expect(crumbs.map((c: { name: string }) => c.name)).toEqual(['상가 층별 스택뷰', '디아이타워']);
+    expect(crumbs.map((c: { name: string }) => c.name)).toEqual(['그상가얼마', '디아이타워']);
     expect(crumbs.map((c: { position: number }) => c.position)).toEqual([1, 2]);
   });
 });
@@ -357,8 +357,8 @@ describe('같은 땅 여러 동(결정 0042 H2·H3)', () => {
   it('★ 같은 땅 두 동의 <title> · 설명 · og · JSON-LD name · h1 이 서로 다르다 — 원문 동명칭', () => {
     const a = page(A, LIST).doc;
     const b = page(B, LIST).doc;
-    expect(a.title).toBe('DMC파크뷰자이 101동 — 서대문구 가좌로 134 | 상가 층별 스택뷰');
-    expect(b.title).toBe('DMC파크뷰자이 102동 — 서대문구 가좌로 134 | 상가 층별 스택뷰');
+    expect(a.title).toBe('DMC파크뷰자이 101동 — 서대문구 가좌로 134 | 그상가얼마');
+    expect(b.title).toBe('DMC파크뷰자이 102동 — 서대문구 가좌로 134 | 그상가얼마');
     expect(a.title).not.toBe(b.title);
     expect(meta(a, 'meta[name="description"]')[0].startsWith('DMC파크뷰자이 101동(서울특별시 서대문구 가좌로 134)의 ')).toBe(true);
     expect(meta(a, 'meta[property="og:title"]')).toEqual([a.title]);
@@ -387,22 +387,22 @@ describe('같은 땅 여러 동(결정 0042 H2·H3)', () => {
 
   it('동명칭이 비면 「(같은 땅 N동 중 k번째)」 — k = 함수 차례 · 같은 동명칭이 둘이어도 같다', () => {
     const list = [sib(A, null), sib(B, '주동'), sib(C, '주동')];
-    expect(page(A, list).doc.title).toBe('DMC파크뷰자이 (같은 땅 3동 중 1번째) — 서대문구 가좌로 134 | 상가 층별 스택뷰');
-    expect(page(B, list).doc.title).toBe('DMC파크뷰자이 (같은 땅 3동 중 2번째) — 서대문구 가좌로 134 | 상가 층별 스택뷰');
-    expect(page(C, list).doc.title).toBe('DMC파크뷰자이 (같은 땅 3동 중 3번째) — 서대문구 가좌로 134 | 상가 층별 스택뷰');
+    expect(page(A, list).doc.title).toBe('DMC파크뷰자이 (같은 땅 3동 중 1번째) — 서대문구 가좌로 134 | 그상가얼마');
+    expect(page(B, list).doc.title).toBe('DMC파크뷰자이 (같은 땅 3동 중 2번째) — 서대문구 가좌로 134 | 그상가얼마');
+    expect(page(C, list).doc.title).toBe('DMC파크뷰자이 (같은 땅 3동 중 3번째) — 서대문구 가좌로 134 | 그상가얼마');
   });
 
   it('이름이 이미 동명칭이면(이름 = 동명칭 대신) 다시 붙이지 않는다', () => {
     const list = [sib(A, '101동', '101동'), sib(B, '102동', '102동')];
     const out = renderBuildingHtml(HOME, tower({ bld_id: A, pnu: DMC_PNU, bld_nm: '101동', road_addr: null }), list)!;
-    expect(parse(out).title).toBe('101동 | 상가 층별 스택뷰');
+    expect(parse(out).title).toBe('101동 | 그상가얼마');
     expect(dongSuffix(A, list)).toBeNull();
   });
 
   it('동 목록이 없거나(함수 실패) 자기 동이 목록에 없으면 구분 없이 지금 제목 · 다른 동 링크 없음', () => {
     for (const list of [null, [], [sib(A, '101동')], [sib(B, '102동'), sib(C, '103동')]]) {
       const { doc } = page(A, list);
-      expect(doc.title, JSON.stringify(list)).toBe('DMC파크뷰자이 — 서대문구 가좌로 134 | 상가 층별 스택뷰');
+      expect(doc.title, JSON.stringify(list)).toBe('DMC파크뷰자이 — 서대문구 가좌로 134 | 그상가얼마');
     }
     const links = Array.from(page(A, null).doc.querySelectorAll('nav.seo-links a')).map((x) => x.getAttribute('href'));
     expect(links).toEqual(['/?sgg=11410', '/']);
@@ -430,7 +430,7 @@ describe('같은 땅 여러 동(결정 0042 H2·H3)', () => {
     const list = [sib(A, null), sib(B, null), sib(C, null)];
     const rows5 = dmc(B).map((r) => ({ ...r, bld_cnt_in_pnu: 5 }));
     expect(parse(renderBuildingHtml(HOME, rows5, list)!).title).toBe(
-      'DMC파크뷰자이 (같은 땅 5동 중 2번째) — 서대문구 가좌로 134 | 상가 층별 스택뷰',
+      'DMC파크뷰자이 (같은 땅 5동 중 2번째) — 서대문구 가좌로 134 | 그상가얼마',
     );
     expect(dongSuffix(B, list, 5)).toBe('(같은 땅 5동 중 2번째)');
     expect(dongSuffix(B, list)).toBe('(같은 땅 3동 중 2번째)'); // 뷰 값이 없으면 줄 수
@@ -557,7 +557,7 @@ describe('비주거 판정 · noindex(👤 2026-10-09 19:1x — 색인 대상 = 
     const html = render(tower({ main_use: '아파트', uses: [{ use: '아파트' }] }));
     expect(count(html)).toBe(1);
     expect(html.indexOf(NOINDEX)).toBeLessThan(html.indexOf('</head>'));
-    expect(parse(html).title).toBe('디아이타워 — 강남구 테헤란로 123 | 상가 층별 스택뷰');
+    expect(parse(html).title).toBe('디아이타워 — 강남구 테헤란로 123 | 그상가얼마');
   });
 
   it('근린생활시설 행이 있으면 noindex 0개', () => {
@@ -571,7 +571,7 @@ describe('비주거 판정 · noindex(👤 2026-10-09 19:1x — 색인 대상 = 
       const html = render(tower({ bld_nm: nm }));
       expect(count(html), nm).toBe(1);
       expect(html.indexOf(NOINDEX), nm).toBeLessThan(html.indexOf('</head>'));
-      expect(parse(html).title, nm).toBe(`${nm} — 강남구 테헤란로 123 | 상가 층별 스택뷰`);
+      expect(parse(html).title, nm).toBe(`${nm} — 강남구 테헤란로 123 | 그상가얼마`);
     }
   });
 

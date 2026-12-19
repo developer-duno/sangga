@@ -37,9 +37,9 @@ MUTED = "#6b6d76"
 FONT_REGULAR = "C:/Windows/Fonts/malgun.ttf"
 FONT_BOLD = "C:/Windows/Fonts/malgunbd.ttf"
 
-TITLE = "상가 층별 스택뷰"
+TITLE = "그상가얼마"
 SUBTITLE = "서울·대전 상가 건물을 층별·업종별로 — 공공데이터"
-URL_TEXT = "sangga-one.vercel.app"
+URL_TEXT = "그상가얼마.com"  # 사람이 읽는 글자 — 기계가 읽는 자리는 xn-- 꼴(src/lib/buildingHead.ts SITE_ORIGIN)
 
 TITLE_PX = 92
 SUBTITLE_PX = 44
@@ -49,7 +49,7 @@ MIN_TITLE_PX = 64
 ICON_PX = 360  # 32 격자 → 360px (배율 11.25)
 MARGIN = 56
 GAP = 48  # 도형과 글자 사이
-# ⓘ 제목 92px 은 폭 708px 라 도형 360px 옆(남는 폭 680px)에 안 들어간다 → 아래 맞춤이 88px 로 줄인다.
+# ⓘ 도형 360px 옆 남는 폭은 680px — 이름이 길어 넘치면 아래 맞춤이 제목 크기를 줄인다(「그상가얼마」는 92px 그대로 들어간다).
 
 # public/favicon.svg 의 rect 아홉 개 (x, y, w, h, rx, 색) — 32 격자 좌표 그대로.
 FAVICON_RECTS = (

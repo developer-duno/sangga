@@ -37,7 +37,7 @@ function fakeFetch(hub: () => Response | Promise<Response>, home: () => Response
   return { fn, calls };
 }
 
-function req(query: string, headers: Record<string, string> = {}, host = 'sangga-one.vercel.app'): Request {
+function req(query: string, headers: Record<string, string> = {}, host = 'xn--o39a90bi5t73ggug.com'): Request {
   return new Request(`https://${host}/api/hub${query}`, { headers });
 }
 
@@ -73,7 +73,7 @@ describe('handleHub', () => {
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(body).toBe(renderHubHtml(HOME, HUB));
     expect(body).toContain('<h1 class="seo-title">서울 강남구 상가 건물 층별 보기</h1>');
-    expect(calls.map((c) => c.url).sort()).toEqual(['https://sangga-one.vercel.app/hub/11680.json', 'https://sangga-one.vercel.app/index.html']);
+    expect(calls.map((c) => c.url).sort()).toEqual(['https://xn--o39a90bi5t73ggug.com/hub/11680.json', 'https://xn--o39a90bi5t73ggug.com/index.html']);
   });
 
   it('ⓐ sgg 꼴이 틀리거나 없으면 첫 화면 그대로 · 하루 캐시 · 허브 fetch 0', async () => {
@@ -159,13 +159,13 @@ describe('handleHub', () => {
     const a = await run(`?sgg=${SGG}`, okHub, { env, host: 'sangga-abc.vercel.app' });
     expect(a.calls.map((c) => c.url).sort()).toEqual(['https://sangga-abc.vercel.app/hub/11680.json', 'https://sangga-abc.vercel.app/index.html']);
     const b = await run(`?sgg=${SGG}`, okHub, { env, headers: { 'x-forwarded-host': 'evil.example.com', cookie: 'k=v' } });
-    expect(b.calls.map((c) => c.url).sort()).toEqual(['https://sangga-one.vercel.app/hub/11680.json', 'https://sangga-one.vercel.app/index.html']);
+    expect(b.calls.map((c) => c.url).sort()).toEqual(['https://xn--o39a90bi5t73ggug.com/hub/11680.json', 'https://xn--o39a90bi5t73ggug.com/index.html']);
     for (const c of b.calls) expect(new Headers(c.init?.headers).get('cookie')).toBeNull();
   });
 
   it('허용 호스트면 cookie 를 같은 배포의 두 fetch 모두에 · 둘 다 3초 제한', async () => {
     const env = { VERCEL_URL: 'sangga-abc.vercel.app' };
-    for (const host of ['sangga-one.vercel.app', 'sangga-abc.vercel.app']) {
+    for (const host of ['xn--o39a90bi5t73ggug.com', 'sangga-one.vercel.app', 'sangga-abc.vercel.app']) {
       const { calls } = await run(`?sgg=${SGG}`, okHub, { headers: { cookie: '_vercel_jwt=abc' }, env, host });
       expect(calls.length, host).toBe(2);
       for (const c of calls) {
@@ -185,7 +185,7 @@ describe('handleHub', () => {
       const { calls } = await run(`?sgg=${SGG}`, okHub, { headers });
       expect(calls.length).toBe(2);
       for (const c of calls) {
-        expect(c.url.startsWith('https://sangga-one.vercel.app/'), c.url).toBe(true);
+        expect(c.url.startsWith('https://xn--o39a90bi5t73ggug.com/'), c.url).toBe(true);
         expect(new Headers(c.init?.headers).get('cookie'), c.url).toBeNull();
       }
     }

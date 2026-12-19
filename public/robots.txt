@@ -3,4 +3,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://sangga-one.vercel.app/sitemap.xml
+Sitemap: https://xn--o39a90bi5t73ggug.com/sitemap.xml

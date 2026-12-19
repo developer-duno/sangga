@@ -104,7 +104,7 @@ export function buildAppSearch(state: AppUrlState): string {
 /**
  * 남에게 보낼 수 있는 온전한 주소를 만든다.
  *
- * @param origin  `window.location.origin` (`'https://sangga-one.vercel.app'`)
+ * @param origin  `window.location.origin` (`'https://xn--o39a90bi5t73ggug.com'`)
  * @param pathname `window.location.pathname` (`'/'`)
  */
 export function buildShareUrl(origin: string, pathname: string, state: AppUrlState): string {

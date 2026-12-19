@@ -1209,7 +1209,7 @@ test.describe('층별 스택뷰 — 종이로 뽑기', () => {
     await expect(meta).toBeVisible();
     await expect(meta.locator('.printmeta__title')).toHaveText('테스트빌딩');
     await expect(meta.locator('.printmeta__addr')).toHaveText('서울 강남구 테헤란로 1');
-    await expect(meta.locator('.printmeta__app')).toHaveText('상가 층별 스택뷰');
+    await expect(meta.locator('.printmeta__app')).toHaveText('그상가얼마');
     // ⚠️ 시각을 값으로 박지 않는다 — 돌리는 날·시간대에 따라 달라진다. 모양만 본다.
     await expect(meta.locator('.printmeta__when')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 뽑음$/);
     // 원본 주소는 링크 복사 버튼이 주는 것과 같은 값이다.
@@ -5242,7 +5242,7 @@ test.describe('검색 색인 보강 (결정 0042)', () => {
 
     await page.goto(`/?sgg=11680&bld=${LINK_BLD}`);
     const stack = page.locator('section.stack');
-    await expect(page).toHaveTitle('테스트빌딩 A동 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+    await expect(page).toHaveTitle('테스트빌딩 A동 — 강남구 테헤란로 1 | 그상가얼마');
     // 렌더 h1 도 같은 동 구분(보완 F3) · 정확히 1개.
     await expect(page.locator('h1')).toHaveCount(1);
     await expect(page.locator('h1')).toHaveText('테스트빌딩 A동');
@@ -5269,13 +5269,13 @@ test.describe('검색 색인 보강 (결정 0042)', () => {
     await links.nth(0).click();
     await expect.poll(() => new URL(page.url()).search).toContain(`bld=${OTHER}`);
     expect(await page.evaluate(() => (globalThis as unknown as { __noReload?: number }).__noReload)).toBe(1);
-    await expect(page).toHaveTitle('테스트빌딩 B동 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+    await expect(page).toHaveTitle('테스트빌딩 B동 — 강남구 테헤란로 1 | 그상가얼마');
     await expect(page.locator('h1')).toHaveText('테스트빌딩 B동');
 
     // 첫 화면 — h1 은 사이트 이름 하나 · 지역 고르개의 구 칩이 열린 구 수만큼 진짜 링크(펼치지 않은 시도 것도 DOM 에).
     await page.goto('/');
     await expect(page.locator('h1')).toHaveCount(1);
-    await expect(page.locator('h1')).toHaveText('상가 층별 스택뷰');
+    await expect(page.locator('h1')).toHaveText('그상가얼마');
     await expect(page.locator('a[href^="/?sgg="]')).toHaveCount(gus.length);
     await pickGu(page, '서울', '마포구');
     await expect.poll(() => new URL(page.url()).search).toBe('?sgg=11440');

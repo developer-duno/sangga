@@ -36,7 +36,7 @@ def test_only_one_key_file_in_public():
 
 def test_body_points_to_canonical_host():
     body = ip.build_body([ip.SITE])
-    assert body["host"] == "sangga-one.vercel.app"
+    assert body["host"] == "xn--o39a90bi5t73ggug.com"
     assert body["keyLocation"] == f"{ip.SITE}{ip.KEY}.txt"
     assert body["key"] == ip.KEY
     assert body["urlList"] == [ip.SITE]
@@ -45,8 +45,10 @@ def test_body_points_to_canonical_host():
 def test_control_foreign_url_is_rejected():
     with pytest.raises(ValueError):
         ip.build_body(["https://sangga-git-x.vercel.app/"])
+    with pytest.raises(ValueError):  # 2026-12-20 까지의 옛 정식 주소 — 이제 남의 호스트다(422)
+        ip.build_body([ip.SITE, "https://sangga-one.vercel.app/"])
     with pytest.raises(ValueError):
-        ip.build_body([ip.SITE, "http://sangga-one.vercel.app/"])
+        ip.build_body([ip.SITE, "http://xn--o39a90bi5t73ggug.com/"])
 
 
 def test_dry_run_does_not_touch_network(monkeypatch, capsys):

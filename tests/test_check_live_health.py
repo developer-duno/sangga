@@ -60,7 +60,7 @@ SITE = "https://example.test"
 NO_SLEEP = lambda _s: None  # noqa: E731
 
 GOOD_HTML = (
-    '<!doctype html><html lang="ko"><head><title>상가 층별 스택뷰</title></head>'
+    '<!doctype html><html lang="ko"><head><title>그상가얼마</title></head>'
     '<body><div id="root"></div>'
     '<script type="module" src="/assets/index-ABC123.js"></script></body></html>'
 )
@@ -735,7 +735,7 @@ class TestAdminKeyNeverShipsInTheBundle:
 
 @pytest.mark.parametrize("hub_body", [
     GOOD_HTML,  # 허브 갈래가 빠져 첫 화면 HTML 이 그대로 왔다(h1 없음)
-    GOOD_HTML.replace('<div id="root"></div>', '<div id="root"><h1 class="seo-title">상가 층별 스택뷰 — 서울·대전</h1></div>'),
+    GOOD_HTML.replace('<div id="root"></div>', '<div id="root"><h1 class="seo-title">그상가얼마 — 서울·대전</h1></div>'),
     GOOD_HUB_HTML.replace("</div>", '<h1 class="seo-title">서울 중구 상가 건물 층별 보기</h1></div>'),  # h1 둘
 ])
 def test_hub_without_hub_h1_is_failure(monkeypatch, hub_body):

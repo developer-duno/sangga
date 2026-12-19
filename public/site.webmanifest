@@ -1,6 +1,6 @@
 {
-  "name": "상가 층별 스택뷰",
-  "short_name": "상가 스택뷰",
+  "name": "그상가얼마",
+  "short_name": "그상가얼마",
   "description": "서울·대전 상가 건물을 층별·업종별로 보는 공공데이터 공간분석",
   "start_url": "/",
   "display": "standalone",
