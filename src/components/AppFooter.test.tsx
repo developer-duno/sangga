@@ -24,7 +24,7 @@ const { AppFooter } = await import('./AppFooter');
 afterEach(cleanup);
 
 const FAMILY = [
-  { label: '2u부동산(아파트 매물·시세)', href: 'https://2u.pe.kr' },
+  { label: '그집얼마(아파트 매물·시세)', href: 'https://2u.pe.kr' },
   { label: '미분양 아파트 비교', href: 'https://mibunyang-peach.vercel.app' },
 ];
 
