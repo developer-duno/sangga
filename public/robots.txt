@@ -4,3 +4,6 @@ User-agent: *
 Allow: /
 
 Sitemap: https://xn--o39a90bi5t73ggug.com/sitemap.xml
+
+# 다음(Daum) 웹마스터도구 소유 확인 줄(공개값 · 2026-12-20)
+#DaumWebMasterTool:312550b696b669fe640fb36f40a4225a6c271c3fea8596453cba73ad8723b061:ubzIveTGtsxhBV8rQHuYmA==
