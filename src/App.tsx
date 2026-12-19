@@ -1115,9 +1115,9 @@ export default function App() {
           (모양은 같다 — `.app__title` 이 굵기까지 적는다). 첫 화면·입구에서는 지금처럼 사이트 이름이 h1.
         */}
         {selected ? (
-          <p className="app__title">상가 층별 스택뷰</p>
+          <p className="app__title">그상가얼마</p>
         ) : (
-          <h1 className="app__title">상가 층별 스택뷰</h1>
+          <h1 className="app__title">그상가얼마</h1>
         )}
         {/*
           ⛔ 담긴 지역을 여기에 글자로 박지 말 것. 자료가 늘면 문구가 곧바로 거짓말이

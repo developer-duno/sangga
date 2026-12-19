@@ -19,7 +19,7 @@ python scripts/check_data_freshness.py
 ## 흔한 원인
 
 - **창고가 죽었거나 멈췄다** — 화면은 뜨는데 검색·카드가 안 나오는 상태일 수 있습니다.
-  라이브(https://sangga-one.vercel.app)에서 건물 검색을 한 번 해 보고, 안 되면 Supabase
+  라이브(https://xn--o39a90bi5t73ggug.com)에서 건물 검색을 한 번 해 보고, 안 되면 Supabase
   대시보드에서 프로젝트 상태(일시 정지·사용 한도)를 보세요.
 - **저장소 변수 문제(401/403)** — `SANGGA_SUPABASE_URL` / `SANGGA_SUPABASE_ANON_KEY` 가
   잘못 들어갔거나 anon 권한이 바뀌었습니다. 내 PC 에서 위 명령이 되는데 러너에서만

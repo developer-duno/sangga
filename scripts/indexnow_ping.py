@@ -17,7 +17,7 @@ IndexNow(https://www.indexnow.org/documentation)는 "이 주소가 새로 생겼
 
     python scripts/indexnow_ping.py                                  # 첫 화면 알림
     python scripts/indexnow_ping.py --dry-run                        # 보낼 본문만 출력(네트워크 0)
-    python scripts/indexnow_ping.py https://sangga-one.vercel.app/?sgg=11680   # 주소 여러 개
+    python scripts/indexnow_ping.py https://xn--o39a90bi5t73ggug.com/?sgg=11680   # 주소 여러 개
     python scripts/indexnow_ping.py --from-sitemap public/sitemap-buildings-1.xml   # 사이트맵의 <loc> 전부
 
 종료 코드: 0 = 덩어리 전부 200/202 · 1 = 그 밖의 응답 · 2 = 연결 실패(하나라도).
@@ -35,7 +35,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-SITE = "https://sangga-one.vercel.app/"
+SITE = "https://xn--o39a90bi5t73ggug.com/"
 MAX_PER_POST = 10000  # 규격: POST 한 번에 urlList 1만 개까지
 SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 # 이 응답이 나오면 나머지 덩어리를 보내지 않는다(같은 오류 반복 방지)
@@ -45,7 +45,7 @@ CODE_MEANING = {
     403: "열쇠 불일치(배포가 아직이거나 파일 내용이 다름)", 422: "주소가 이 호스트가 아님",
     429: "너무 잦음", -1: "연결 실패",
 }
-HOST = "sangga-one.vercel.app"
+HOST = "xn--o39a90bi5t73ggug.com"
 ENDPOINT = "https://api.indexnow.org/indexnow"
 # 열쇠 = public/<key>.txt 파일 이름과 내용 — tests/test_indexnow.py 가 셋이 같은지 지킨다.
 KEY = "12c00fba9aca9a86435817c17a3c8b89"

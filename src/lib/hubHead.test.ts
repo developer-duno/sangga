@@ -124,7 +124,7 @@ describe('hubPlace · 이름 · 한 줄 · 차례', () => {
     for (const e of hubEntries(data())) {
       expect(`${SITE_ORIGIN}${e.href}`).toBe(`${SITE_ORIGIN}/?sgg=${e.bldId.slice(0, 5)}&bld=${e.bldId}`);
     }
-    expect(hubCanonical(SGG)).toBe('https://sangga-one.vercel.app/?sgg=11680');
+    expect(hubCanonical(SGG)).toBe('https://xn--o39a90bi5t73ggug.com/?sgg=11680');
   });
 });
 
@@ -196,8 +196,8 @@ describe('renderHubHtml — 실제 index.html', () => {
     expect(meta('meta[name="twitter:description"]')).toBe(intro);
     expect(meta('meta[property="og:title"]')).toBe(title);
     expect(meta('meta[name="twitter:title"]')).toBe(title);
-    expect(meta('meta[property="og:url"]')).toBe('https://sangga-one.vercel.app/?sgg=11680');
-    expect(page.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe('https://sangga-one.vercel.app/?sgg=11680');
+    expect(meta('meta[property="og:url"]')).toBe('https://xn--o39a90bi5t73ggug.com/?sgg=11680');
+    expect(page.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe('https://xn--o39a90bi5t73ggug.com/?sgg=11680');
   });
 
   it('대전 중구는 서울 중구와 다른 제목', () => {
@@ -232,7 +232,7 @@ describe('renderHubHtml — 실제 index.html', () => {
     const blocks = [...page.querySelectorAll('script[type="application/ld+json"]')].map((s) => JSON.parse(s.textContent ?? ''));
     const main = blocks[0];
     expect(main.name).toBe(page.title);
-    expect(main.url).toBe('https://sangga-one.vercel.app/?sgg=11680');
+    expect(main.url).toBe('https://xn--o39a90bi5t73ggug.com/?sgg=11680');
     expect(main.description).toBe(page.querySelector('p.seo-intro')?.textContent);
     // 2u 세션 549 — 옛 판은 첫 화면의 WebApplication(applicationCategory·operatingSystem)을 이름만 바꿔 썼다.
     expect(main).toEqual({
@@ -254,7 +254,7 @@ describe('renderHubHtml — 실제 index.html', () => {
       '@type': 'BreadcrumbList',
       itemListElement: [
         { '@type': 'ListItem', position: 1, name: SITE_NAME, item: `${SITE_ORIGIN}/` },
-        { '@type': 'ListItem', position: 2, name: '서울 강남구', item: 'https://sangga-one.vercel.app/?sgg=11680' },
+        { '@type': 'ListItem', position: 2, name: '서울 강남구', item: 'https://xn--o39a90bi5t73ggug.com/?sgg=11680' },
       ],
     });
   });

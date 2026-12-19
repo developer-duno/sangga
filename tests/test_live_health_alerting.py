@@ -207,7 +207,7 @@ class TestTheHubScript:
 
     def test_it_gives_the_check_command_and_the_close_condition(self, chk):
         body = read(HUB_BODY)
-        assert '"https://sangga-one.vercel.app/?sgg=' + chk.HUB_CHECK_SGG + '"' in body
+        assert '"https://xn--o39a90bi5t73ggug.com/?sgg=' + chk.HUB_CHECK_SGG + '"' in body
         assert "<h1 class=\"seo-title\">[^<]*" in body
         section = body[body.index("## 이 이슈를 닫아도 될 때"):]
         assert "「" + chk.HUB_H1_SUFFIX + "」로 끝날 때" in section
@@ -348,7 +348,7 @@ class TestTheBrokenScriptDoesNotTellYouToClose:
     def test_it_tells_you_what_to_do_by_hand(self):
         """주소를 직접 열기 → 하얗면 '사이트 다운' 대본 → 내 PC 에서 감시가 못 본 것을 대신 본다."""
         body = read(BROKEN_BODY)
-        assert "https://sangga-one.vercel.app" in body
+        assert "https://xn--o39a90bi5t73ggug.com" in body
         assert ".github/live-health-failure-issue.md" in body
         assert "Promote to Production" in body
         assert "```powershell" in body

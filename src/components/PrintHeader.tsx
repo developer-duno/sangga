@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { printStamp } from '../lib/printStamp';
+import { SITE_NAME, printableUrl } from '../lib/seo';
 import { BROKER_OFFICE_FIELDS, hasBrokerOffice, type BrokerOffice } from '../lib/brokerOfficeStore';
 
 /**
@@ -14,6 +15,7 @@ import { BROKER_OFFICE_FIELDS, hasBrokerOffice, type BrokerOffice } from '../lib
  *
  * ⓘ 주소를 QR 이 아니라 **글자 그대로** 적는다. QR 은 꾸러미가 하나 더 붙는데, 이 주소는
  *   손으로 옮겨 적을 만한 길이라(물음표 방식이라 폴더가 안 늘어난다) 지금은 글자로 충분하다.
+ * ⓘ 우리 정식 주소면 호스트를 한글(그상가얼마.com)로 적는다 — 브라우저가 주는 `xn--…` 는 옮겨 적을 수 없다(`printableUrl`).
  * ⓘ 건물 이름·주소가 아래 `.stack__head` 와 겹친다. 종이에서 그 겹침은 결함이 아니라
  *   **문서의 머리글**이다 — 지도가 사이에 끼어 있어 첫 줄에 이름이 없으면 무슨 서류인지
  *   모른 채 지도부터 보게 된다.
@@ -23,7 +25,7 @@ type Props = {
   name: string | null;
   /** 도로명주소. 없는 건물이 실재하므로 null 을 받는다. */
   address: string | null;
-  /** 이 화면의 온전한 주소 — `ShareButton` 이 복사해 주는 것과 같은 값이다. */
+  /** 이 화면의 온전한 주소 — `ShareButton` 이 복사해 주는 것과 같은 값이다(종이에는 `printableUrl` 로 적는다). */
   url: string;
   /**
    * 중개사가 적어 둔 내 사무소 정보(결정 0036 결정 3 · 물결 1-C2) — 머리 오른쪽 상자.
@@ -60,9 +62,9 @@ export function PrintHeader({ name, address, url, office = null }: Props) {
         <p className="printmeta__title">{name || '(이름 없는 건물)'}</p>
         <p className="printmeta__addr">{address || '주소 없음'}</p>
         <p className="printmeta__foot">
-          <span className="printmeta__app">상가 층별 스택뷰</span>
+          <span className="printmeta__app">{SITE_NAME}</span>
           <span className="printmeta__when">{stamp} 뽑음</span>
-          <span className="printmeta__url">{url}</span>
+          <span className="printmeta__url">{printableUrl(url)}</span>
         </p>
       </div>
       {office && hasBrokerOffice(office) && <OfficeBox office={office} />}

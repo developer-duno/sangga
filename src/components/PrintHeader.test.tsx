@@ -8,7 +8,7 @@ import { PrintHeader } from './PrintHeader';
  * 여기서 지키는 것은 셋이다:
  *   ① 이 종이가 **무슨 건물인지**(이름·주소) — 없는 건물이 실재하므로 빈칸을 안 만든다
  *   ② **언제 뽑았는지** — 화면을 열어 두고 한참 뒤에 인쇄하는 것이 오히려 흔하다
- *   ③ **원본이 어디인지**(주소) — 링크 복사 버튼과 **같은 값**이어야 한다
+ *   ③ **원본이 어디인지**(주소) — 링크 복사 버튼과 **같은 곳**이어야 한다(호스트만 사람이 읽는 한글로)
  *
  * ⚠️ 화면에서 안 보인다는 것은 CSS 라 여기서 못 본다(jsdom 은 우리 스타일시트를 안 읽는다).
  *    그건 E2E 가 인쇄 매체를 흉내 내 확인한다.
@@ -26,7 +26,8 @@ afterEach(() => {
   cleanup();
 });
 
-const URL_ = 'https://sangga-one.vercel.app/?sgg=11680&bld=1168010100106350002_1024112';
+const URL_ = 'https://xn--o39a90bi5t73ggug.com/?sgg=11680&bld=1168010100106350002_1024112';
+const PRINTED = 'https://그상가얼마.com/?sgg=11680&bld=1168010100106350002_1024112';
 
 describe('PrintHeader — 종이 머리글', () => {
   it('건물 이름·주소·원본 주소를 적는다', () => {
@@ -37,7 +38,9 @@ describe('PrintHeader — 종이 머리글', () => {
     expect(container.querySelector('.printmeta__addr')?.textContent).toBe(
       '서울특별시 강남구 테헤란로7길 22',
     );
-    expect(container.querySelector('.printmeta__url')?.textContent).toBe(URL_);
+    expect(container.querySelector('.printmeta__url')?.textContent).toBe(PRINTED);
+    // 같은 곳인가 — 한글 주소를 브라우저가 읽으면 원래 주소가 된다.
+    expect(new URL(PRINTED).href).toBe(URL_);
   });
 
   it('이름·주소가 없는 건물이면 빈칸 대신 그렇다고 적는다', () => {
@@ -72,7 +75,7 @@ describe('PrintHeader — 종이 머리글', () => {
 
   it('서비스 이름을 함께 적는다 — 종이만 받은 사람이 출처를 알 수 있게', () => {
     const { container } = render(<PrintHeader name="가" address="나" url={URL_} />);
-    expect(container.querySelector('.printmeta__app')?.textContent).toBe('상가 층별 스택뷰');
+    expect(container.querySelector('.printmeta__app')?.textContent).toBe('그상가얼마');
   });
 });
 

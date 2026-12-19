@@ -31,7 +31,7 @@ if SCRIPTS_DIR not in sys.path:
 import build_sitemap as bs  # noqa: E402
 
 NS = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
-SITE = "https://sangga-one.vercel.app/"
+SITE = "https://xn--o39a90bi5t73ggug.com/"
 
 
 def fake_rows(n):

@@ -86,7 +86,7 @@ TARGET_WHERE = (
 ROOT = os.path.dirname(SCRIPTS_DIR)
 PUBLIC_DIR = os.path.join(ROOT, "public")
 
-SITE = "https://sangga-one.vercel.app/"
+SITE = "https://xn--o39a90bi5t73ggug.com/"
 CHUNK_SIZE = 50000  # 구글 사이트맵 파일당 상한
 HOME_FILE = "sitemap-home.xml"
 HUBS_FILE = "sitemap-hubs.xml"

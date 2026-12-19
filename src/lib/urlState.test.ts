@@ -106,13 +106,13 @@ describe('읽기와 쓰기가 짝이 맞는다 (왕복)', () => {
 describe('buildShareUrl — 남에게 보낼 주소', () => {
   it('온전한 주소를 만든다', () => {
     expect(
-      buildShareUrl('https://sangga-one.vercel.app', '/', { sigungu: SGG, bldId: BLD }),
-    ).toBe(`https://sangga-one.vercel.app/?sgg=${SGG}&bld=${BLD}`);
+      buildShareUrl('https://xn--o39a90bi5t73ggug.com', '/', { sigungu: SGG, bldId: BLD }),
+    ).toBe(`https://xn--o39a90bi5t73ggug.com/?sgg=${SGG}&bld=${BLD}`);
   });
 
   it('담을 게 없으면 첫 화면 주소가 된다', () => {
-    expect(buildShareUrl('https://sangga-one.vercel.app', '/', { sigungu: null, bldId: null })).toBe(
-      'https://sangga-one.vercel.app/',
+    expect(buildShareUrl('https://xn--o39a90bi5t73ggug.com', '/', { sigungu: null, bldId: null })).toBe(
+      'https://xn--o39a90bi5t73ggug.com/',
     );
   });
 });

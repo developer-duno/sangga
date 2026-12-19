@@ -3,7 +3,7 @@
 > 상업용 부동산을 층별·업종별로 공간분석하는 플랫폼. 필지(PNU)→건물→호실 3층 구조.
 > 프론트 = React 19 + Vite(SPA 1화면), 백엔드 = Supabase(PostgREST+RPC) 단독(서버 코드 없음),
 > 수집 = 로컬 파이썬(표준 라이브러리 + requests/dotenv, pandas·numpy 없음).
-> 배포 = Vercel(`https://sangga-one.vercel.app`, GitHub 연결 — main push 가 곧 배포).
+> 배포 = Vercel(`https://xn--o39a90bi5t73ggug.com` = 그상가얼마.com, GitHub 연결 — main push 가 곧 배포).
 > 실측 갱신: 2026-10-09 (결정 0033 개업·폐업 · 0035 분기 표지 · 0036 역할 단추 반영 — 파일 수는 그날 `ls` 실측. 시험 개수는 여기 적지 않는다 — 정본은 루트 `CLAUDE.md` 「명령」)
 
 ## 디렉토리 트리
@@ -205,7 +205,7 @@ docs/                    # 상세계획·알려진한계(조사 전 필독)·데
 - 테스트: `pnpm test`(vitest) / `python -m pytest tests/ -q` / `E2E_PORT=5273 pnpm test:e2e`(시험 × 2벌)
   — 개수는 루트 `CLAUDE.md` 「명령」이 정본(여기 적으면 낡는다 — 2026-10-09 이 줄이 vitest 891·pytest 4,116 으로 한 달 낡아 있었다)
 - 린트: `pnpm exec oxlint` / `python -m ruff check scripts/ tests/`
-- 배포: `main` push → Vercel 자동 배포(`https://sangga-one.vercel.app`). `main` 은 잠겨 있어
+- 배포: `main` push → Vercel 자동 배포(`https://xn--o39a90bi5t73ggug.com`). `main` 은 잠겨 있어
   가지→PR→검사(`test`·`web`) 통과→머지 순서로만 들어간다(결정 0018).
 
 ---

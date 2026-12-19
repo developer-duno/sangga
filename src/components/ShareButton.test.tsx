@@ -10,8 +10,8 @@ import { ShareButton } from './ShareButton';
  * — 의견함에서 이미 정한 원칙과 같다(못 보냈으면 못 보냈다고 한다, 결정 0016).
  */
 
-const URL_A = 'https://sangga-one.vercel.app/?sgg=11680&bld=1168010100107110006_1024110';
-const URL_B = 'https://sangga-one.vercel.app/?sgg=11680&bld=1168010100106600028_1024113';
+const URL_A = 'https://xn--o39a90bi5t73ggug.com/?sgg=11680&bld=1168010100107110006_1024110';
+const URL_B = 'https://xn--o39a90bi5t73ggug.com/?sgg=11680&bld=1168010100106600028_1024113';
 
 /** navigator.clipboard 를 통째로 갈아 끼운다. null 이면 "그런 기능이 없는 환경". */
 function setClipboard(writeText: ((text: string) => Promise<void>) | null) {

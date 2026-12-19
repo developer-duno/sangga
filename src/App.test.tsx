@@ -983,24 +983,24 @@ describe('App — 탭 제목', () => {
     });
 
     // 서버 조각(결정 0037)이 첫 HTML 에 넣어 둔 제목인 척.
-    document.title = '테스트빌딩 — 강남구 테헤란로 1 | 상가 층별 스택뷰';
+    document.title = '테스트빌딩 — 강남구 테헤란로 1 | 그상가얼마';
     openWith(`?sgg=11680&bld=${hit().bld_id}`);
     render(<App />);
     await screen.findByText('링크에 담긴 건물을 불러오는 중입니다…');
-    expect(document.title).toBe('테스트빌딩 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+    expect(document.title).toBe('테스트빌딩 — 강남구 테헤란로 1 | 그상가얼마');
 
     release!({ data: [floorRow()], error: null });
     await screen.findByRole('heading', { name: '테스트빌딩' });
     // 되살린 뒤의 제목은 서버와 같은 꼴(도로명에서 시·도를 뗀 것).
-    expect(document.title).toBe('테스트빌딩 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+    expect(document.title).toBe('테스트빌딩 — 강남구 테헤란로 1 | 그상가얼마');
   });
 
-  it('건물을 고르면 "<이름> — <구 도로명> | 상가 층별 스택뷰", 선택을 풀면 구 허브 제목 · 구도 풀면 첫 화면 제목', async () => {
+  it('건물을 고르면 "<이름> — <구 도로명> | 그상가얼마", 선택을 풀면 구 허브 제목 · 구도 풀면 첫 화면 제목', async () => {
     const { HOME_TITLE } = await import('./lib/seo');
     const { hubPlace, hubTitle } = await import('./lib/hubHead');
     // 구 허브 첫 HTML(결정 0043)과 같은 함수로 — 글을 따로 만들지 않는다.
     const HUB_TITLE = hubTitle(hubPlace({ sido_code: '11', sigungu_nm: '강남구' }) as string);
-    expect(HUB_TITLE).toBe('서울 강남구 상가 건물 층별 보기 — 상가 층별 스택뷰');
+    expect(HUB_TITLE).toBe('서울 강남구 상가 건물 층별 보기 — 그상가얼마');
     openWith('');
     render(<App />);
     expect(document.title).toBe(HOME_TITLE);
@@ -1013,7 +1013,7 @@ describe('App — 탭 제목', () => {
     fireEvent.click(await screen.findByRole('button', { name: /테스트빌딩/ }));
     await screen.findByRole('heading', { name: '테스트빌딩' });
     // 양성 대조 — 건물을 고르면 허브 제목이 아니라 건물 제목.
-    expect(document.title).toBe('테스트빌딩 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+    expect(document.title).toBe('테스트빌딩 — 강남구 테헤란로 1 | 그상가얼마');
 
     // 새 검색을 걸면 선택이 풀린다 — 구는 그대로라 구 허브 제목으로 돌아온다.
     fireEvent.change(input, { target: { value: '역삼' } });
@@ -1037,7 +1037,7 @@ describe('App — 탭 제목', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(document.title).toBe('서버가 넣은 허브 제목');
     release!({ data: [gu()], error: null });
-    await waitFor(() => expect(document.title).toBe('서울 강남구 상가 건물 층별 보기 — 상가 층별 스택뷰'));
+    await waitFor(() => expect(document.title).toBe('서울 강남구 상가 건물 층별 보기 — 그상가얼마'));
   });
 });
 
@@ -1069,7 +1069,7 @@ describe('App — 검색 색인 보강 (결정 0042)', () => {
     openWith('');
     render(<App />);
     await screen.findByRole('button', { name: '서울' });
-    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['상가 층별 스택뷰']);
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['그상가얼마']);
     const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/?sgg="]')];
     expect(links.map((a) => a.getAttribute('href')).sort()).toEqual(['/?sgg=11680', '/?sgg=30170']);
     await pickGu('서울', '강남구');
@@ -1080,11 +1080,11 @@ describe('App — 검색 색인 보강 (결정 0042)', () => {
     twoDongs();
     openWith(`?sgg=11680&bld=${SELF}`);
     render(<App />);
-    await waitFor(() => expect(document.title).toBe('테스트빌딩 A동 — 강남구 테헤란로 1 | 상가 층별 스택뷰'));
+    await waitFor(() => expect(document.title).toBe('테스트빌딩 A동 — 강남구 테헤란로 1 | 그상가얼마'));
     // 렌더 h1 도 같은 동 구분(보완 F3 — 첫 HTML h1 과 같은 글) · 정확히 1개.
     await screen.findByRole('heading', { level: 1, name: '테스트빌딩 A동' });
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-    expect(document.querySelector('p.app__title')!.textContent).toBe('상가 층별 스택뷰');
+    expect(document.querySelector('p.app__title')!.textContent).toBe('그상가얼마');
 
     const nav = await waitFor(() => {
       const n = document.querySelector('nav.stack__links');
@@ -1103,7 +1103,7 @@ describe('App — 검색 색인 보강 (결정 0042)', () => {
     const go = nav.querySelector<HTMLAnchorElement>(`a[href$="${OTHER}"]`)!;
     expect(fireEvent.click(go)).toBe(false); // preventDefault
     await waitFor(() => expect(currentSearch()).toContain(`bld=${OTHER}`));
-    await waitFor(() => expect(document.title).toBe('테스트빌딩 B동 — 강남구 테헤란로 1 | 상가 층별 스택뷰'));
+    await waitFor(() => expect(document.title).toBe('테스트빌딩 B동 — 강남구 테헤란로 1 | 그상가얼마'));
     expect(rpc.mock.calls.filter((c) => c[0] === 'list_parcel_buildings')).toHaveLength(1);
   });
 
@@ -1174,7 +1174,7 @@ describe('App — 검색 색인 보강 (결정 0042)', () => {
       openWith(`?sgg=11680&bld=${SELF}`);
       render(<App />);
       await screen.findByRole('link', { name: '강남구 다른 건물 찾기' });
-      expect(document.title).toBe('테스트빌딩 — 강남구 테헤란로 1 | 상가 층별 스택뷰');
+      expect(document.title).toBe('테스트빌딩 — 강남구 테헤란로 1 | 그상가얼마');
       expect(document.querySelector('nav.stack__links')!.textContent).not.toContain('같은 땅 다른 동');
     } finally {
       console.error = err;
@@ -1700,7 +1700,7 @@ describe('App — 입구 접기 (S1)', () => {
     // 지도는 접힌 동안 그리지 않는다(종이에도 안 나온다 — 👤 10-15).
     expect(document.querySelector('section.dmap')).toBeNull();
     // 사이트 이름은 그대로 있다(크기만 CSS 가 줄인다) — 단 건물을 연 동안은 h1 이 아니라 p(결정 0042 H1 · h1 = 건물 이름 하나).
-    expect(document.querySelector('p.app__title')!.textContent).toBe('상가 층별 스택뷰');
+    expect(document.querySelector('p.app__title')!.textContent).toBe('그상가얼마');
     expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['테스트빌딩']);
   });
 

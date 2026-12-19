@@ -33,8 +33,8 @@ SITEMAP = ROOT / "public" / "sitemap.xml"
 OG_IMAGE = ROOT / "public" / "og-image.png"
 SEO_TS = ROOT / "src" / "lib" / "seo.ts"
 
-CANONICAL = "https://sangga-one.vercel.app/"
-TITLE = "상가 층별 스택뷰 — 서울·대전 상가 건물 층별 공공데이터"
+CANONICAL = "https://xn--o39a90bi5t73ggug.com/"
+TITLE = "그상가얼마 — 서울·대전 상가 건물 층별 공공데이터"
 DESCRIPTION = (
     "서울·대전 상가 건물을 찾으면 층마다 용도·면적·점포를 쌓아 보여 주고, "
     # 결정 0041(2026-10-18) — 「참고 시세」를 내리고 공표값 나열로 바꿨다(밴드·성적표를 화면에서 내림).
@@ -187,6 +187,7 @@ def test_index_title_and_description_exact():
     assert items["og:url"] == CANONICAL
     assert items["og:image"] == CANONICAL + "og-image.png"
     assert items["og:title"] == items["twitter:title"] == TITLE
+    assert items["og:image:alt"].startswith(TITLE.split(" — ")[0] + " — ")
     assert items["og:description"] == items["twitter:description"] == DESCRIPTION
     assert items["twitter:image"] == items["og:image"]
     assert (items["og:image:width"], items["og:image:height"]) == ("1200", "630")
@@ -200,7 +201,7 @@ def test_index_json_ld_is_one_block_with_visible_facts_only():
     assert ld == {
         "@context": "https://schema.org",
         "@type": "WebApplication",
-        "name": "상가 층별 스택뷰",
+        "name": "그상가얼마",
         "url": CANONICAL,
         "description": DESCRIPTION,
         "inLanguage": "ko",
@@ -365,7 +366,7 @@ def test_control_png_size_reads_ihdr():
 
 # ── 정적 소개문(👤 2026-10-09 초안 B) — JS 를 안 돌리는 봇이 읽는 본문 ────────────────────
 
-INTRO_FIRST = "상가 층별 스택뷰는 서울·대전의 상가 건물을 찾으면"
+INTRO_FIRST = "그상가얼마는 서울·대전의 상가 건물을 찾으면"
 INTRO_LAST = "로그인 없이 바로 쓸 수 있습니다."
 _ROOT_RE = re.compile(r'<div id="root">(.*?)</div>', re.S)
 _INTRO_RE = re.compile(r'<p class="seo-intro">(.*?)</p>', re.S)
@@ -452,7 +453,7 @@ def test_control_placeholders_0042_are_caught():
 def test_control_intro_missing_banned_and_outside_are_caught():
     gone = _fake('<p class="seo-intro">', '<p class="seo-intro-x">')
     assert any("개수 0" in p for p in intro_problems(gone))
-    banned = _fake('<p class="seo-intro">상가 층별 스택뷰는', '<p class="seo-intro">상가 층별 스택뷰는 감정가 ')
+    banned = _fake('<p class="seo-intro">그상가얼마는', '<p class="seo-intro">그상가얼마는 감정가 ')
     assert any("금지어" in p for p in intro_problems(banned))
     outside = _fake("</body>", '<p class="seo-intro">x</p></body>')
     assert any("밖에도" in p for p in intro_problems(outside))
