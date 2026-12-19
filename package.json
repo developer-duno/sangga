@@ -31,7 +31,7 @@
     "kakao.maps.d.ts": "^0.1.40",
     "oxlint": "^1.75.0",
     "typescript": "~6.0.2",
-    "vite": "^8.2.4",
+    "vite": "^8.2.6",
     "vitest": "^4.1.12"
   },
   "pnpm": {
