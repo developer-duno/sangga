@@ -1,9 +1,10 @@
-# 검색·AI 검색·사용자 요청형·학습용 봇 전부 허용 — 2026-10-09 사장님 결정
-# 막을 것은 robots 가 아니라 DB 권한으로(post_load.py --check)
+# SEO & GEO Optimized robots.txt
+# 포털 검색엔진(Google, Naver Yeti, Bing, Daum) 및 AI 검색 인용 봇(OAI-SearchBot, Perplexity 등) 허용
+User-agent: ClaudeBot
+Disallow: /
+
 User-agent: *
 Allow: /
+Disallow: /api/
 
 Sitemap: https://xn--o39a90bi5t73ggug.com/sitemap.xml
-
-# 다음(Daum) 웹마스터도구 소유 확인 줄(공개값 · 2026-12-20)
-#DaumWebMasterTool:312550b696b669fe640fb36f40a4225a6c271c3fea8596453cba73ad8723b061:ubzIveTGtsxhBV8rQHuYmA==
