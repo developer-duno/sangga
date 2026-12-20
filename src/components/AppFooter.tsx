@@ -89,7 +89,7 @@ export function AppFooter({ feedbackContext, lead = null, phoneOrder = false }: 
             {/* ⚠️ 새 창으로 열되 `rel` 을 함께 준다 — 넘기기 링크와 같은 규칙. */}
             <a
               className="family__a"
-              href="https://2u.pe.kr"
+              href="https://xn--2i0b17tjtjo6d.com"
               rel="noopener noreferrer"
               target="_blank"
             >
@@ -99,7 +99,7 @@ export function AppFooter({ feedbackContext, lead = null, phoneOrder = false }: 
           <li>
             <a
               className="family__a"
-              href="https://mibunyang-peach.vercel.app"
+              href="https://www.xn--hg3bi2ac4o1ig57cnoa.com"
               rel="noopener noreferrer"
               target="_blank"
             >
