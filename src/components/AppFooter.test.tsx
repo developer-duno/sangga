@@ -24,8 +24,8 @@ const { AppFooter } = await import('./AppFooter');
 afterEach(cleanup);
 
 const FAMILY = [
-  { label: '그집얼마(아파트 매물·시세)', href: 'https://2u.pe.kr' },
-  { label: '미분양 아파트 비교', href: 'https://mibunyang-peach.vercel.app' },
+  { label: '그집얼마(아파트 매물·시세)', href: 'https://xn--2i0b17tjtjo6d.com' },
+  { label: '미분양 아파트 비교', href: 'https://www.xn--hg3bi2ac4o1ig57cnoa.com' },
 ];
 
 describe('AppFooter — 함께 보면 좋은 사이트', () => {
