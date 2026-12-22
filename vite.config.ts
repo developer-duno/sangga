@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+import { stampDeploymentId } from './src/lib/buildingHead.ts'
 import { homeHubsFromFiles, renderHomeHubLinks } from './src/lib/hubHead.ts'
 
 // 허브 재료 폴더 — `scripts/build_sitemap.py` 가 굽고 커밋한다(결정 0043).
@@ -25,9 +26,17 @@ export function homeHubLinksPlugin(dir: string = HUB_DIR): Plugin {
   }
 }
 
+/** 첫 화면 HTML 에 배포 번호 한 줄(결정 0047 보완) — Vercel 빌드에서만 변수가 있고, 없으면(로컬·CI) HTML 은 그대로다. */
+function deploymentIdPlugin(): Plugin {
+  return {
+    name: 'deployment-id',
+    transformIndexHtml: (html) => stampDeploymentId(html, process.env.VERCEL_DEPLOYMENT_ID),
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), homeHubLinksPlugin()],
+  plugins: [react(), homeHubLinksPlugin(), deploymentIdPlugin()],
   // 프론트 테스트. 예전에는 러너 자체가 없어서 화면 로직 버그가 CI를 그대로 통과했다
   // (지하만 있는 건물의 층 표기가 "지하 5층 ~ -1층"으로 나온 것 등, 2026-08-08 적대검증).
   test: {

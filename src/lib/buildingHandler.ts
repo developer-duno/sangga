@@ -3,7 +3,7 @@
 
   흐름: `/?sgg=&bld=` → 레포 루트 `middleware.ts`(Routing Middleware · bld 가 건물 번호 꼴일 때만 ·
         `/api/building?sgg=<bld 앞 5자리>&bld=<bld>`) → 여기. 직접 불러도 똑같이 동작한다(bld 는 요청 주소의 query 에서 읽는다).
-    ① 같은 배포의 `/index.html`(빌드 산출물) ② Supabase REST `api.v_floor_stack` 의 그 건물 행
+    ① 정식 주소(허용 호스트로 왔으면 그 호스트)의 `/index.html`(빌드 산출물) ② Supabase REST `api.v_floor_stack` 의 그 건물 행
        — 둘은 서로 기다릴 이유가 없어 함께 보낸다(각 3초 제한)
     ②' 행의 `bld_cnt_in_pnu > 1`(같은 땅 여러 동)이고 이름이 있으면 `api.list_parcel_buildings` 를 한 번 더(3초 ·
        실패해도 동 구분 없이 ③ 으로 — 결정 0042)
@@ -23,10 +23,14 @@
      정식 주소 고정 + cookie 0(`homeSource` · 적대 검사 🔴 2026-10-09).
   ⓘ 첫 화면 HTML 은 **정식 주소로 온 cookie 없는 요청끼리만** 함수 인스턴스 기억에 60초 두고 나눠 쓴다(`HomeMemo` ·
      결정 0047 — 요청마다 다시 받으면 요청 수가 거의 두 배로 센다). 그 밖의 요청은 매번 받고, 기억에 넣지도 꺼내지도 않는다.
+  ⛔ 받은 HTML 이 **이 함수와 같은 배포 것이라는 보장은 없다** — 주소로 받으므로 배포가 바뀌는 순간엔 옛 배포의 것이 올 수 있고,
+     옛 HTML 로 만든 장은 CDN 에 하루(+일주일 SWR) 남아 없는 `/assets/` 파일을 가리킨다. 그래서 빌드가 심은 배포 번호
+     (`stampDeploymentId`)를 `VERCEL_DEPLOYMENT_ID` 와 견준다: 같으면 기억한다 · **다르면 기억하지 않고 어느 갈래든 no-store**
+     (상태 코드는 그대로) · 한쪽이라도 없으면 기억하지 않고 캐시 머리는 갈래대로.
   ⛔ 의존(fetch·env)은 주입받는다 — 시험은 가짜 fetch 로 외부 호출 0.
   ⛔ import 는 `.js` 확장자 — 함수 런타임(Node ESM)은 확장자 없는 상대 import 를 못 찾는다(tsconfig.api.json nodenext 가 잡는다).
 */
-import { isBldId, renderBuildingHtml, withNoindex, type BuildingRow, type ParcelSibling } from './buildingHead.js';
+import { isBldId, readDeploymentId, renderBuildingHtml, withNoindex, type BuildingRow, type ParcelSibling } from './buildingHead.js';
 
 /** 첫 화면 HTML 의 짧은 기억 한 칸 — `at` 은 받기를 **시작한** 시각(ms). 상자는 `api/*.ts` 가 모듈 최상위에 하나씩 든다. */
 export type HomeMemo = { saved: { html: string; at: number } | null };
@@ -51,7 +55,7 @@ export const CACHE_PARTIAL = 'public, s-maxage=600';
 export const CACHE_NONE = 'no-store';
 export const RETRY_AFTER_S = '120';
 export const FETCH_TIMEOUT_MS = 3000;
-/** 첫 화면 HTML 을 기억해 두는 시간 — 배포가 바뀐 직후 옛 HTML 이 남을 수 있는 시간이기도 해서 길게 잡지 않는다. */
+/** 첫 화면 HTML 을 기억해 두는 시간 — 함수 기억에만 걸린다(그 HTML 로 만들어 나간 장은 CDN 에 하루 이상 남는다 · `CACHE_BUILDING`). */
 export const HOME_MEMO_MS = 60_000;
 
 const SELECT = 'bld_id,pnu,floor_no,floor_label,segment_cnt,main_use,uses,bld_nm,road_addr,bld_cnt_in_pnu';
@@ -92,18 +96,21 @@ export function homeSource(request: Request, env: HandlerDeps['env']): { origin:
   return allowed.has(host) ? { origin: `https://${host}`, trusted: true } : { origin: `https://${SITE_HOST}`, trusted: false };
 }
 
+/** 받은 첫 화면 — `otherDeploy` 면 다른 배포의 HTML 이라 이걸로 만든 응답은 굳히면 안 된다. */
+export type HomePage = { html: string; otherDeploy: boolean };
+
 /**
- * 첫 화면 HTML(같은 배포의 `/index.html` · 허용 호스트에서만 cookie · 3초) — 못 받으면 null. 구 허브(`hubHandler.ts`)도 쓴다.
+ * 첫 화면 HTML(`homeSource` 가 고른 주소의 `/index.html` · 허용 호스트에서만 cookie · 3초) — 못 받으면 null. 구 허브(`hubHandler.ts`)도 쓴다.
  *
  * 기억(`deps.homeMemo`)은 **정식 주소로 온 cookie 없는 요청**에서만 넣고 꺼낸다 — 미리보기·옛 주소·남의 호스트·cookie 가
- * 붙은 요청이 받은 HTML 이 다른 손님에게 섞이지 않게. 200 이고 빈 글이 아닐 때만 넣는다(실패는 다음 요청이 다시 받는다).
+ * 붙은 요청이 받은 HTML 이 다른 손님에게 섞이지 않게. 200 이고 배포 번호가 이 함수와 같을 때만 넣는다(실패는 다음 요청이 다시 받는다).
  */
-export async function fetchHome(request: Request, deps: HandlerDeps): Promise<string | null> {
+export async function fetchHome(request: Request, deps: HandlerDeps): Promise<HomePage | null> {
   const { origin, trusted } = homeSource(request, deps.env);
   const cookie = trusted ? request.headers.get('cookie') : null;
   const memo = trusted && origin === `https://${SITE_HOST}` && !cookie ? deps.homeMemo : undefined;
   const at = (deps.now ?? Date.now)();
-  if (memo?.saved && at - memo.saved.at < HOME_MEMO_MS) return memo.saved.html;
+  if (memo?.saved && at - memo.saved.at < HOME_MEMO_MS) return { html: memo.saved.html, otherDeploy: false };
   try {
     const res = await deps.fetch(`${origin}/index.html`, {
       headers: cookie ? { cookie } : {},
@@ -111,8 +118,14 @@ export async function fetchHome(request: Request, deps: HandlerDeps): Promise<st
     });
     if (res.status !== 200) return null;
     const body = await res.text();
-    if (memo && body.trim() !== '') memo.saved = { html: body, at };
-    return body;
+    const own = deps.env.VERCEL_DEPLOYMENT_ID;
+    const got = readDeploymentId(body);
+    if (own && got && own !== got) {
+      console.error(`첫 화면 HTML 이 다른 배포 것입니다 — 받은 것 ${got} · 이 함수 ${own}(응답은 굳히지 않음)`);
+      return { html: body, otherDeploy: true };
+    }
+    if (memo && own && got) memo.saved = { html: body, at };
+    return { html: body, otherDeploy: false };
   } catch {
     return null;
   }
@@ -173,21 +186,25 @@ export async function handleBuilding(request: Request, deps: HandlerDeps): Promi
   const noEnv = wanted !== null && (!base || !key);
   if (noEnv) console.error('건물 첫 HTML: VITE_SUPABASE_URL·VITE_SUPABASE_ANON_KEY 가 함수 환경에 없습니다');
 
-  const [home, rows] = await Promise.all([
+  const [got, rows] = await Promise.all([
     fetchHome(request, deps),
     wanted && !noEnv ? fetchRows(wanted, base as string, key as string, deps) : Promise.resolve(null),
   ]);
 
-  if (home === null) {
+  if (got === null) {
     // ⓕ 첫 화면 HTML 조차 못 받으면 정적 파일로 보낸다 — 앱이 주소의 query 로 건물을 되살린다.
     return new Response(null, {
       status: 307,
       headers: { location: `/index.html${url.search}`, 'cache-control': CACHE_NONE },
     });
   }
-  if (!wanted) return html(home, 200, CACHE_HOME); // ⓐ
-  if (rows === null) return html(home, 503, CACHE_NONE, { 'retry-after': RETRY_AFTER_S }); // ⓑ
-  if (rows.length === 0) return html(withNoindex(home), 404, CACHE_NOT_FOUND); // ⓒ
+  const home = got.html;
+  // 다른 배포의 HTML 이면 어느 갈래든 굳히지 않는다.
+  const reply = (body: string, status: number, cache: string, extra?: Record<string, string>) =>
+    html(body, status, got.otherDeploy ? CACHE_NONE : cache, extra);
+  if (!wanted) return reply(home, 200, CACHE_HOME); // ⓐ
+  if (rows === null) return reply(home, 503, CACHE_NONE, { 'retry-after': RETRY_AFTER_S }); // ⓑ
+  if (rows.length === 0) return reply(withNoindex(home), 404, CACHE_NOT_FOUND); // ⓒ
   // 같은 땅에 동이 여럿이고 이름이 있을 때만 동 목록을 한 번 더(결정 0042 · 이름이 없으면 어차피 첫 화면이다).
   // ⓘ 건물 행 **뒤에** 부른다(동 수를 알아야 해서) — 같은 땅 여러 동이면 최대 3초 더 걸린다(0042 §3 기록 · 보완 F8).
   const head = rows[0];
@@ -199,9 +216,9 @@ export async function handleBuilding(request: Request, deps: HandlerDeps): Promi
   } catch (e) {
     // 첫 화면 HTML 의 모양이 바뀌어 치환 가드에 걸렸다 — 첫 화면을 주되 굳히지 않는다.
     console.error('건물 머리글 치환 실패', e);
-    return html(home, 200, CACHE_NONE);
+    return reply(home, 200, CACHE_NONE);
   }
-  if (page === null) return html(home, 200, CACHE_HOME); // ⓓ
+  if (page === null) return reply(home, 200, CACHE_HOME); // ⓓ
   // ⓔ — 동 목록이 필요했는데 실패했으면 짧게만 굳힌다(보완 F9).
-  return html(page, 200, wantSiblings && siblings === null ? CACHE_PARTIAL : CACHE_BUILDING);
+  return reply(page, 200, wantSiblings && siblings === null ? CACHE_PARTIAL : CACHE_BUILDING);
 }

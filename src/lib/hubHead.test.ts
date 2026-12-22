@@ -2,8 +2,8 @@ import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { SITE_NAME, SITE_ORIGIN, renderBuildingHtml, type BuildingRow, type ParcelSibling } from './buildingHead';
+import { describe, expect, it, vi } from 'vitest';
+import { SITE_NAME, SITE_ORIGIN, readDeploymentId, renderBuildingHtml, type BuildingRow, type ParcelSibling } from './buildingHead';
 import {
   hubBuildingName,
   hubCanonical,
@@ -528,5 +528,35 @@ describe('첫 화면 첫 HTML 의 구 허브 링크 — vite.config 의 home-hub
     expect(() => homeHubsFromFiles(['11680.json'], () => '{x')).toThrow();
     expect(() => homeHubsFromFiles(['11680.json'], () => JSON.stringify({ ...data(), buildings: [] }))).toThrow(/모양/);
     expect(() => homeHubsFromFiles(['30140.json'], () => good)).toThrow(/모양/);
+  });
+});
+
+describe('첫 화면 HTML 의 배포 번호(결정 0047 보완) — vite.config 의 deployment-id', () => {
+  /** 설정에 **등록된** 플러그인으로 — 변수는 부를 때 읽는다. */
+  function build(id: string | undefined): string {
+    const plugin = (viteConfig.plugins ?? []).flat().find((p) => !!p && typeof p === 'object' && 'name' in p && p.name === 'deployment-id');
+    expect(plugin, 'vite.config.ts 의 plugins 에 deployment-id 가 없다').toBeTruthy();
+    vi.stubEnv('VERCEL_DEPLOYMENT_ID', id);
+    try {
+      return ((plugin as ReturnType<typeof homeHubLinksPlugin>).transformIndexHtml as (html: string) => string)(HOME);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+  const LINE = /\r?\n[ \t]*<meta name="deployment-id" content="dpl_Ab-1_z" \/>/;
+
+  it('변수가 있으면 머리 끝에 한 줄만 는다 · 심은 번호를 그대로 읽는다 · 건물·허브 장에도 남는다', () => {
+    const built = build('dpl_Ab-1_z');
+    expect(count(built, 'deployment-id')).toBe(1);
+    expect(built.replace(LINE, '')).toBe(HOME);
+    expect(doc(built).head.querySelector('meta[name="deployment-id"]')?.getAttribute('content')).toBe('dpl_Ab-1_z');
+    expect(readDeploymentId(built)).toBe('dpl_Ab-1_z');
+    expect(readDeploymentId(renderHubHtml(built, data()))).toBe('dpl_Ab-1_z');
+  });
+
+  it('변수가 없거나 비었거나 꼴이 낯설면 HTML 은 글자까지 그대로 · 소스에는 흔적 0', () => {
+    for (const id of [undefined, '', ' ', '"><script>', 'a b']) expect(build(id), String(id)).toBe(HOME);
+    expect(HOME).not.toContain('deployment-id');
+    expect(readDeploymentId(HOME)).toBeNull();
   });
 });

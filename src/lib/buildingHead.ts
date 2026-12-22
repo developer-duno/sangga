@@ -139,12 +139,30 @@ export function isNonResidential(rows: BuildingRow[], name: string | null = null
   return false;
 }
 
-/** `</head>` 앞에 noindex 한 줄 — 앞 줄의 줄바꿈(LF·CRLF)과 들여쓰기를 따른다. */
-export function withNoindex(html: string): string {
+/** `</head>` 앞에 한 줄 — 앞 줄의 줄바꿈(LF·CRLF)과 들여쓰기를 따른다. */
+function withHeadLine(html: string, line: string): string {
   if (/(\r?\n)([ \t]*)<\/head>/.test(html)) {
-    return html.replace(/(\r?\n)([ \t]*)<\/head>/, (_m, nl: string, ind: string) => `${nl}${ind}  ${NOINDEX}${nl}${ind}</head>`);
+    return html.replace(/(\r?\n)([ \t]*)<\/head>/, (_m, nl: string, ind: string) => `${nl}${ind}  ${line}${nl}${ind}</head>`);
   }
-  return html.replace('</head>', () => `${NOINDEX}</head>`);
+  return html.replace('</head>', () => `${line}</head>`);
+}
+
+export function withNoindex(html: string): string {
+  return withHeadLine(html, NOINDEX);
+}
+
+/**
+ * 첫 화면 HTML 에 이 배포의 번호 한 줄을 심는다(결정 0047 보완 · 빌드 때 `vite.config.ts` 가 부른다) — 서버 조각이 받은 HTML 이
+ * 자기 배포 것인지 견준다(`buildingHandler.ts` 의 `fetchHome`). 번호가 없거나(로컬·CI) 꼴이 낯설면 아무것도 안 심는다.
+ * ⓘ 비밀이 아니다 — Vercel 이 주소(`?dpl=`)와 머리에 실어 브라우저로 주고받는 값이다(skew-protection 문서).
+ */
+export function stampDeploymentId(html: string, id: string | undefined): string {
+  return id && /^[\w-]+$/.test(id) ? withHeadLine(html, `<meta name="deployment-id" content="${id}" />`) : html;
+}
+
+/** `stampDeploymentId` 가 심은 번호 — 없으면 null. */
+export function readDeploymentId(html: string): string | null {
+  return /<meta name="deployment-id" content="([\w-]+)" \/>/.exec(html)?.[1] ?? null;
 }
 
 function clean(s: string | null | undefined): string | null {

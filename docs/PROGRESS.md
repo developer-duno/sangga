@@ -3368,3 +3368,4 @@ pytest **4,457 passed**(본 폴더) · vitest **960 passed** · tsc 0 · oxlint 
 ## 2026-12-22 (1) — 건물·구 화면이 첫 화면 HTML 을 매번 다시 받던 것 줄이기 (서버 조각 · 화면·DB 변경 0 · 2u 세션 570 · Opus)
 
 - **한 것**: `fetchHome`(`src/lib/buildingHandler.ts` · 구 허브도 같이 씀)이 정식 주소로 온 cookie 없는 요청에서 받은 `/index.html`(200 · 빈 글 아님)을 함수 인스턴스 기억에 60초 두고 다음 같은 조건 요청에 다시 쓴다 — 상자는 `api/building.ts`·`api/hub.ts` 가 하나씩 · cookie 붙은 요청·미리보기·옛 주소·남의 호스트·실패는 지금처럼 매번 받는다 · 응답의 상태·캐시 머리·HTML 은 그대로 · 구 허브 자료(`/hub/<sgg>.json`)는 기억하지 않음(결정 0047 「왜」의 처방 줄).
+- **보완(배포 번호 대조)**: 빌드(`vite.config.ts` `deployment-id`)가 첫 HTML 머리에 `<meta name="deployment-id">` 한 줄을 심고 `fetchHome` 이 함수의 `VERCEL_DEPLOYMENT_ID` 와 견준다 — 같으면 기억 · 다르면(배포가 바뀌는 순간) 기억하지 않고 건물·구 어느 갈래든 no-store + 오류 한 줄 · 한쪽이라도 없으면(로컬·CI·설정 꺼짐) 기억 없이 예전 그대로. 아끼는 돈은 작고(검사관 추정 22일치에 많아야 약 $0.7) 옛 HTML 이 CDN 에 하루 넘게 굳는 것을 막는 값이 더 크다.
