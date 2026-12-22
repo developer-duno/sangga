@@ -161,6 +161,9 @@ def robots_problems(text):
     for ln in lines:
         m = re.match(r"(?i)(user-agent|allow|disallow)\s*:\s*([^#]*)", ln)
         if not m:
+            # 파일 첫머리 BOM · 콜론 빠짐 · 오타 줄은 구글이 차단으로 읽을 수 있다 — 모르는 꼴이면 빨강
+            if ln and not ln.startswith("#") and not re.match(r"(?i)sitemap\s*:", ln):
+                problems.append(f"모르는 줄: {ln!r}")
             continue
         key, value = m.group(1).lower(), m.group(2).strip()
         if key == "user-agent":
@@ -344,6 +347,13 @@ def test_control_robots_disallow_and_wrong_sitemap_are_caught():
     # 네 봇 묶음의 빈 줄이 사라져 `*` 묶음과 붙어도, 한 봇이 빠져도 잡는다
     assert "막으면 안 되는 봇 막힘: *" in robots_problems(good.replace("Allow: /\n\nUser-agent: ClaudeBot", "User-agent: ClaudeBot"))
     assert robots_problems(good.replace("User-agent: GPTBot\n", "")) == ["막아야 할 봇이 안 막힘: gptbot"]
+    # 구글은 막히는데 엄격한 해석기는 못 보는 꼴 셋(첫머리 BOM · 콜론 빠짐 · 오타)
+    for text in (
+        "\ufeff" + "User-agent: Googlebot\nDisallow: /\n\n" + good,
+        good + "\nUser-agent: Googlebot\nDisallow /\n",
+        good + "\nUser-agent: Googlebot\nDissallow: /\n",
+    ):
+        assert any(p.startswith("모르는 줄") for p in robots_problems(text))
     bad_map = good.replace(CANONICAL, "http://localhost:5173/")
     assert any(p.startswith("Sitemap 줄") for p in robots_problems(bad_map))
 

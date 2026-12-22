@@ -2503,7 +2503,7 @@ pytest **4,457 passed**(본 폴더) · vitest **960 passed** · tsc 0 · oxlint 
 3. **제목 셋** = 첫 화면 `상가 층별 스택뷰 — 서울·대전 상가 건물 층별 공공데이터` · 건물을 고르면 `<건물 이름> — 상가 층별 스택뷰` · 풀면 첫 화면 제목으로.
 4. **미리보기 그림은 직접 그린다** — 파비콘(5)과 같은 「건물 둘」 도형 + 서비스 이름(외부 생성 서비스 0).
 
-**봇 네 부류(공식 문서 요지 · 2026-10-09 메인 확인)** — 모두 robots.txt 의 `User-agent` 이름으로 따로 막을 수 있다(우리는 안 막는다):
+**봇 네 부류(공식 문서 요지 · 2026-10-09 메인 확인)** — 모두 robots.txt 의 `User-agent` 이름으로 따로 막을 수 있다(그때는 안 막았다 · 2026-12-22 결정 0047 부터 네 봇만 막음):
 
 | 회사 | 검색·AI 검색 | 사용자 요청형 | 학습용 |
 |---|---|---|---|
@@ -2513,18 +2513,18 @@ pytest **4,457 passed**(본 폴더) · vitest **960 passed** · tsc 0 · oxlint 
 | Perplexity | PerplexityBot | Perplexity-User | — |
 | 빙 | bingbot(공식 도움말 페이지는 도구가 못 열어 2차 자료 — 미확인) | — | — |
 
-ⓘ 네이버 Yeti 공식 페이지는 도구가 막혀 못 열었다(미확인) — `User-agent: *` 전부 허용이라 따로 적을 줄은 없다.
+ⓘ 네이버 Yeti 공식 페이지는 도구가 막혀 못 열었다(미확인) — `User-agent: *` 가 허용이라 따로 적을 줄은 없다.
 ⓘ 사용자 요청형(ChatGPT-User·Perplexity-User)은 "사람이 시작한 요청이라 robots.txt 가 적용되지 않을 수 있다"(오픈AI)·"대체로 robots.txt 를 무시한다"(퍼플렉시티) — 공식 문서 원문. 막을 수도 없고 막을 이유도 없다. 구글 공식: Google-Extended 는 "별도 user agent 가 없는 제어 토큰 · 검색 포함에 영향 없음".
 
 **무엇**(A~M):
 - `index.html` 머리글 — 제목(A) · 설명(B) · canonical(C) · og 10줄 + twitter 4줄(D · 각 한 번씩) · JSON-LD `WebApplication` 한 덩어리(E — 이름·주소·설명·한국어·무료·분류만 · 평점·후기·조직·가격 0). **CRLF 그대로**.
-- `public/robots.txt`(F — 전부 허용 + Sitemap 줄) · `public/sitemap.xml`(G — 첫 화면 주소 하나 · lastmod 없음).
+- `public/robots.txt`(F — 그때 전부 허용 · 지금은 결정 0047 + Sitemap 줄) · `public/sitemap.xml`(G — 첫 화면 주소 하나 · lastmod 없음).
 - `public/og-image.png` 1200×630 · 68KB(H) — `scripts/make_og_image.py`(PIL · 맑은 고딕 · 로컬 전용). ⓘ 제목은 92px 로는 도형 옆 자리(680px)를 넘어(708px) 스크립트가 **88px** 로 맞췄다.
 - `src/App.tsx` — 역할 단추부터 건물 화면·안내 문구까지를 `<main className="app__main">` 로 감쌌다(I · CSS 0 · 머리글·종이 머리글·바닥글은 밖).
 - `src/lib/seo.ts` — 탭 제목 정본(`SITE_NAME`·`HOME_TITLE`·`pageTitle`) + App 의 `useEffect` 한 줄(J).
 
 **지킴**:
-- `tests/test_seo_head.py`(K) — 태그 각 1개 · 제목·설명 글자 그대로 · 금지어 0 · 주소 전부 정식 주소 · robots Disallow 0 · sitemap `<loc>` 1개 · 그림 1200×630(IHDR 바이트 · Pillow 없이) · `seo.ts` 제목 = `index.html` 제목 · **양성 대조**(금지어 든 설명 · localhost canonical · og:title 두 번 · robots Disallow · PNG 머리)가 같은 탐지 함수를 지난다.
+- `tests/test_seo_head.py`(K) — 태그 각 1개 · 제목·설명 글자 그대로 · 금지어 0 · 주소 전부 정식 주소 · robots Disallow 0(지금은 네 봇만 · 결정 0047) · sitemap `<loc>` 1개 · 그림 1200×630(IHDR 바이트 · Pillow 없이) · `seo.ts` 제목 = `index.html` 제목 · **양성 대조**(금지어 든 설명 · localhost canonical · og:title 두 번 · robots Disallow · PNG 머리)가 같은 탐지 함수를 지난다.
 - `src/lib/seo.test.ts` + `App.test.tsx` 한 건(L — 건물 고르기·풀기로 탭 제목 오감 · 변이 1건으로 빨강 확인).
 - `tests/test_no_invisible_chars.py` `BINARY` 표에 그림 등록(M).
 
