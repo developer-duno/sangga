@@ -6351,17 +6351,22 @@ test.describe('실거래 그림', () => {
     if (!phone) expect(labTexts).toEqual(expect.arrayContaining(['920만', '100만 ×2', '350만']));
     /** 보이는 글자의 실제 상자 — 글자끼리 겹침(0.5px 넘게) · 그림 칸 밖을 모은다. */
     const labelProblems = async (sel: string) => {
-      const ls = plot.locator(sel);
-      const fr = await box(plot.locator('.tx__plot-area'));
-      const n = await ls.count();
-      const bs: Array<{ t: string; b: { x: number; y: number; width: number; height: number } }> = [];
-      for (let i = 0; i < n; i += 1) bs.push({ t: (await ls.nth(i).textContent()) ?? '', b: await box(ls.nth(i)) });
+      // 칸·글자·점을 한 번에 잰다 — 하나씩 재면 그 사이 화면이 밀려 멀쩡한 글자가 「칸 밖」으로 잡힌다(2026-12-22 CI 실사고).
+      const { fr, bs, dbs } = await plot.evaluate((el, s) => {
+        const rect = (e: { getBoundingClientRect(): { x: number; y: number; width: number; height: number } }) => {
+          const { x, y, width, height } = e.getBoundingClientRect();
+          return { x, y, width, height };
+        };
+        return {
+          fr: rect(el.querySelector('.tx__plot-area')!),
+          bs: [...el.querySelectorAll(s)].map((e) => ({ t: e.textContent ?? '', b: rect(e) })),
+          // 보완 2 — 글자가 어느 점도 덮지 않는다(묶음 안 제 점 포함 · 점 상자 = .tx__dot 10px).
+          dbs: [...el.querySelectorAll('.tx__plot-in .tx__dot')].map(rect),
+        };
+      }, sel);
       const bad: string[] = [];
-      // 보완 2 — 글자가 어느 점도 덮지 않는다(묶음 안 제 점 포함 · 점 상자 = .tx__dot 10px).
-      const ds = plot.locator('.tx__plot-in .tx__dot');
-      const dn = await ds.count();
-      const dbs: Array<{ x: number; y: number; width: number; height: number }> = [];
-      for (let i = 0; i < dn; i += 1) dbs.push(await box(ds.nth(i)));
+      // 안 보이는 상자는 크기 0 — 겹침 검사를 조용히 지나가지 않게 잡는다.
+      if ([...bs.map(({ b }) => b), ...dbs].some((b) => b.width === 0)) bad.push('안 보이는 상자');
       bs.forEach(({ t, b: a }) => {
         dbs.forEach((d, k) => {
           if (a.x < d.x + d.width - 0.5 && d.x < a.x + a.width - 0.5 && a.y < d.y + d.height - 0.5 && d.y < a.y + a.height - 0.5) {
