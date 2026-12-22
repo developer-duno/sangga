@@ -4,7 +4,8 @@
   흐름: `/?sgg=<5자리>`(bld 없음) → 레포 루트 `middleware.ts`(판정 `buildingRoute.ts` 의 `hubRewriteTarget` ·
         `/api/hub?sgg=<sgg>`) → 여기. 직접 불러도 똑같이 동작한다.
     ① 같은 배포의 `/index.html` ② 같은 배포의 `/hub/<sgg>.json`(빌드 때 `scripts/build_sitemap.py` 가 굽는다 · 요청 때 DB 0)
-       — 둘은 함께 보낸다(각 3초 · 허용 호스트 규칙 = 건물 쪽 `homeSource` 그대로)
+       — 둘은 함께 보낸다(각 3초 · 허용 호스트 규칙 = 건물 쪽 `homeSource` 그대로) · ① 은 건물 쪽 `fetchHome` 의
+       60초 기억을 같이 쓴다(정식 주소 + cookie 없음일 때만) · ② 는 기억하지 않는다
     ③ `renderHubHtml` 로 머리글·h1·소개문·내부 링크·빵부스러기만 바꾼다
   ⓐ sgg 꼴 틀림 → 첫 화면 그대로(하루 캐시)
   ⓑ 첫 화면 HTML 을 못 받음 → 307 `/index.html?sgg=<sgg>`(no-store) — 정적 파일로 앱을 띄운다

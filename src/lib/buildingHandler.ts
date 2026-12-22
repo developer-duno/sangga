@@ -21,14 +21,23 @@
   ⛔ 들어온 요청의 cookie 는 **첫 화면 HTML fetch 에만** 넘긴다(미리보기 배포 보호 통과용) — Supabase 로는 안 보낸다.
   ⛔ 첫 화면 HTML 은 **허용 호스트**(정식 · 옛 주소 · VERCEL_URL · VERCEL_BRANCH_URL)에서만 받는다 — 남의 호스트면
      정식 주소 고정 + cookie 0(`homeSource` · 적대 검사 🔴 2026-10-09).
+  ⓘ 첫 화면 HTML 은 **정식 주소로 온 cookie 없는 요청끼리만** 함수 인스턴스 기억에 60초 두고 나눠 쓴다(`HomeMemo` ·
+     결정 0047 — 요청마다 다시 받으면 요청 수가 거의 두 배로 센다). 그 밖의 요청은 매번 받고, 기억에 넣지도 꺼내지도 않는다.
   ⛔ 의존(fetch·env)은 주입받는다 — 시험은 가짜 fetch 로 외부 호출 0.
   ⛔ import 는 `.js` 확장자 — 함수 런타임(Node ESM)은 확장자 없는 상대 import 를 못 찾는다(tsconfig.api.json nodenext 가 잡는다).
 */
 import { isBldId, renderBuildingHtml, withNoindex, type BuildingRow, type ParcelSibling } from './buildingHead.js';
 
+/** 첫 화면 HTML 의 짧은 기억 한 칸 — `at` 은 받기를 **시작한** 시각(ms). 상자는 `api/*.ts` 가 모듈 최상위에 하나씩 든다. */
+export type HomeMemo = { saved: { html: string; at: number } | null };
+
 export type HandlerDeps = {
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
   env: Record<string, string | undefined>;
+  /** 없으면 기억하지 않는다(요청마다 다시 받는다). */
+  homeMemo?: HomeMemo;
+  /** 기억의 나이를 재는 시계(ms) — 없으면 `Date.now`. */
+  now?: () => number;
 };
 
 export const CACHE_HOME = 'public, s-maxage=86400';
@@ -42,6 +51,8 @@ export const CACHE_PARTIAL = 'public, s-maxage=600';
 export const CACHE_NONE = 'no-store';
 export const RETRY_AFTER_S = '120';
 export const FETCH_TIMEOUT_MS = 3000;
+/** 첫 화면 HTML 을 기억해 두는 시간 — 배포가 바뀐 직후 옛 HTML 이 남을 수 있는 시간이기도 해서 길게 잡지 않는다. */
+export const HOME_MEMO_MS = 60_000;
 
 const SELECT = 'bld_id,pnu,floor_no,floor_label,segment_cnt,main_use,uses,bld_nm,road_addr,bld_cnt_in_pnu';
 /** 같은 땅 동 목록(결정 0042) — `api.list_parcel_buildings` 는 stable 이라 GET 으로 부른다(PostgREST). */
@@ -81,16 +92,27 @@ export function homeSource(request: Request, env: HandlerDeps['env']): { origin:
   return allowed.has(host) ? { origin: `https://${host}`, trusted: true } : { origin: `https://${SITE_HOST}`, trusted: false };
 }
 
-/** 첫 화면 HTML(같은 배포의 `/index.html` · 허용 호스트에서만 cookie · 3초) — 못 받으면 null. 구 허브(`hubHandler.ts`)도 쓴다. */
+/**
+ * 첫 화면 HTML(같은 배포의 `/index.html` · 허용 호스트에서만 cookie · 3초) — 못 받으면 null. 구 허브(`hubHandler.ts`)도 쓴다.
+ *
+ * 기억(`deps.homeMemo`)은 **정식 주소로 온 cookie 없는 요청**에서만 넣고 꺼낸다 — 미리보기·옛 주소·남의 호스트·cookie 가
+ * 붙은 요청이 받은 HTML 이 다른 손님에게 섞이지 않게. 200 이고 빈 글이 아닐 때만 넣는다(실패는 다음 요청이 다시 받는다).
+ */
 export async function fetchHome(request: Request, deps: HandlerDeps): Promise<string | null> {
   const { origin, trusted } = homeSource(request, deps.env);
   const cookie = trusted ? request.headers.get('cookie') : null;
+  const memo = trusted && origin === `https://${SITE_HOST}` && !cookie ? deps.homeMemo : undefined;
+  const at = (deps.now ?? Date.now)();
+  if (memo?.saved && at - memo.saved.at < HOME_MEMO_MS) return memo.saved.html;
   try {
     const res = await deps.fetch(`${origin}/index.html`, {
       headers: cookie ? { cookie } : {},
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    return res.status === 200 ? await res.text() : null;
+    if (res.status !== 200) return null;
+    const body = await res.text();
+    if (memo && body.trim() !== '') memo.saved = { html: body, at };
+    return body;
   } catch {
     return null;
   }

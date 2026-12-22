@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { CACHE_HOME, CACHE_NONE, FETCH_TIMEOUT_MS, RETRY_AFTER_S, type HandlerDeps } from './buildingHandler';
+import { describe, expect, it, vi } from 'vitest';
+import { CACHE_HOME, CACHE_NONE, FETCH_TIMEOUT_MS, HOME_MEMO_MS, RETRY_AFTER_S, type HandlerDeps } from './buildingHandler';
 import { CACHE_HUB, handleHub } from './hubHandler';
 import { renderHubHtml, type HubData } from './hubHead';
 
@@ -219,6 +219,30 @@ describe('handleHub', () => {
   it('api/hub.ts 는 이 본체를 .js 확장자로 부른다', () => {
     const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../api/hub.ts'), 'utf-8');
     expect(src).toContain("from '../src/lib/hubHandler.js'");
-    expect(src).toContain('handleHub(request, { fetch: globalThis.fetch, env: process.env })');
+    expect(src).toContain('handleHub(request, { fetch: globalThis.fetch, env: process.env, homeMemo })');
+  });
+
+  it('★ api/hub.ts 가 첫 화면 기억을 넘긴다(결정 0047) — 두 번 불러 /index.html 1번 · 허브 파일은 매번 · 60초 뒤 다시', async () => {
+    const calls: string[] = [];
+    let t = 5_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => t);
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      return url.endsWith('/index.html') ? new Response(HOME) : okHub();
+    });
+    try {
+      const { default: api } = await import('../../api/hub');
+      const get = async () => (await api.fetch(req(`?sgg=${SGG}`))).text();
+      const count = (end: string) => calls.filter((u) => u.endsWith(end)).length;
+      const want = renderHubHtml(HOME, HUB);
+      expect([await get(), await get()]).toEqual([want, want]);
+      expect([count('/index.html'), count('/hub/11680.json')]).toEqual([1, 2]);
+      t += HOME_MEMO_MS;
+      expect(await get()).toBe(want);
+      expect([count('/index.html'), count('/hub/11680.json')]).toEqual([2, 3]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
   });
 });

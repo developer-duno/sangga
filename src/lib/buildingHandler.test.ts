@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SITE_ORIGIN, withNoindex, type BuildingRow } from './buildingHead';
 import {
   CACHE_BUILDING,
@@ -10,12 +10,14 @@ import {
   CACHE_NOT_FOUND,
   CACHE_PARTIAL,
   FETCH_TIMEOUT_MS,
+  HOME_MEMO_MS,
   RETRY_AFTER_S,
   handleBuilding,
   homeSource,
   OLD_SITE_HOST,
   SITE_HOST,
   type HandlerDeps,
+  type HomeMemo,
 } from './buildingHandler';
 
 /*
@@ -413,5 +415,162 @@ describe('허용 호스트 — 남의 호스트로 cookie 를 실어 요청하�
     expect(homeSource(r({ 'x-forwarded-host': 'xn--o39a90bi5t73ggug.com, evil.com' }), ENV)).toEqual({ origin: 'https://xn--o39a90bi5t73ggug.com', trusted: true });
     expect(homeSource(r({ 'x-forwarded-host': 'evil.com, xn--o39a90bi5t73ggug.com' }), ENV)).toEqual({ origin: 'https://xn--o39a90bi5t73ggug.com', trusted: false });
     expect(homeSource(r({}), ENV)).toEqual({ origin: 'https://xn--o39a90bi5t73ggug.com', trusted: true });
+  });
+});
+
+describe('첫 화면 HTML 의 60초 기억(결정 0047) — 정식 주소 + cookie 없음끼리만', () => {
+  const SITE = `https://${SITE_HOST}`;
+  const PREVIEW = { ...ENV, VERCEL_URL: 'sangga-abc123.vercel.app', VERCEL_BRANCH_URL: 'sangga-git-feat-x.vercel.app' };
+  /** 받은 곳·cookie·몇 번째인지가 글에 남는 가짜 첫 화면 — 섞이면 글자로 드러난다. */
+  function bench(opts: { memo?: HomeMemo; home?: (n: number) => Response | Promise<Response> } = {}) {
+    const clock = { t: 1_000_000 };
+    const homeCalls: Call[] = [];
+    const fn: HandlerDeps['fetch'] = async (url, init) => {
+      if (!url.endsWith('/index.html')) return new Response(JSON.stringify(rows('테헤란빌딩')));
+      homeCalls.push({ url, init });
+      const cookie = new Headers(init?.headers).get('cookie') ?? '-';
+      return opts.home ? opts.home(homeCalls.length) : new Response(`${url} ${cookie} #${homeCalls.length}`);
+    };
+    const get = async (headers: Record<string, string> = {}, url = `${SITE}/api/building`) => {
+      const res = await handleBuilding(new Request(url, { headers }), {
+        fetch: fn,
+        env: PREVIEW,
+        homeMemo: opts.memo,
+        now: () => clock.t,
+      });
+      return { status: res.status, cache: res.headers.get('cache-control'), body: await res.text() };
+    };
+    return { get, clock, homeCalls };
+  }
+
+  it('★ 두 번째 요청은 /index.html 을 안 받는다 — 응답은 글자·상태·캐시 머리까지 같다', async () => {
+    const memo: HomeMemo = { saved: null };
+    const b = bench({ memo, home: () => new Response(HOME) });
+    const url = `${SITE}/api/building?sgg=11680&bld=${BLD}`;
+    const first = await b.get({}, url);
+    const second = await b.get({}, url);
+    expect(b.homeCalls.length).toBe(1);
+    expect(first.cache).toBe(CACHE_BUILDING);
+    expect(title(first.body)).toBe('테헤란빌딩 — 강남구 테헤란로 1 | 그상가얼마');
+    expect(second).toEqual(first);
+    // 기억에 든 것은 건물 것으로 바꾸기 전의 첫 화면 그대로다.
+    expect(memo.saved?.html).toBe(HOME);
+    expect((await b.get()).body).toBe(HOME);
+    expect(b.homeCalls.length).toBe(1);
+  });
+
+  it('★ 60초가 되면 다시 받는다(받기 시작한 때부터) — 새 글로 갈아 끼운다', async () => {
+    expect(HOME_MEMO_MS).toBe(60_000);
+    const b = bench({
+      memo: { saved: null },
+      home: (n) => {
+        b.clock.t += 2_000; // 받는 데 2초 — 나이는 끝난 때가 아니라 시작한 때부터 센다
+        return new Response(`판 ${n}`);
+      },
+    });
+    const start = b.clock.t;
+    expect((await b.get()).body).toBe('판 1');
+    b.clock.t = start + 59_999;
+    expect((await b.get()).body).toBe('판 1');
+    b.clock.t = start + 60_000;
+    expect((await b.get()).body).toBe('판 2');
+    expect((await b.get()).body).toBe('판 2');
+    expect(b.homeCalls.length).toBe(2);
+  });
+
+  it('★ cookie 가 있으면 매번 받는다 — 기억에 넣지도 꺼내지도 않는다', async () => {
+    const memo: HomeMemo = { saved: null };
+    const b = bench({ memo });
+    expect((await b.get({ cookie: 'a=1' })).body).toBe(`${SITE}/index.html a=1 #1`);
+    expect(memo.saved).toBeNull();
+    expect((await b.get()).body).toBe(`${SITE}/index.html - #2`); // cookie 로 받은 글이 안 섞인다
+    const kept = memo.saved;
+    expect((await b.get({ cookie: 'a=1' })).body).toBe(`${SITE}/index.html a=1 #3`);
+    expect(memo.saved).toBe(kept);
+    expect((await b.get()).body).toBe(`${SITE}/index.html - #2`);
+  });
+
+  it('★ 미리보기·옛 주소·남의 호스트는 매번 받는다 — 기억을 더럽히지도 얻어 쓰지도 못한다', async () => {
+    const hosts: [string, string][] = [
+      [PREVIEW.VERCEL_URL, `https://${PREVIEW.VERCEL_URL}`],
+      [PREVIEW.VERCEL_BRANCH_URL, `https://${PREVIEW.VERCEL_BRANCH_URL}`],
+      [OLD_SITE_HOST, `https://${OLD_SITE_HOST}`],
+      ['evil.example.com', SITE],
+      [`evil.example.com, ${SITE_HOST}`, SITE],
+    ];
+    for (const [host, from] of hosts) {
+      for (const extra of [{}, { cookie: 'a=1' }] as Record<string, string>[]) {
+        const memo: HomeMemo = { saved: null };
+        const b = bench({ memo });
+        const headers = { 'x-forwarded-host': host, ...extra };
+        await b.get(headers);
+        await b.get(headers);
+        expect(b.homeCalls.map((c) => c.url), host).toEqual([`${from}/index.html`, `${from}/index.html`]);
+        expect(memo.saved, host).toBeNull();
+        // 정식 요청이 기억을 채운 뒤에도 그 호스트의 요청은 스스로 받고, 기억은 그대로다.
+        await b.get();
+        const kept = memo.saved;
+        expect(kept).not.toBeNull();
+        expect((await b.get(headers)).body, host).toMatch(/ #4$/);
+        expect(memo.saved).toBe(kept);
+      }
+    }
+  });
+
+  it('★ 실패(200 아님 · 네트워크 · 시간 초과 · 읽다 끊김)와 빈 글은 기억하지 않는다 — 다음 요청이 다시 받는다', async () => {
+    const bads: (() => Response | Promise<Response>)[] = [
+      () => new Response('x', { status: 500 }),
+      () => new Response('x', { status: 404 }),
+      () => new Response('x', { status: 206 }),
+      () => Promise.reject(new TypeError('network')),
+      () => Promise.reject(new DOMException('timeout', 'TimeoutError')),
+      () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError('reset')) })),
+      () => new Response(''),
+      () => new Response(' \r\n'),
+    ];
+    for (const [i, bad] of bads.entries()) {
+      const memo: HomeMemo = { saved: null };
+      const b = bench({ memo, home: (n) => (n === 1 ? bad() : new Response('정상')) });
+      await b.get();
+      expect(memo.saved, String(i)).toBeNull();
+      expect((await b.get()).body, String(i)).toBe('정상');
+      expect(b.homeCalls.length, String(i)).toBe(2);
+    }
+  });
+
+  it('기억이 낡은 뒤 받기에 실패하면 옛 글을 내놓지 않고 지금처럼 307 · no-store', async () => {
+    const b = bench({ memo: { saved: null }, home: (n) => new Response('판 1', { status: n === 1 ? 200 : 500 }) });
+    await b.get();
+    b.clock.t += HOME_MEMO_MS;
+    expect(await b.get()).toEqual({ status: 307, cache: CACHE_NONE, body: '' });
+  });
+
+  it('상자를 안 넘기면 옛 동작 — 요청마다 받는다', async () => {
+    const b = bench();
+    await b.get();
+    await b.get();
+    expect(b.homeCalls.length).toBe(2);
+  });
+
+  it('★ api/building.ts 가 상자를 넘긴다 — 진짜 입구로 두 번 불러 /index.html 1번 · 60초 뒤 2번', async () => {
+    const calls: string[] = [];
+    let t = 5_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => t);
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      return new Response(HOME);
+    });
+    try {
+      const { default: api } = await import('../../api/building');
+      const get = async () => (await api.fetch(new Request(`${SITE}/api/building`))).text();
+      expect([await get(), await get()]).toEqual([HOME, HOME]);
+      expect(calls).toEqual([`${SITE}/index.html`]);
+      t += HOME_MEMO_MS;
+      expect(await get()).toBe(HOME);
+      expect(calls.length).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
   });
 });
