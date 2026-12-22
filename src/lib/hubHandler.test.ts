@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { CACHE_HOME, CACHE_NONE, FETCH_TIMEOUT_MS, RETRY_AFTER_S, type HandlerDeps } from './buildingHandler';
+import { describe, expect, it, vi } from 'vitest';
+import { CACHE_HOME, CACHE_NONE, FETCH_TIMEOUT_MS, HOME_MEMO_MS, RETRY_AFTER_S, type HandlerDeps, type HomeMemo } from './buildingHandler';
+import { stampDeploymentId } from './buildingHead';
 import { CACHE_HUB, handleHub } from './hubHandler';
 import { renderHubHtml, type HubData } from './hubHead';
 
@@ -44,10 +45,10 @@ function req(query: string, headers: Record<string, string> = {}, host = 'xn--o3
 async function run(
   query: string,
   hub: () => Response | Promise<Response>,
-  opts: { home?: () => Response | Promise<Response>; headers?: Record<string, string>; env?: HandlerDeps['env']; host?: string } = {},
+  opts: { home?: () => Response | Promise<Response>; headers?: Record<string, string>; env?: HandlerDeps['env']; host?: string; homeMemo?: HomeMemo } = {},
 ) {
   const f = fakeFetch(hub, opts.home);
-  const res = await handleHub(req(query, opts.headers, opts.host), { fetch: f.fn, env: opts.env ?? {} });
+  const res = await handleHub(req(query, opts.headers, opts.host), { fetch: f.fn, env: opts.env ?? {}, homeMemo: opts.homeMemo });
   return { res, body: await res.text(), calls: f.calls };
 }
 
@@ -219,6 +220,66 @@ describe('handleHub', () => {
   it('api/hub.ts 는 이 본체를 .js 확장자로 부른다', () => {
     const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../api/hub.ts'), 'utf-8');
     expect(src).toContain("from '../src/lib/hubHandler.js'");
-    expect(src).toContain('handleHub(request, { fetch: globalThis.fetch, env: process.env })');
+    expect(src).toContain('handleHub(request, { fetch: globalThis.fetch, env: process.env, homeMemo })');
+  });
+
+  it('★ api/hub.ts 가 첫 화면 기억을 넘긴다(결정 0047) — 두 번 불러 /index.html 1번 · 허브 파일은 매번 · 60초 뒤 다시', async () => {
+    const calls: string[] = [];
+    let t = 5_000_000;
+    const home = stampDeploymentId(HOME, 'dpl_now111');
+    vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_now111');
+    vi.spyOn(Date, 'now').mockImplementation(() => t);
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      return url.endsWith('/index.html') ? new Response(home) : okHub();
+    });
+    try {
+      const { default: api } = await import('../../api/hub');
+      const get = async () => (await api.fetch(req(`?sgg=${SGG}`))).text();
+      const count = (end: string) => calls.filter((u) => u.endsWith(end)).length;
+      const want = renderHubHtml(home, HUB);
+      expect([await get(), await get()]).toEqual([want, want]);
+      expect([count('/index.html'), count('/hub/11680.json')]).toEqual([1, 2]);
+      t += HOME_MEMO_MS;
+      expect(await get()).toBe(want);
+      expect([count('/index.html'), count('/hub/11680.json')]).toEqual([2, 3]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('★ 배포 번호 대조(결정 0047 보완) — 같으면 기억 · 다르면 어느 갈래든 no-store + 오류 한 줄 · 한쪽 없으면 예전 그대로', async () => {
+    const NOW = stampDeploymentId(HOME, 'dpl_now111');
+    const OLD = stampDeploymentId(HOME, 'dpl_old000');
+    const branches: [string, string, () => Response, number, string, number][] = [
+      ['ⓐ', '', okHub, 200, CACHE_HOME, 0],
+      ['ⓒ', `?sgg=${SGG}`, () => new Response('x', { status: 404 }), 200, CACHE_HOME, 0],
+      ['ⓓ', `?sgg=${SGG}`, () => new Response('x', { status: 500 }), 503, CACHE_NONE, 0],
+      ['ⓔ', `?sgg=${SGG}`, () => new Response('[]'), 200, CACHE_NONE, 1],
+      ['ⓕ', `?sgg=${SGG}`, okHub, 200, CACHE_HUB, 0],
+    ];
+    const cases: [string, string, string | undefined, boolean, boolean][] = [
+      // 이름 · 받은 HTML · 함수의 번호 · 다른 배포인가 · 기억하나
+      ['같음', NOW, 'dpl_now111', false, true],
+      ['다름', OLD, 'dpl_now111', true, false],
+      ['함수 쪽 없음', NOW, undefined, false, false],
+      ['HTML 쪽 없음', HOME, 'dpl_now111', false, false],
+    ];
+    for (const [kase, home, own, other, kept] of cases) {
+      for (const [name, query, hub, status, cache, errors] of branches) {
+        const homeMemo: HomeMemo = { saved: null };
+        const { out, logged } = await quietly(() =>
+          run(query, hub, { home: () => new Response(home), env: { VERCEL_DEPLOYMENT_ID: own }, homeMemo }),
+        );
+        const at = `${kase} ${name}`;
+        expect([out.res.status, out.res.headers.get('cache-control')], at).toEqual([status, other ? CACHE_NONE : cache]);
+        expect(out.res.headers.get('retry-after'), at).toBe(status === 503 ? RETRY_AFTER_S : null);
+        expect(out.body, at).toBe(name === 'ⓕ' ? renderHubHtml(home, HUB) : home);
+        expect(homeMemo.saved?.html ?? null, at).toBe(kept ? home : null);
+        expect(logged.length, at).toBe(errors + (other ? 1 : 0));
+      }
+    }
   });
 });
