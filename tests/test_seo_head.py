@@ -12,7 +12,8 @@ JS 를 안 돌리므로 **첫 HTML 의 글자**만 본다 — 여기가 틀리�
 - 태그가 **두 번** 들면 봇마다 아무거나 고른다 → 각 태그 정확히 1개.
 - 주소가 localhost·미리보기 주소로 새면 검색이 엉뚱한 곳을 정본으로 잡는다 → 전부 정식 주소.
 - 설명 글에 금지어(절대 규칙 2)가 들면 그대로 검색 결과에 실린다.
-- robots.txt 에 Disallow 가 생기면 사장님 결정(전부 허용)이 조용히 뒤집힌다.
+- robots.txt 는 학습용·광고 조사용 네 봇만 막는다(👤 2026-12-22 결정 0047). 그 밖의 봇이 막히거나
+  네 봇이 풀리면 사장님 결정이 조용히 뒤집힌다.
 - 탭 제목 정본(`seo.ts`)과 첫 HTML 제목이 갈리면 같은 페이지가 두 이름을 갖는다.
 
 ⛔ 탐지는 아래 작은 함수들로 빼서, 가드 본체와 양성 대조(가짜 HTML)가 같은 함수를 지난다.
@@ -30,6 +31,8 @@ ROOT = Path(__file__).resolve().parent.parent
 INDEX_HTML = ROOT / "index.html"
 ROBOTS = ROOT / "public" / "robots.txt"
 SITEMAP = ROOT / "public" / "sitemap.xml"
+#: 막는 봇 — 이 넷만(결정 0047). 늘리거나 줄이는 것은 사장님 결정.
+BLOCKED_BOTS = {"claudebot", "gptbot", "meta-externalagent", "semrushbot"}
 OG_IMAGE = ROOT / "public" / "og-image.png"
 SEO_TS = ROOT / "src" / "lib" / "seo.ts"
 
@@ -148,13 +151,36 @@ def head_problems(html):
 
 
 def robots_problems(text):
-    """robots.txt 의 문제 — Disallow 가 하나라도 있거나 Sitemap 줄이 정식 주소가 아니면."""
+    """robots.txt 의 문제 — `BLOCKED_BOTS` 말고 막힌 봇 · 안 막힌 `BLOCKED_BOTS` · Sitemap 줄이 정식 주소가 아님."""
     problems = []
     lines = [ln.strip() for ln in text.splitlines()]
     if "User-agent: *" not in lines:
         problems.append("User-agent: * 없음")
-    if any(re.match(r"(?i)disallow\s*:", ln) for ln in lines):
-        problems.append("Disallow 있음")
+    rules = {}  # 봇 이름(소문자) → [(allow|disallow, 경로)]
+    agents, in_rules = [], False
+    for ln in lines:
+        m = re.match(r"(?i)(user-agent|allow|disallow)\s*:\s*([^#]*)", ln)
+        if not m:
+            # 파일 첫머리 BOM · 콜론 빠짐 · 오타 줄은 구글이 차단으로 읽을 수 있다 — 모르는 꼴이면 빨강
+            if ln and not ln.startswith("#") and not re.match(r"(?i)sitemap\s*:", ln):
+                problems.append(f"모르는 줄: {ln!r}")
+            continue
+        key, value = m.group(1).lower(), m.group(2).strip()
+        if key == "user-agent":
+            if in_rules:
+                agents, in_rules = [], False
+            agents.append(value.lower())
+            rules.setdefault(value.lower(), [])
+        else:
+            in_rules = True
+            for agent in agents:
+                rules[agent].append((key, value))
+    for agent, found in rules.items():
+        if agent not in BLOCKED_BOTS and any(k == "disallow" for k, _ in found):
+            problems.append(f"막으면 안 되는 봇 막힘: {agent}")
+    for bot in sorted(BLOCKED_BOTS):
+        if rules.get(bot) != [("disallow", "/")]:
+            problems.append(f"막아야 할 봇이 안 막힘: {bot}")
     sitemaps = [ln for ln in lines if re.match(r"(?i)sitemap\s*:", ln)]
     if sitemaps != [f"Sitemap: {CANONICAL}sitemap.xml"]:
         problems.append(f"Sitemap 줄: {sitemaps}")
@@ -211,7 +237,7 @@ def test_index_json_ld_is_one_block_with_visible_facts_only():
     }
 
 
-def test_robots_allows_all_and_points_to_sitemap():
+def test_robots_blocks_only_the_four_bots_and_points_to_sitemap():
     assert robots_problems(ROBOTS.read_text(encoding="utf-8")) == []
 
 
@@ -315,8 +341,19 @@ def test_control_duplicate_og_title_is_caught():
 
 def test_control_robots_disallow_and_wrong_sitemap_are_caught():
     good = ROBOTS.read_text(encoding="utf-8")
-    assert "Disallow 있음" in robots_problems(good + "\nUser-agent: GPTBot\nDisallow: /\n")
-    assert "Disallow 있음" in robots_problems(good.replace("Allow: /", "disallow : /"))
+    for bot in ("Googlebot", "Yeti", "OAI-SearchBot"):
+        assert f"막으면 안 되는 봇 막힘: {bot.lower()}" in robots_problems(good + f"\nUser-agent: {bot}\nDisallow: /\n")
+    assert "막으면 안 되는 봇 막힘: *" in robots_problems(good.replace("\nAllow: /", "\ndisallow : /"))
+    # 네 봇 묶음의 빈 줄이 사라져 `*` 묶음과 붙어도, 한 봇이 빠져도 잡는다
+    assert "막으면 안 되는 봇 막힘: *" in robots_problems(good.replace("Allow: /\n\nUser-agent: ClaudeBot", "User-agent: ClaudeBot"))
+    assert robots_problems(good.replace("User-agent: GPTBot\n", "")) == ["막아야 할 봇이 안 막힘: gptbot"]
+    # 구글은 막히는데 엄격한 해석기는 못 보는 꼴 셋(첫머리 BOM · 콜론 빠짐 · 오타)
+    for text in (
+        "\ufeff" + "User-agent: Googlebot\nDisallow: /\n\n" + good,
+        good + "\nUser-agent: Googlebot\nDisallow /\n",
+        good + "\nUser-agent: Googlebot\nDissallow: /\n",
+    ):
+        assert any(p.startswith("모르는 줄") for p in robots_problems(text))
     bad_map = good.replace(CANONICAL, "http://localhost:5173/")
     assert any(p.startswith("Sitemap 줄") for p in robots_problems(bad_map))
 

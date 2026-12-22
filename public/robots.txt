@@ -1,7 +1,13 @@
-# 검색·AI 검색·사용자 요청형·학습용 봇 전부 허용 — 2026-10-09 사장님 결정
-# 막을 것은 robots 가 아니라 DB 권한으로(post_load.py --check)
+# 검색·AI 검색·사용자 요청형 봇은 전부 허용, 학습용·광고 조사용 네 봇만 막는다 — 2026-12-22 사장님 결정(결정 0047)
+# robots 는 보안 장치가 아니다 — 자료 보호는 DB 권한으로(post_load.py --check)
 User-agent: *
 Allow: /
+
+User-agent: ClaudeBot
+User-agent: GPTBot
+User-agent: meta-externalagent
+User-agent: SemrushBot
+Disallow: /
 
 Sitemap: https://xn--o39a90bi5t73ggug.com/sitemap.xml
 
