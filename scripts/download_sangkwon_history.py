@@ -5,6 +5,7 @@
 CLAUDE.md 절대규칙 6번: 분기 스냅샷은 소급 불가. 지금 받아두지 않으면 영원히 못 받는다.
 이 스크립트는 포털의 과거 파일 목록(분기별 zip)과 최신 1건을 통째로 내려받아 보관한다.
 ⚠️ 최신 분기는 과거 목록에 없고 안내 쪽(fileData.do)에만 있다(2026-12-25 실측: 목록 끝 20260630 · 안내 쪽 20260930).
+   안내 쪽을 못 읽으면 목록에 있는 것은 받되 종료코드는 1 이다(최신 1건이 빠졌을 수 있다).
 
 프로토콜(실측 검증 완료):
   1단계  POST /tcs/dss/selectHistAndCsvData.do     → 과거 파일 목록 HTML 조각
@@ -71,8 +72,12 @@ RE_QUARTERLY = re.compile(r"_20\d{6}$")
 RE_ANCHOR = re.compile(r"<a\s+[^>]*openFileDetailPopup[^>]*>\s*([^<]+?)\s*</a>")
 RE_PUBLIC_PK = re.compile(r'data-public-pk="([^"]+)"')
 
+# 상권정보 이름에 늘 드는 글자(2026-12-25 실측: 보관 파일 45개 모두) — 날짜만 같은 다른 자료를 가린다
+SANGKWON_NAME = "상가(상권)정보"
+
 # 안내 쪽(최신 1건) HTML 파싱용 (2026-12-25 실측)
 RE_CURRENT_NAME = re.compile(r'"alternateName"\s*:\s*"([^"]+)"')
+RE_PAGE_DATE = re.compile(r"정보_(20\d{6})(?!\d)")  # 제목·파일데이터명 등 쪽에 보이는 분기 날짜 전부
 RE_UDDI = re.compile(r"uddi:[0-9A-Za-z_-]+")
 
 # Windows 금지 문자(< > : " / \ | ? *) + 제어문자. 파일명 sanitize 용.
@@ -194,15 +199,19 @@ def fetch_history_list() -> tuple:
 def fetch_current_item() -> dict:
     """안내 쪽에서 최신 1건을 읽어 {"name", "uddi"} 로 돌려준다(과거 목록에는 없는 분기).
 
-    이름·uddi 를 하나로 못 정하면 예외다 — 조용히 넘기면 감시가 "새 분기 없음"으로
+    이름·날짜·uddi 를 하나로 못 정하면 예외다 — 조용히 넘기면 감시가 "새 분기 없음"으로
     성공해 버린다(2026-10-30 게시분을 8주 동안 못 알아챘다).
     """
     body = _with_retry(lambda: _get(URL_CURRENT_PAGE, timeout=LIST_TIMEOUT_SEC))
     page = body.decode("utf-8", errors="replace")
 
     names = sorted({n.strip() for n in RE_CURRENT_NAME.findall(page)})
-    if len(names) != 1 or not RE_QUARTERLY.search(names[0]):
+    if len(names) != 1 or SANGKWON_NAME not in names[0] or not RE_QUARTERLY.search(names[0]):
         raise RuntimeError(f"안내 쪽에서 최신 분기 이름을 못 정했습니다: {names}")
+    # 이름 칸만 옛 날짜로 남은 쪽을 "새 분기 없음"으로 읽지 않게, 쪽에 보이는 날짜와 맞춰 본다.
+    dates = sorted(set(RE_PAGE_DATE.findall(page)))
+    if dates != [names[0][-8:]]:
+        raise RuntimeError(f"안내 쪽에서 최신 분기 날짜를 못 정했습니다: 이름 {names[0]} · 쪽 안 {dates}")
     uddis = sorted(set(RE_UDDI.findall(page)))
     if len(uddis) != 1:
         raise RuntimeError(f"안내 쪽에서 최신 분기 uddi 를 못 정했습니다: {uddis}")
@@ -210,15 +219,15 @@ def fetch_current_item() -> dict:
 
 
 def merge_current_item(items: list, current: dict) -> list:
-    """과거 목록 맨 앞에 최신 1건을 더한다. 같은 분기가 목록에 이미 있으면 더하지 않는다.
+    """과거 목록 맨 앞에 최신 1건을 더한다. 같은 분기가 목록에도 있으면 목록 것을 뺀다.
+
+    안내 쪽이 지금 판이다 — 정정본이 올라와도 목록의 옛 uddi 를 받지 않는다.
 
     이름 전체가 아니라 끝의 날짜로 견준다 — 포털은 같은 자료를 `상가(상권)정보_…` 와
     `소상공인시장진흥공단_상가(상권)정보_…` 두 꼴로 부른다.
     """
     suffix = RE_QUARTERLY.search(current["name"]).group(0)
-    if any(it["name"].endswith(suffix) for it in items):
-        return list(items)
-    return [current, *items]
+    return [current, *(it for it in items if not it["name"].endswith(suffix))]
 
 
 # ── 2단계: 파일 ID 조회 ───────────────────────────────────────────────────────
@@ -412,13 +421,17 @@ def same_date_files(save_dir: str, safe_name: str) -> list:
 
     포털은 지난 분기의 이름 앞부분을 바꾼다(2026-12-25 실측: 보관 zip 44개 중 15개가 지금
     포털 이름과 다름). 이름으로만 견주면 같은 분기를 또 받아 zip 이 둘이 되고, 그러면
-    build_store_history.py 가 멈춘다. zip 이 없을 때만 단발성 요약 csv(20171120)를 본다.
+    build_store_history.py 가 멈춘다. 날짜만 같은 다른 자료(`포천시 업소수_…`)는 세지 않는다.
+    상권정보 zip 이 없을 때만 단발성 요약 csv(20171120)를 본다.
     """
     date = RE_QUARTERLY.search(safe_name)
     if not date:
         return []
     names = sorted(n for n in os.listdir(save_dir) if n != safe_name + ".zip")
-    zips = [n for n in names if n.lower().endswith(date.group(0) + ".zip")]
+    zips = [
+        n for n in names
+        if SANGKWON_NAME in n and n.lower().endswith(date.group(0) + ".zip")
+    ]
     return zips or [n for n in names if n.endswith(date.group(0) + "_단발성요약.csv")]
 
 
@@ -449,10 +462,14 @@ def main() -> int:
     print("과거 파일 목록 조회 중...", flush=True)
     try:
         items, excluded = fetch_history_list()
-        current = fetch_current_item()
     except Exception as e:
         print(f"목록 조회 실패: {e}", flush=True)
         return 1
+    try:
+        current = fetch_current_item()
+    except Exception as e:
+        current = None
+        print(f"[경고] 안내 쪽(최신 1건)을 못 읽었습니다 — 목록에 있는 것만 받습니다: {e}", flush=True)
 
     if not items and not excluded:
         print("파일을 하나도 찾지 못했습니다. 포털 응답 형식이 바뀌었을 수 있습니다.", flush=True)
@@ -472,8 +489,9 @@ def main() -> int:
         print("분기 파일이 없어 다운로드할 대상이 없습니다.", flush=True)
         return 1
 
-    items = merge_current_item(items, current)
-    print(f"최신 1건(안내 쪽): {current['name']} → 받을 대상 {len(items)}개", flush=True)
+    if current:
+        items = merge_current_item(items, current)
+        print(f"최신 1건(안내 쪽): {current['name']} → 받을 대상 {len(items)}개", flush=True)
 
     if limit is not None:
         items = items[:limit]
@@ -572,7 +590,9 @@ def main() -> int:
     print(f"저장 위치: {SAVE_DIR}", flush=True)
     print("=" * 60, flush=True)
 
-    return 1 if failed else 0
+    if not current:
+        print("[경고] 최신 1건을 못 읽어 빠졌을 수 있습니다 — 나중에 같은 명령을 다시 돌리세요.", flush=True)
+    return 1 if failed or not current else 0
 
 
 if __name__ == "__main__":

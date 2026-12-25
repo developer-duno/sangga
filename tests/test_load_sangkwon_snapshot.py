@@ -20,6 +20,7 @@ sys.path 조작은 이 파일 안에서만 한다.
 import csv
 import io
 import os
+import subprocess
 import sys
 
 import pytest
@@ -42,6 +43,29 @@ def _no_real_get(monkeypatch):
     def refuse(*_a, **_kw):
         raise AssertionError("시험이 실제 네트워크(requests.get)로 나가려 했습니다")
     monkeypatch.setattr(target.requests, "get", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_psql(monkeypatch):
+    """⛔ 직통 연결(psql)이 가짜 없이 나가면 여기서 실패한다 — dry-run·시군구 모드가 안 쓰는지도 이것이 본다."""
+    monkeypatch.setattr(target.publish_snapshot, "query_one",
+                        lambda sql: pytest.fail("시험이 직통 연결로 나가려 했습니다: " + sql))
+
+
+def _fake_direct(monkeypatch, rows=1, nulls=0):
+    """직통 연결을 흉내 낸다 — 보낸 SQL 목록을 돌려준다. rows·nulls 가 예외면 그 세기에서 던진다."""
+    seen = []
+
+    def query_one(sql):
+        seen.append(sql)
+        if sql == "select 1;":
+            return "1"
+        answer = nulls if "is null" in sql else rows
+        if isinstance(answer, BaseException):
+            raise answer
+        return str(answer)
+    monkeypatch.setattr(target.publish_snapshot, "query_one", query_one)
+    return seen
 
 
 # ── 픽스처 도우미 ─────────────────────────────────────────────────────────────
@@ -615,10 +639,10 @@ def test_main_all_mode_cross_check_query_has_no_sigungu_filter(tmp_path, monkeyp
 
     def fake_rest_count(base_url, headers, table, query):
         queries[table] = query
-        return {"parcel": 1, "unit_business": 2}[table]   # parcel 고유 PNU 1 / ub 전체 2
+        return {"parcel": 1}[table]   # 고유 PNU 1 · 점포는 직통 연결로 센다
 
     monkeypatch.setattr(target, "rest_count", fake_rest_count)
-    monkeypatch.setattr(target, "basement_unknown_null_count", lambda *a, **k: 0)   # 물결 2-2c
+    asked = _fake_direct(monkeypatch, rows=2)   # 점포 전체 2(무효 PNU 포함) · null 0
     # 전국 모드는 끝에 분기 표지 RPC 를 부른다(결정 0035) — 네트워크 없이 성공으로 흉내.
     # 적재 전 사전 점검(2026-10-07 (2))은 '점포 표 비었음'으로 건너뛰게 둔다(그 길은 아래 시험들이 본다).
     monkeypatch.setattr(target, "oldest_snapshot_ym", lambda base_url, headers, get=None: None)
@@ -629,10 +653,14 @@ def test_main_all_mode_cross_check_query_has_no_sigungu_filter(tmp_path, monkeyp
 
     assert target.main() == 0
     # 전국 모드 기준값 = unit_business_count(무효 PNU 포함 2). ub_with_pnu_count(1)로
-    # 바꾸면 REST count 2와 어긋나 main() 이 1을 돌려주므로 위 assert 가 깨진다.
+    # 바꾸면 직통 count 2와 어긋나 main() 이 1을 돌려주므로 위 assert 가 깨진다.
     assert queries["parcel"] == "select=pnu"          # 시군구로 좁히지 않는다
-    assert "pnu=like" not in queries["unit_business"]
-    assert "snapshot_ym=eq.202603" in queries["unit_business"]
+    # 점포는 REST 로 세지 않는다(8초 제한) — 연결 확인 1번 + 그 분기 전체 + 그 분기 null
+    assert asked == [
+        "select 1;",
+        "select count(*) from unit_business where snapshot_ym = '202603';",
+        "select count(*) from unit_business where snapshot_ym = '202603' and floor_basement_unknown is null;",
+    ]
 
 
 def test_main_streams_upserts_per_file(tmp_path, monkeypatch):
@@ -856,6 +884,52 @@ def test_rest_count_raises_on_bad_status(monkeypatch):
         target.rest_count("https://x.supabase.co", {"apikey": "k"}, "parcel", "select=pnu")
 
 
+def test_rest_count_network_error_hides_the_url(monkeypatch):
+    """끝에서 연결이 끊겨도 트레이스백이 아니라 RuntimeError — 주소는 안 싣는다."""
+    def boom(*a, **k):
+        raise target.requests.ConnectionError("https://x.supabase.co/rest/v1 refused")
+    monkeypatch.setattr(target.requests, "head", boom)
+    with pytest.raises(RuntimeError) as e:
+        target.rest_count("https://x.supabase.co", {}, "parcel", "select=pnu")
+    assert "ConnectionError" in str(e.value) and "supabase.co" not in str(e.value)
+
+
+# ── 8.4 direct_count (직통 연결 — 전국 모드의 점포 세기) ─────────────────────
+
+_SECRETS = ("db.secret-host.example", "secret_user", "secret-pw")
+_PSQL_ERROR = subprocess.CalledProcessError(
+    2, ["psql", "-h", _SECRETS[0], "-U", _SECRETS[1]],
+    output=b'connection to server at "db.secret-host.example" failed for user "secret_user"')
+
+
+def test_direct_count_reads_one_number(monkeypatch):
+    monkeypatch.setattr(target.publish_snapshot, "query_one", lambda sql: "2753778")
+    assert target.direct_count("select count(*) from unit_business;") == 2753778
+
+
+@pytest.mark.parametrize("error, want", [
+    (_PSQL_ERROR, "psql 종료코드 2"),
+    (FileNotFoundError(2, "secret-pw"), "FileNotFoundError"),
+    (ValueError("Port could not be cast to integer value as 'secret-pw'"), "ValueError"),
+], ids=["연결실패", "psql없음", "주소모양이상"])
+def test_direct_count_failures_hide_the_connection(monkeypatch, error, want):
+    def boom(sql):
+        raise error
+    monkeypatch.setattr(target.publish_snapshot, "query_one", boom)
+    with pytest.raises(RuntimeError) as e:
+        target.direct_count("select 1;")
+    assert want in str(e.value)
+    assert not [s for s in _SECRETS if s in str(e.value)]
+    assert e.value.__cause__ is None and e.value.__suppress_context__, "원래 예외를 달고 가면 트레이스백에 주소가 찍힌다"
+
+
+@pytest.mark.parametrize("answer", ["", "WARNING: x\n1", "abc"])
+def test_direct_count_refuses_an_answer_that_is_not_a_number(monkeypatch, answer):
+    monkeypatch.setattr(target.publish_snapshot, "query_one", lambda sql: answer)
+    with pytest.raises(RuntimeError, match="수가 아닙니다"):
+        target.direct_count("select 1;")
+
+
 # ── 8.5 parse_args ───────────────────────────────────────────────────────────
 
 
@@ -1066,11 +1140,13 @@ def _all_mode(tmp_path, monkeypatch, sigungu="all", ym="202603", oldest=None):
         target, "upsert_batch",
         lambda base_url, headers, table, rows, batch_size=target.BATCH_SIZE: len(rows),
     )
-    counts = {"parcel": [0, 1], "unit_business": [1]}
+    counts = {"parcel": [0, 1]}
     monkeypatch.setattr(target, "rest_count",
                         lambda base_url, headers, table, query: counts[table].pop(0))
-    # 적재 직후 null 확인(물결 2-2c)은 '섞이지 않음(0)'으로 — 그 갈래는 아래 2-2c 시험들이 본다.
-    monkeypatch.setattr(target, "basement_unknown_null_count", lambda *a, **k: 0)
+    # 전국 모드의 점포 세기는 직통 연결 — 1줄 · 적재 직후 null 0(그 갈래는 아래 2-2c 시험들이 본다).
+    # 시군구 모드는 직통 연결을 안 쓴다 — 가짜를 안 깔아 두면 쓰는 순간 _no_real_psql 이 잡는다.
+    if sigungu == "all":
+        _fake_direct(monkeypatch)
     # 시험 폴더의 시·도 파일은 1개 — 그 1개를 '전국 전부'로 본다(관문 자체는 아래 시험들이 본다).
     monkeypatch.setattr(target, "EXPECTED_SIDO_FILES", 1)
 
@@ -1086,6 +1162,41 @@ def test_main_all_mode_marks_the_flag_after_cross_check(tmp_path, monkeypatch, c
     assert calls == [("202603", 1)]   # p_rows = REST 교차검증이 센 그 분기 행 수
     out = capsys.readouterr().out
     assert "다 들어온 분기 202603" in out and "post_load.py" in out
+
+
+@pytest.mark.parametrize("error", [
+    SystemExit("SANGGA_DATABASE_URL 이 .env 에 없습니다."), _PSQL_ERROR, FileNotFoundError(2, "secret-pw"),
+], ids=["주소없음", "연결실패", "psql없음"])
+def test_main_all_mode_stops_before_any_upsert_without_direct_connection(
+        tmp_path, monkeypatch, capsys, error):
+    """2시간 넣은 뒤가 아니라 첫 upsert 전에 안다 · 접속 정보는 안 찍는다."""
+    _all_mode(tmp_path, monkeypatch)
+
+    def boom(sql):
+        raise error
+    monkeypatch.setattr(target.publish_snapshot, "query_one", boom)
+    monkeypatch.setattr(target, "upsert_batch",
+                        lambda *a, **k: pytest.fail("직통 연결이 안 되는데 적재했습니다"))
+    assert target.main() == 1
+    got = capsys.readouterr()
+    assert "[에러] 직통 연결(SANGGA_DATABASE_URL) 확인 실패" in got.out
+    assert "아무것도 안 넣었습니다" in got.out and "스캔 시작" not in got.out
+    assert not [s for s in _SECRETS if s in got.out + got.err]
+
+
+@pytest.mark.parametrize("broken, message", [
+    ("rows", "[에러] 교차 확인 실패"), ("nulls", "[에러] 적재 직후 확인"),
+])
+def test_main_all_mode_count_failure_at_the_end_is_not_a_traceback(
+        tmp_path, monkeypatch, capsys, broken, message):
+    _all_mode(tmp_path, monkeypatch)
+    _fake_direct(monkeypatch, **{broken: _PSQL_ERROR})
+    monkeypatch.setattr(target, "mark_snapshot_loaded",
+                        lambda *a, **k: pytest.fail("못 셌는데 표지를 적었습니다"))
+    assert target.main() == 1
+    got = capsys.readouterr()
+    assert message in got.out and "표지는 안 올렸습니다" in got.out and "psql 종료코드 2" in got.out
+    assert not [s for s in _SECRETS if s in got.out + got.err]
 
 
 def test_main_all_mode_rpc_failure_returns_1_and_says_how_to_fix(tmp_path, monkeypatch, capsys):
@@ -1151,7 +1262,8 @@ def test_main_sigungu_mode_never_marks_the_flag(tmp_path, monkeypatch, capsys):
 def test_main_cross_check_mismatch_never_marks_the_flag(tmp_path, monkeypatch):
     _all_mode(tmp_path, monkeypatch)
     monkeypatch.setattr(target, "rest_count",
-                        lambda base_url, headers, table, query: 0 if table == "parcel" else 99)
+                        lambda base_url, headers, table, query: 0)
+    _fake_direct(monkeypatch, rows=99)
     monkeypatch.setattr(target, "mark_snapshot_loaded",
                         lambda *a, **k: pytest.fail("교차검증 불일치인데 표지를 적었습니다"))
     assert target.main() == 1
@@ -1460,9 +1572,10 @@ def test_main_gate_rechecked_after_the_real_scan(tmp_path, monkeypatch, capsys, 
 
     monkeypatch.setattr(target, "scan_and_build", scan)
     counted = []
-    counts = {"parcel": [0, 1], "unit_business": [1]}
+    counts = {"parcel": [0, 1]}
     monkeypatch.setattr(target, "rest_count",
                         lambda base_url, headers, table, query: counted.append(table) or counts[table].pop(0))
+    asked = _fake_direct(monkeypatch)
     marks = []
     monkeypatch.setattr(target, "mark_snapshot_loaded",
                         lambda base_url, headers, p_ym, rows: marks.append(p_ym)
@@ -1475,26 +1588,22 @@ def test_main_gate_rechecked_after_the_real_scan(tmp_path, monkeypatch, capsys, 
         assert out_rc == 1
         assert "[에러] 본 스캔 관문 불일치 — 서울(11) 칸 true 1 · 원본 '지' 0" in out
         assert "본 스캔 도중 행은 이미 들어갔습니다 · 표지는 올리지 않습니다" in out
-        assert counted == ["parcel"], "REST 교차검증은 안 부른다(적재 전 기준값 한 번뿐)"
+        assert counted == ["parcel"], "교차검증은 안 부른다(적재 전 기준값 한 번뿐)"
+        assert asked == ["select 1;"], "직통 연결도 적재 전 확인 한 번뿐"
         assert marks == ["202603"], "표지 RPC 는 안 부른다(사전 점검 한 번뿐)"
-        assert "REST 교차 확인 중" not in out
+        assert "교차 확인 중" not in out
     else:
         assert out_rc == 0
         assert "본 스캔 관문 불일치" not in out
-        assert counted == ["parcel", "parcel", "unit_business"]
+        assert counted == ["parcel", "parcel"] and len(asked) == 3
         assert marks == ["202603", "202609"]
 
 
-def test_basement_unknown_null_count_asks_one_quarter_only():
-    seen = []
-
-    def fake_count(base_url, headers, table, query):
-        seen.append((table, query))
-        return 7
-
-    assert target.basement_unknown_null_count("https://x", {}, "202609", count=fake_count) == 7
-    assert seen == [("unit_business",
-                     "select=biz_no&snapshot_ym=eq.202609&floor_basement_unknown=is.null")]
+def test_basement_unknown_null_count_asks_one_quarter_only(monkeypatch):
+    seen = _fake_direct(monkeypatch, nulls=7)
+    assert target.basement_unknown_null_count("202609") == 7
+    assert seen == ["select count(*) from unit_business where snapshot_ym = '202609' "
+                    "and floor_basement_unknown is null;"]
 
 
 @pytest.mark.parametrize("nulls, want", [(0, 0), (1, 1)], ids=["섞임없음", "섞임"])
@@ -1502,7 +1611,7 @@ def test_main_null_check_after_a_new_national_quarter(tmp_path, monkeypatch, cap
     _all_mode(tmp_path, monkeypatch, ym="202609", oldest="202603")
     asked = []
     monkeypatch.setattr(target, "basement_unknown_null_count",
-                        lambda base_url, headers, ym: asked.append(ym) or nulls)
+                        lambda ym: asked.append(ym) or nulls)
     marks = []
     monkeypatch.setattr(target, "mark_snapshot_loaded",
                         lambda base_url, headers, p_ym, rows: marks.append(p_ym)

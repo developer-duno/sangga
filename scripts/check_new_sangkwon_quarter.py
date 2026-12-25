@@ -24,6 +24,8 @@ CLAUDE.md 절대 규칙 6: 분기 스냅샷은 **소급 불가**다. 포털에�
 ----------------------------
 포털의 **최신 분기는 안내 쪽에만** 있고 과거 목록에는 지난 것만 있다. 옛 판은 목록만 봐서
 2026-10-30 에 올라온 20260930 을 8주 동안 "없음"으로 넘겼다. 지금은 둘을 합쳐 판정한다.
+안내 쪽을 못 읽거나 거기 적힌 최신이 기준선보다 옛것이면 "없음"이라 하지 않는다 — 목록에 새 분기가
+있으면 경고와 함께 알리고, 없으면 실패(1)로 끝낸다.
 
 쓰는 법
 -------
@@ -31,7 +33,8 @@ CLAUDE.md 절대 규칙 6: 분기 스냅샷은 **소급 불가**다. 포털에�
     python scripts/check_new_sangkwon_quarter.py --json   # 기계용 출력
 
 GitHub Actions 에서는 GITHUB_OUTPUT 에 found/quarters 를 써서 다음 단계가 이슈를
-연다. 종료코드: 0 = 정상(새 분기가 있든 없든) / 1 = 포털 조회 실패.
+연다. 종료코드: 0 = 정상(새 분기가 있든 없든) / 1 = 포털 조회 실패
+(안내 쪽이 이상한데 목록에도 새 분기가 없을 때 포함).
 
 새 분기를 실제로 받아 적재했으면 아래 LATEST_KNOWN_QUARTER 를 그 날짜로 올린다.
 그게 이 스크립트의 유일한 기준선이다.
@@ -200,7 +203,6 @@ def main(argv=None):
 
     try:
         items, excluded = fetch_history_list()
-        current = fetch_current_item()
     except Exception as e:  # 네트워크·포털 구조 변경 등
         print("포털 목록 조회 실패: {}".format(e), file=sys.stderr)
         print(
@@ -214,8 +216,30 @@ def main(argv=None):
         print("포털 목록이 비어 있습니다 — 구조가 바뀌었을 가능성이 높습니다.", file=sys.stderr)
         return 1
 
-    items = merge_current_item(items, current)
+    # 안내 쪽이 이상하면(못 읽음 · 기준선보다 옛것) 목록만으로 판정하되 "없음"으로는 끝내지 않는다.
+    page_problem = None
+    try:
+        current = fetch_current_item()
+        if extract_quarter_date(current["name"]) < LATEST_KNOWN_QUARTER:
+            page_problem = "안내 쪽의 최신({})이 기준선 {} 보다 옛것입니다".format(
+                current["name"], LATEST_KNOWN_QUARTER)
+        else:
+            items = merge_current_item(items, current)
+    except Exception as e:
+        page_problem = "안내 쪽(최신 1건)을 못 읽었습니다: {}".format(e)
+
     new_quarters = find_new_quarters(items, LATEST_KNOWN_QUARTER)
+    if page_problem and not new_quarters:
+        print("포털 안내 쪽 확인 실패: {}".format(page_problem), file=sys.stderr)
+        print(
+            "과거 목록에도 새 분기가 없지만 최신은 안내 쪽에만 있어 '없음'이라 할 수 없습니다. "
+            "안내 쪽을 눈으로 보고 download_sangkwon_history.py 의 정규식과 "
+            "LATEST_KNOWN_QUARTER 오타를 확인하세요.",
+            file=sys.stderr,
+        )
+        return 1
+    if page_problem:
+        print("[경고] {} — 과거 목록에서 찾은 새 분기만 알립니다.".format(page_problem), file=sys.stderr)
 
     if args.json:
         print(json.dumps(
