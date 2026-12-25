@@ -97,7 +97,7 @@ describe('AppFooter — 이 화면을 어디까지 믿어도 되나 (결정 0041
 });
 
 describe('AppFooter — 사업자 정보 한 줄 (👤 2026-12-25)', () => {
-  it('사업자등록증 글자 그대로 한 번만 나오고, 자료 신선도와 의견함 사이에 선다', () => {
+  it('사업자등록증 글자 그대로 한 번만 나오고, 의견함 바로 앞에 선다', () => {
     const { container } = render(<AppFooter />);
     const lines = container.querySelectorAll('.foot__biz');
     expect(lines).toHaveLength(1);

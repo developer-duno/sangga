@@ -4425,8 +4425,13 @@ body {
 .foot__biz {
   margin: 12px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
+}
+
+/* 좁은 화면에서 등록번호가 하이픈에서 끊기지 않게 통째로 다음 줄로. */
+.foot__biz-no {
+  white-space: nowrap;
 }
 
 .fb {
