@@ -132,8 +132,11 @@ def _install_heartbeat(mp, mod, scenario):
 
 def _install_quarter(mp, mod, scenario):
     day = "20991231" if scenario == TELL else "20000101"
-    items = [{"name": "소상공인시장진흥공단_상가(상권)정보_{}".format(day)}]
+    # 새 분기는 안내 쪽(최신 1건)에만 뜬다 — 지난 목록은 늘 옛 분기다(2026-12-25 실측).
+    items = [{"name": "소상공인시장진흥공단_상가(상권)정보_20000101"}]
+    current = {"name": "소상공인시장진흥공단_상가(상권)정보_{}".format(day), "uddi": "uddi:now"}
     mp.setattr(mod, "fetch_history_list", lambda: (items, []))
+    mp.setattr(mod, "fetch_current_item", lambda: current)
     return lambda: mod.main([])
 
 
@@ -232,6 +235,8 @@ TARGETS = {
         kind=B,
         calls={
             "fetch_history_list": None,
+            "fetch_current_item": None,
+            "merge_current_item": None,
             "find_new_quarters": None,
             "build_issue_body": None,
             "write_github_output": None,

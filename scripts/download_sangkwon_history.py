@@ -3,10 +3,12 @@
 소상공인시장진흥공단 상가(상권)정보 — 공공데이터포털 "주기성 과거 데이터" 일괄 다운로드.
 
 CLAUDE.md 절대규칙 6번: 분기 스냅샷은 소급 불가. 지금 받아두지 않으면 영원히 못 받는다.
-이 스크립트는 포털의 과거 파일 목록(분기별 zip)을 통째로 내려받아 보관한다.
+이 스크립트는 포털의 과거 파일 목록(분기별 zip)과 최신 1건을 통째로 내려받아 보관한다.
+⚠️ 최신 분기는 과거 목록에 없고 안내 쪽(fileData.do)에만 있다(2026-12-25 실측: 목록 끝 20260630 · 안내 쪽 20260930).
 
 프로토콜(실측 검증 완료):
   1단계  POST /tcs/dss/selectHistAndCsvData.do     → 과거 파일 목록 HTML 조각
+         GET  /data/15083033/fileData.do           → 최신 1건의 이름·uddi (안내 쪽 HTML)
   2단계  POST /tcs/dss/selectFileDataDownload.do   → 분기별 실제 파일 ID(atchFileId) JSON
   3단계  GET  /cmm/cmm/fileDownload.do             → zip 바이너리 스트림
 
@@ -33,6 +35,7 @@ import zipfile
 PUBLIC_DATA_PK = "15083033"
 BASE_DETAIL_PK = "uddi:6a450671-390c-4b6d-979c-fa056a627084"
 
+URL_CURRENT_PAGE = f"https://www.data.go.kr/data/{PUBLIC_DATA_PK}/fileData.do"
 URL_HIST_LIST = "https://www.data.go.kr/tcs/dss/selectHistAndCsvData.do"
 URL_FILE_INFO = "https://www.data.go.kr/tcs/dss/selectFileDataDownload.do"
 URL_DOWNLOAD = "https://www.data.go.kr/cmm/cmm/fileDownload.do"
@@ -68,6 +71,10 @@ RE_QUARTERLY = re.compile(r"_20\d{6}$")
 RE_ANCHOR = re.compile(r"<a\s+[^>]*openFileDetailPopup[^>]*>\s*([^<]+?)\s*</a>")
 RE_PUBLIC_PK = re.compile(r'data-public-pk="([^"]+)"')
 
+# 안내 쪽(최신 1건) HTML 파싱용 (2026-12-25 실측)
+RE_CURRENT_NAME = re.compile(r'"alternateName"\s*:\s*"([^"]+)"')
+RE_UDDI = re.compile(r"uddi:[0-9A-Za-z_-]+")
+
 # Windows 금지 문자(< > : " / \ | ? *) + 제어문자. 파일명 sanitize 용.
 RE_FORBIDDEN_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -94,6 +101,15 @@ def _post(url: str, form: dict, timeout: int = TIMEOUT_SEC) -> bytes:
         return resp.read()
 
 
+def _get(url: str, timeout: int = TIMEOUT_SEC) -> bytes:
+    """GET 요청 후 응답 바디를 그대로 돌려준다."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"}, method="GET"
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
 def _post_with_retry(
     url: str,
     form: dict,
@@ -114,9 +130,14 @@ def _post_with_retry(
     파일 다운로드 쪽은 이미 `RETRY_COUNT` 루프가 감싸고 있다. 재시도가 하나도 없던
     곳은 목록 조회뿐이었고, 그게 정확히 죽은 지점이다.
     """
+    return _with_retry(lambda: _post(url, form, timeout=timeout), attempts, sleep)
+
+
+def _with_retry(fetch, attempts: int = LIST_RETRY_COUNT, sleep=time.sleep) -> bytes:
+    """작은 요청 하나(fetch)를 실패하면 5초 → 10초 쉬며 다시 부른다. 끝내 안 되면 마지막 예외를 던진다."""
     for attempt in range(1, attempts + 1):
         try:
-            return _post(url, form, timeout=timeout)
+            return fetch()
         except Exception as e:
             if attempt == attempts:
                 raise
@@ -168,6 +189,36 @@ def fetch_history_list() -> tuple:
         seen.add(uddi)
         items.append({"name": name, "uddi": uddi})
     return items, excluded
+
+
+def fetch_current_item() -> dict:
+    """안내 쪽에서 최신 1건을 읽어 {"name", "uddi"} 로 돌려준다(과거 목록에는 없는 분기).
+
+    이름·uddi 를 하나로 못 정하면 예외다 — 조용히 넘기면 감시가 "새 분기 없음"으로
+    성공해 버린다(2026-10-30 게시분을 8주 동안 못 알아챘다).
+    """
+    body = _with_retry(lambda: _get(URL_CURRENT_PAGE, timeout=LIST_TIMEOUT_SEC))
+    page = body.decode("utf-8", errors="replace")
+
+    names = sorted({n.strip() for n in RE_CURRENT_NAME.findall(page)})
+    if len(names) != 1 or not RE_QUARTERLY.search(names[0]):
+        raise RuntimeError(f"안내 쪽에서 최신 분기 이름을 못 정했습니다: {names}")
+    uddis = sorted(set(RE_UDDI.findall(page)))
+    if len(uddis) != 1:
+        raise RuntimeError(f"안내 쪽에서 최신 분기 uddi 를 못 정했습니다: {uddis}")
+    return {"name": names[0], "uddi": uddis[0]}
+
+
+def merge_current_item(items: list, current: dict) -> list:
+    """과거 목록 맨 앞에 최신 1건을 더한다. 같은 분기가 목록에 이미 있으면 더하지 않는다.
+
+    이름 전체가 아니라 끝의 날짜로 견준다 — 포털은 같은 자료를 `상가(상권)정보_…` 와
+    `소상공인시장진흥공단_상가(상권)정보_…` 두 꼴로 부른다.
+    """
+    suffix = RE_QUARTERLY.search(current["name"]).group(0)
+    if any(it["name"].endswith(suffix) for it in items):
+        return list(items)
+    return [current, *items]
 
 
 # ── 2단계: 파일 ID 조회 ───────────────────────────────────────────────────────
@@ -356,6 +407,21 @@ def already_downloaded(path: str) -> bool:
     return _zip_is_valid(path)
 
 
+def same_date_files(save_dir: str, safe_name: str) -> list:
+    """다른 이름으로 이미 있는 같은 날짜 파일의 이름들(파일 이름만 본다).
+
+    포털은 지난 분기의 이름 앞부분을 바꾼다(2026-12-25 실측: 보관 zip 44개 중 15개가 지금
+    포털 이름과 다름). 이름으로만 견주면 같은 분기를 또 받아 zip 이 둘이 되고, 그러면
+    build_store_history.py 가 멈춘다. zip 이 없을 때만 단발성 요약 csv(20171120)를 본다.
+    """
+    date = RE_QUARTERLY.search(safe_name)
+    if not date:
+        return []
+    names = sorted(n for n in os.listdir(save_dir) if n != safe_name + ".zip")
+    zips = [n for n in names if n.lower().endswith(date.group(0) + ".zip")]
+    return zips or [n for n in names if n.endswith(date.group(0) + "_단발성요약.csv")]
+
+
 # ── 메인 ──────────────────────────────────────────────────────────────────────
 
 
@@ -383,6 +449,7 @@ def main() -> int:
     print("과거 파일 목록 조회 중...", flush=True)
     try:
         items, excluded = fetch_history_list()
+        current = fetch_current_item()
     except Exception as e:
         print(f"목록 조회 실패: {e}", flush=True)
         return 1
@@ -404,6 +471,9 @@ def main() -> int:
     if not items:
         print("분기 파일이 없어 다운로드할 대상이 없습니다.", flush=True)
         return 1
+
+    items = merge_current_item(items, current)
+    print(f"최신 1건(안내 쪽): {current['name']} → 받을 대상 {len(items)}개", flush=True)
 
     if limit is not None:
         items = items[:limit]
@@ -431,6 +501,25 @@ def main() -> int:
             skipped += 1
             total_bytes += os.path.getsize(dest)
             print(f"{tag} — 스킵(이미 있음, {size_mb:.1f}MB)", flush=True)
+            continue
+
+        others = same_date_files(SAVE_DIR, safe_name)
+        if others:
+            good = [
+                n for n in others
+                if n.endswith(".csv") or already_downloaded(os.path.join(SAVE_DIR, n))
+            ]
+            if good:
+                skipped += 1
+                total_bytes += os.path.getsize(os.path.join(SAVE_DIR, good[0]))
+                print(f"{tag} — 스킵(같은 날짜가 다른 이름으로 있음: {good[0]})", flush=True)
+            else:
+                failed += 1
+                print(
+                    f"{tag} — 실패: 같은 날짜의 다른 이름 zip 이 깨져 있어 받지 않았습니다. "
+                    f"이 파일을 확인하세요: {', '.join(others)}",
+                    flush=True,
+                )
             continue
 
         started = time.time()
