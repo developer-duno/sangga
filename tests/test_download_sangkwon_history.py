@@ -295,6 +295,10 @@ def test_fetch_current_item_reads_name_and_uddi(monkeypatch):
         _CURRENT_PAGE.replace("uddi:", "id:"),  # uddi 를 못 찾음
         _CURRENT_PAGE + 'value="uddi:6a450671-390c-4b6d-979c-fa056a627084"',  # uddi 두 종류
         _CURRENT_PAGE + '"alternateName":"다른자료_20261231"',  # 이름 두 종류
+        _CURRENT_PAGE.replace("상가(상권)정보_", "의료기관정보_"),  # 이름·날짜 꼴은 맞는데 다른 자료
+        _CURRENT_PAGE.replace("<title>소상공인시장진흥공단_상가(상권)정보_20260930",
+                              "<title>소상공인시장진흥공단_상가(상권)정보_20261231"),  # 이름 칸만 옛 날짜
+        _CURRENT_PAGE.replace('정보_20260930","desc', '정보_20260630","desc'),  # 이름 칸 날짜만 다름
     ],
 )
 def test_fetch_current_item_raises_when_it_cannot_decide(monkeypatch, page):
@@ -302,6 +306,19 @@ def test_fetch_current_item_raises_when_it_cannot_decide(monkeypatch, page):
     _fake_page(monkeypatch, page)
     with pytest.raises(RuntimeError, match="못 정했습니다"):
         dsh.fetch_current_item()
+
+
+def test_fetch_current_item_trims_blanks_around_the_name(monkeypatch):
+    _fake_page(monkeypatch, _CURRENT_PAGE.replace(
+        '"alternateName":"' + _CURRENT_NAME, '"alternateName":" ' + _CURRENT_NAME + " "))
+    assert dsh.fetch_current_item()["name"] == _CURRENT_NAME
+
+
+def test_fetch_current_item_keeps_the_tail_of_the_uddi(monkeypatch):
+    """목록에는 `uddi:…_202002211532` 처럼 꼬리 달린 값이 실제로 있다 — 자르면 다른 자료가 된다."""
+    tailed = _CURRENT_UDDI + "_202002211532"
+    _fake_page(monkeypatch, _CURRENT_PAGE.replace(_CURRENT_UDDI, tailed))
+    assert dsh.fetch_current_item()["uddi"] == tailed
 
 
 def test_fetch_current_item_retries_like_the_list(monkeypatch):
@@ -325,11 +342,12 @@ def test_merge_current_item_puts_the_latest_first():
     assert dsh.merge_current_item(old, now) == [now, *old]
 
 
-def test_merge_current_item_skips_a_quarter_already_listed():
-    """이름 앞부분이 달라도 같은 분기면 한 번만 — zip 이 둘이면 가게 이력 빌드가 멈춘다."""
-    old = [{"name": "상가(상권)정보_20260930", "uddi": "uddi:q3"}]
+def test_merge_current_item_replaces_the_same_quarter_in_the_list():
+    """이름 앞부분이 달라도 같은 분기면 한 번만, 안내 쪽 것으로 — 정정본 대신 옛 uddi 를 받지 않는다."""
+    q3 = {"name": "상가(상권)정보_20260930", "uddi": "uddi:q3"}
+    q2 = {"name": "상가(상권)정보_20260630", "uddi": "uddi:q2"}
     now = {"name": _CURRENT_NAME, "uddi": _CURRENT_UDDI}
-    assert dsh.merge_current_item(old, now) == old
+    assert dsh.merge_current_item([q3, q2], now) == [now, q2]
 
 
 # ── fetch_file_id ──────────────────────────────────────────────────────────────
@@ -522,10 +540,7 @@ def test_main_skips_the_current_quarter_when_already_saved(monkeypatch, tmp_path
 
 
 def test_main_downloads_a_quarter_in_both_places_once(monkeypatch, tmp_path):
-    assert _run_main(monkeypatch, tmp_path, ["상가(상권)정보_20260930"]) == (
-        0,
-        ["상가(상권)정보_20260930"],
-    )
+    assert _run_main(monkeypatch, tmp_path, ["상가(상권)정보_20260930"]) == (0, [_CURRENT_NAME])
 
 
 def test_main_skips_a_quarter_saved_under_another_name(monkeypatch, tmp_path, capsys):
@@ -549,6 +564,33 @@ def test_main_reports_a_broken_zip_under_another_name(monkeypatch, tmp_path, cap
     assert broken.read_bytes().endswith(b"0" * 50)  # 손대지 않는다
 
 
+def test_main_refetches_a_broken_zip_of_the_same_name(monkeypatch, tmp_path):
+    """같은 이름의 깨진 zip 은 그 자리에 다시 받는다 — '다른 이름의 깨진 zip' 으로 세어 막지 않는다."""
+    (tmp_path / (_CURRENT_NAME + ".zip")).write_bytes(b"PK\x03\x04" + b"0" * 50)
+    old = "상가(상권)정보_20260630"
+    assert _run_main(monkeypatch, tmp_path, [old], have=[old]) == (0, [_CURRENT_NAME])
+
+
+def test_main_accepts_an_upper_case_zip_ending(monkeypatch, tmp_path):
+    (tmp_path / "상가(상권)정보_20260630.ZIP").write_bytes(_make_zip_bytes())
+    history = ["소상공인시장진흥공단_상가(상권)정보_20260630"]
+    assert _run_main(monkeypatch, tmp_path, history, have=[_CURRENT_NAME]) == (0, [])
+
+
+def test_main_skips_when_one_of_the_other_names_is_good(monkeypatch, tmp_path):
+    """다른 이름 zip 이 여럿이면 하나만 정상이어도 이미 있는 분기다."""
+    (tmp_path / "가_상가(상권)정보_20260630.zip").write_bytes(b"broken")
+    history = ["소상공인시장진흥공단_상가(상권)정보_20260630"]
+    have = ["나_상가(상권)정보_20260630", _CURRENT_NAME]
+    assert _run_main(monkeypatch, tmp_path, history, have=have) == (0, [])
+
+
+def test_main_downloads_when_only_another_dataset_has_the_date(monkeypatch, tmp_path):
+    old = "상가(상권)정보_20260630"
+    have = [old, "포천시 업소수_20260930", "의료기관정보_20260930"]
+    assert _run_main(monkeypatch, tmp_path, [old], have=have) == (0, [_CURRENT_NAME])
+
+
 def test_main_skips_the_one_off_summary_csv(monkeypatch, tmp_path):
     (tmp_path / "소상공인시장진흥공단_상가(상권)정보_20171120_단발성요약.csv").write_bytes(b"x")
     history = ["소상공인시장진흥공단_상가(상권)정보_20171120"]
@@ -570,12 +612,23 @@ def test_main_limit_1_is_the_current_quarter(monkeypatch, tmp_path):
     )
 
 
-def test_main_fails_when_current_item_unreadable(monkeypatch, tmp_path, capsys):
-    """최신 1건을 못 읽으면 지난 것만 받고 성공했다고 하지 않는다."""
+def test_main_fails_at_once_when_the_list_is_unreadable(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(sys, "argv", ["download_sangkwon_history.py"])
+    monkeypatch.setattr(dsh, "SAVE_DIR", str(tmp_path))
+    monkeypatch.setattr(dsh, "fetch_history_list", lambda: 1 / 0)
+    monkeypatch.setattr(dsh, "fetch_current_item", lambda: pytest.fail("목록이 안 되면 더 부르지 않는다"))
+    assert dsh.main() == 1
+    assert "목록 조회 실패" in capsys.readouterr().out
+
+
+def test_main_downloads_the_list_but_exits_1_when_current_item_unreadable(monkeypatch, tmp_path, capsys):
+    """최신 1건을 못 읽어도 목록에 있는 것은 받는다 — 단 성공했다고 하지 않는다."""
 
     def boom():
         raise RuntimeError("못 읽음")
 
     monkeypatch.setattr(dsh, "fetch_current_item", boom)
-    assert _run_main(monkeypatch, tmp_path, ["자료_20260630"]) == (1, [])
-    assert "목록 조회 실패" in capsys.readouterr().out
+    assert _run_main(monkeypatch, tmp_path, ["자료_20260630"]) == (1, ["자료_20260630"])
+    out = capsys.readouterr().out
+    assert "[경고] 안내 쪽(최신 1건)을 못 읽었습니다" in out and "못 읽음" in out
+    assert "성공 1 / 스킵 0 / 실패 0" in out

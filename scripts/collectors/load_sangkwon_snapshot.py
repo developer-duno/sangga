@@ -45,13 +45,18 @@ Phase 1 ③ 강남구 2026Q1 적재. `docs/상세계획.md` §5.6(품질 지표)
   행은 자리가 안 바뀐다(append-only 라 다시 넣지도 않는다).
   ⚠️ 중복 biz_no: PK (snapshot_ym, biz_no) + ignore-duplicates 라 먼저 들어간 행이 남는다.
   한 파일에 같은 biz_no 가 다른 pnu 로 두 번 있으면 정렬이 남는 쪽을 바꿀 수 있다.
-  · 전국 모드: 기대값이 전체 행 수라 순서와 무관하게 REST 교차검증(행 수 대조)이 불일치를 낸다.
+  · 전국 모드: 기대값이 전체 행 수라 순서와 무관하게 교차검증(행 수 대조 — 직통 연결)이 불일치를 낸다.
   · 시군구 모드(예: 11,30): 기대값이 유효 pnu 행 수(ub_with_pnu_count)이고 REST 도 pnu 접두로
     센다. (유효 pnu 행, pnu 없는 행)이 같은 biz_no 로 짝지으면 정렬 뒤 유효 행이 늘 먼저 들어가
     **조용히 통과한다**(정렬 전에는 원본 순서에 따라 불일치가 날 수도 있었다). 데이터로는 유효
     pnu 행이 남는 편이 낫다(건물에 붙는다) — 다만 중복 자체는 더 이상 이 대조로 안 드러난다.
   · 어느 모드든 불일치 판정은 모든 배치가 커밋된 **뒤의** exit 1 이다 — 멈추는 것이 아니라
     알리는 것이고, 이미 들어간 행은 남는다(append-only).
+
+끝의 점포 줄 수 세기 (2026-12-25 고침):
+  전국 모드는 점포 줄 수·null 수를 **직통 연결**(.env 의 SANGGA_DATABASE_URL · psql)로 센다 — REST 는
+  8초 제한이라 270만 줄을 못 세고 HTTP 500 을 냈다. 그 연결은 첫 upsert 전에 한 번 확인한다.
+  시군구 모드와 필지 세기는 REST 그대로다.
 
 사용법:
   python scripts/collectors/load_sangkwon_snapshot.py --dry-run
@@ -64,6 +69,7 @@ Phase 1 ③ 강남구 2026Q1 적재. `docs/상세계획.md` §5.6(품질 지표)
 import csv
 import os
 import re
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -76,6 +82,7 @@ _SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+import publish_snapshot  # noqa: E402  (직통 연결로 세는 길을 그대로 쓴다)
 from normalize_floor import is_basement_without_number, normalize_floor  # noqa: E402
 from check_data_quality import (  # noqa: E402
     ENCODING_CANDIDATES,
@@ -923,12 +930,15 @@ def precheck_flag(base_url, headers, get=None, post=None):
 
 
 def rest_count(base_url, headers, table, query):
-    """PostgREST HEAD 요청으로 정확한 행 수를 돌려준다 (Content-Range 헤더)."""
+    """PostgREST HEAD 요청으로 정확한 행 수를 돌려준다 (Content-Range 헤더). 실패는 전부 RuntimeError."""
     h = dict(headers)
     h["Prefer"] = "count=exact"
-    r = requests.head(
-        "{}/rest/v1/{}?{}".format(base_url, table, query), headers=h, timeout=60
-    )
+    try:
+        r = requests.head(
+            "{}/rest/v1/{}?{}".format(base_url, table, query), headers=h, timeout=60
+        )
+    except requests.RequestException as e:   # 원문에는 접속 주소가 들어 있다 — 이름만 낸다
+        raise RuntimeError("{} count 조회 실패 ({})".format(table, type(e).__name__)) from None
     if r.status_code not in (200, 206):
         raise RuntimeError("{} count 조회 실패 (HTTP {}): {}".format(table, r.status_code, r.text[:300]))
     content_range = r.headers.get("Content-Range", "")
@@ -937,16 +947,35 @@ def rest_count(base_url, headers, table, query):
     return int(content_range.split("/")[-1])
 
 
-def basement_unknown_null_count(base_url, headers, snapshot_ym, count=None):
+def direct_count(sql):
+    """직통 연결(psql)로 수 하나를 센다 — 전국 모드의 점포 표 세기. 실패는 전부 RuntimeError.
+
+    REST 연결은 8초 제한이라 한 분기 270만 줄을 못 센다(2026-12-25 실측: 8.2초 성공 · 9.1초
+    `57014 statement timeout` → HTTP 500). 직통 연결은 제한이 2분이고 10초 안팎에 끝난다.
+    ⛔ 예외 원문을 싣지 않는다 — psql 명령줄·출력에 접속 주소·사용자가, 주소 해석 오류에는 주소
+       조각이 들 수 있다. dbx 의 SystemExit 안내문만 그대로 싣는다(값이 안 들어 있는 고정 글이다).
+    """
+    try:
+        text = publish_snapshot.query_one(sql)
+    except SystemExit as e:
+        raise RuntimeError(str(e)) from None
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError("psql 종료코드 {}".format(e.returncode)) from None
+    except (OSError, ValueError) as e:   # psql 이 없음 · 접속 주소를 못 읽음
+        raise RuntimeError("psql 을 못 돌렸습니다({})".format(type(e).__name__)) from None
+    if not text.isdigit():
+        raise RuntimeError("psql 답이 수가 아닙니다")
+    return int(text)
+
+
+def basement_unknown_null_count(snapshot_ym):
     """그 분기 행 중 floor_basement_unknown 이 null 인 행 수 (적재 직후 확인 · 물결 2-2c).
 
     새 적재기가 넣은 행은 늘 true/false 다 — null 이 있으면 칸이 생기기 전 적재기(또는 칸 없는
     api 뷰)로 일부를 넣다 이어 넣어 한 분기 안에 섞인 것이다. 그 분기 하나만 센다(전 분기 훑기 아님 ·
-    `--check` 에는 넣지 않는다). ⓘ count 는 시험이 바꿔 끼우는 자리다(안 주면 그때의 rest_count).
+    `--check` 에는 넣지 않는다). 전국 모드에서만 부르므로 직통 연결로 센다(REST 는 9.2초에 HTTP 500).
     """
-    count = count or rest_count
-    return count(base_url, headers, "unit_business",
-                 "select=biz_no&snapshot_ym=eq.{}&floor_basement_unknown=is.null".format(snapshot_ym))
+    return direct_count(publish_snapshot.build_basement_null_sql(snapshot_ym))
 
 
 # ── 보고 출력 ────────────────────────────────────────────────────────────────
@@ -1120,7 +1149,7 @@ def main():
     scope = parse_scope(opts["sigungu_code"])
     if not scope:
         parcel_query = "select=pnu"
-        ub_query = "select=biz_no&snapshot_ym=eq.{}".format(snapshot_ym)
+        ub_query = None   # 전국은 점포를 REST 로 세지 않는다(direct_count)
         ub_label = "would-insert(전체)"
     else:
         # unit_business 에는 sigungu_code 칼럼이 없어 PNU 앞자리로 좁힌다
@@ -1149,20 +1178,27 @@ def main():
         # 분기·이전 시군구가 남긴 행 때문에 반드시 어긋난다 — 기준값을 미리 잰다.
         #
         # baseline 실패 시 return 1(하드 스톱)로 결정 — 완화(경고만 내고 옛 등호
-        # 비교로 진행)를 검토했으나 기각: ① 전국 규모(110만 행) count=exact가
-        # 진짜 불안정하다면 이 baseline 호출뿐 아니라 적재 뒤 최종 교차검증
-        # (parcel_count·ub_count, 기존에도 있던 호출)도 똑같이 위험하다 — 거기는
-        # 이미 실패 시 return 1이라 baseline만 봐주면 비대칭이고 문제도 안 풀린다.
-        # ② 완화(등호 비교로 폴백)는 지금 고치려는 바로 그 버그(누적 총행수를
-        # 단일 실행 스캔 수와 등호 비교)를 되살린다. ③ HTTP 500 관측은 미확정이라
-        # (원인 조사 없음) 확인되지 않은 위험에 별도 폴백 경로를 새로 얹는 것은
-        # 과설계 — 실제로 재현되면 그때 rest_count 자체(예: count=planned 전환)를
-        # 고치는 게 맞다.
+        # 비교로 진행)는 기각: 지금 고치려는 바로 그 버그(누적 총행수를 단일 실행
+        # 스캔 수와 등호 비교)를 되살린다.
+        # HTTP 500 의 원인(2026-12-25 실측) = REST 연결의 8초 제한에 걸린
+        # `57014 statement timeout`. 필지 표 세기는 1.0~1.7초라 REST 로 충분하고,
+        # 걸리는 것은 점포 표 한 분기(275만 줄 · 8.2~9.1초)뿐이라 전국 모드의 점포
+        # 세기만 직통 연결(direct_count)로 한다.
         try:
             parcel_before = rest_count(base_url, headers, "parcel", parcel_query)
         except RuntimeError as e:
             print("[에러] parcel 기준값 조회 실패: {}".format(e))
             return 1
+
+        # 전국 모드는 끝에서 직통 연결로 센다 — 안 되는 것을 2시간 넣은 뒤가 아니라 지금 안다.
+        if not scope:
+            try:
+                direct_count("select 1;")
+            except RuntimeError as e:
+                print("[에러] 직통 연결(SANGGA_DATABASE_URL) 확인 실패 — "
+                      "적재 전에 멈춥니다(아무것도 안 넣었습니다): {}".format(e))
+                print("       python scripts/dbx.py --check 로 연결을 확인한 뒤 같은 명령을 다시 실행하세요.")
+                return 1
 
     # 표지 사전 점검(결정 0035 · 2026-10-07 (2)) — 전국 적재 + 실제 실행일 때만, 첫 upsert **전에**.
     # 표지 RPC 가 안 되면 2시간 적재가 끝난 뒤가 아니라 지금 멈춘다(아무것도 안 넣었다).
@@ -1256,7 +1292,7 @@ def main():
     print("=" * 78)
 
     print("")
-    print("REST 교차 확인 중...", flush=True)
+    print("교차 확인 중...", flush=True)
     # 시군구 모드에서는 pnu=like 로 이 시군구만 좁혀 센다(다른 시군구가 같은
     # 테이블에 적재될 때 서로 섞여 오탐하는 것을 방지). 그래서 비교 대상도 유효
     # PNU가 있는 행만으로 맞춘다 — PNU 무효 행(시군구 귀속 불가)까지 포함한 전체
@@ -1267,9 +1303,12 @@ def main():
 
     try:
         parcel_count = rest_count(base_url, headers, "parcel", parcel_query)
-        ub_count = rest_count(base_url, headers, "unit_business", ub_query)
+        if scope:
+            ub_count = rest_count(base_url, headers, "unit_business", ub_query)
+        else:
+            ub_count = direct_count(publish_snapshot.build_exists_sql(snapshot_ym))
     except RuntimeError as e:
-        print("[에러] REST 교차 확인 실패: {}".format(e))
+        print("[에러] 교차 확인 실패 — 행은 이미 들어갔고 표지는 안 올렸습니다: {}".format(e))
         return 1
 
     # parcel은 누적 테이블이라 "총행수 == 이번 스캔 수"로는 판정할 수 없다
@@ -1295,12 +1334,12 @@ def main():
     print("  parcel        스캔 고유 PNU {:,} / 전송 {:,} / 신규 {:,} (적재 전 {:,} → 후 {:,})  [{}]".format(
         result["parcel_count"], sent["parcel"], parcel_new, parcel_before, parcel_count,
         "일치" if parcel_ok else "불일치 — 확인 필요"))
-    print("  unit_business {} {:,} vs REST count {:,}  [{}]".format(
-        ub_label, ub_expected, ub_count,
+    print("  unit_business {} {:,} vs {} count {:,}  [{}]".format(
+        ub_label, ub_expected, "REST" if scope else "직통", ub_count,
         "일치" if ub_ok else "불일치 — 확인 필요"))
 
     if not (parcel_ok and ub_ok):
-        print("[에러] REST 교차검증 불일치 — 위 결과를 확인하세요.")
+        print("[에러] 교차검증 불일치 — 위 결과를 확인하세요.")
         return 1
 
     # 분기 표지(결정 0035) — 전국 적재 + 교차검증 일치 뒤에만 '다 들어온 분기'를 적는다.
@@ -1321,9 +1360,10 @@ def main():
     # 칸이 생기기 전 적재기로 일부를 넣다 이어 넣은 섞인 분기다. 표지를 올리지 않는다(올리면 post_load 가 그
     # 분기를 화면에 낸다). ⓘ 옛·같은 분기 재적재(위)는 건너뛴다 — 옛 분기는 null 이 정상이다(👤 D1 append only).
     try:
-        null_rows = basement_unknown_null_count(base_url, headers, snapshot_ym)
+        null_rows = basement_unknown_null_count(snapshot_ym)
     except RuntimeError as e:
-        print("[에러] 적재 직후 확인(지하인데 층 모름 칸 null 수) 조회 실패: {}".format(e))
+        print("[에러] 적재 직후 확인(지하인데 층 모름 칸 null 수) 조회 실패 — 행은 이미 들어갔고 "
+              "표지는 안 올렸습니다: {}".format(e))
         return 1
     print("  floor_basement_unknown null {:,}행 (기대 0)  [{}]".format(
         null_rows, "일치" if null_rows == 0 else "섞임 — 확인 필요"))

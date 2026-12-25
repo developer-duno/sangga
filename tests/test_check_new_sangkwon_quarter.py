@@ -306,8 +306,52 @@ def test_main_fails_when_current_item_unreadable(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(chk, "fetch_current_item", boom)
     assert chk.main([]) == 1
     got = capsys.readouterr()
-    assert "포털 목록 조회 실패" in got.err
-    assert "없음" not in got.out
+    assert "안내 쪽 확인 실패" in got.err and "이름을 못 정했습니다" in got.err
+    assert got.out == ""  # "새 분기: 없음" 화면을 찍지 않는다
+
+
+def test_main_fails_when_current_item_is_older_than_the_baseline(monkeypatch, capsys, tmp_path):
+    """쪽 전체가 옛 판이거나 기준선을 먼 날짜로 잘못 올렸을 때 '없음·0' 으로 조용해지지 않는다."""
+    monkeypatch.chdir(tmp_path)
+    fake_portal(monkeypatch, ["자료_20260331"], "자료_20260630", known="20260930")
+    assert chk.main([]) == 1
+    got = capsys.readouterr()
+    assert "자료_20260630" in got.err and "20260930" in got.err
+    assert got.out == ""
+
+
+def test_main_fails_when_only_the_name_field_is_old(monkeypatch, capsys, tmp_path):
+    """이름 칸(alternateName)만 옛 20260930 이고 보이는 글자는 20261231 — 진짜 fetch_current_item 까지 통째로."""
+    page = (
+        "<title>소상공인시장진흥공단_상가(상권)정보_20261231 | 공공데이터포털</title>"
+        '"alternateName":"소상공인시장진흥공단_상가(상권)정보_20260930"'
+        'value="uddi:86f46f63-829a-46c1-abdd-d8e66846b6da"'
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out.txt"))
+    monkeypatch.setattr(chk, "LATEST_KNOWN_QUARTER", "20260930")
+    monkeypatch.setattr(chk, "fetch_history_list", lambda: (items("자료_20260630"), []))
+    monkeypatch.setattr("download_sangkwon_history._get", lambda url, timeout=None: page.encode("utf-8"))
+    assert chk.main([]) == 1
+    got = capsys.readouterr()
+    assert "날짜를 못 정했습니다" in got.err and "20261231" in got.err
+    assert got.out == "" and not (tmp_path / "out.txt").exists()
+
+
+@pytest.mark.parametrize("current", [None, "자료_20260630"], ids=["못_읽음", "옛것"])
+def test_main_still_tells_a_new_quarter_found_in_the_list(monkeypatch, capsys, tmp_path, current):
+    """안내 쪽이 이상해도 목록에 새 분기가 있으면 알린다 — 실패 이슈만 열리면 새 분기 이름이 묻힌다."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out.txt"))
+    fake_portal(monkeypatch, ["자료_20261231", "자료_20260930"], current, known="20260930")
+    if current is None:
+        monkeypatch.setattr(chk, "fetch_current_item", lambda: 1 / 0)
+    assert chk.main(["--json"]) == 0
+    got = capsys.readouterr()
+    assert [n["date"] for n in json.loads(got.out)["new"]] == ["20261231"]
+    assert "[경고]" in got.err
+    out = (tmp_path / "out.txt").read_text(encoding="utf-8")
+    assert "found=true" in out and "quarters=20261231" in out
 
 
 def test_main_reports_no_new_quarter(monkeypatch, capsys, tmp_path):

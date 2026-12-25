@@ -131,7 +131,8 @@ def _install_heartbeat(mp, mod, scenario):
 
 
 def _install_quarter(mp, mod, scenario):
-    day = "20991231" if scenario == TELL else "20000101"
+    # 조용할 때의 최신 = 기준선 그대로(더 옛것이면 이 감시는 1 로 끝난다).
+    day = "20991231" if scenario == TELL else mod.LATEST_KNOWN_QUARTER
     # 새 분기는 안내 쪽(최신 1건)에만 뜬다 — 지난 목록은 늘 옛 분기다(2026-12-25 실측).
     items = [{"name": "소상공인시장진흥공단_상가(상권)정보_20000101"}]
     current = {"name": "소상공인시장진흥공단_상가(상권)정보_{}".format(day), "uddi": "uddi:now"}
@@ -237,6 +238,7 @@ TARGETS = {
             "fetch_history_list": None,
             "fetch_current_item": None,
             "merge_current_item": None,
+            "extract_quarter_date": None,
             "find_new_quarters": None,
             "build_issue_body": None,
             "write_github_output": None,
