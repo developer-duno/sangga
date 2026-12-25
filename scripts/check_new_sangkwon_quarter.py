@@ -20,6 +20,11 @@ CLAUDE.md 절대 규칙 6: 분기 스냅샷은 **소급 불가**다. 포털에�
    언제 올라오든 잡는다.
 그래서 이 스크립트는 **알리기만** 하고, 받는 것·적재·백업은 사람이 로컬에서 한다.
 
+어디를 보나 (2026-12-25 고침)
+----------------------------
+포털의 **최신 분기는 안내 쪽에만** 있고 과거 목록에는 지난 것만 있다. 옛 판은 목록만 봐서
+2026-10-30 에 올라온 20260930 을 8주 동안 "없음"으로 넘겼다. 지금은 둘을 합쳐 판정한다.
+
 쓰는 법
 -------
     python scripts/check_new_sangkwon_quarter.py          # 사람이 눈으로 확인
@@ -42,14 +47,18 @@ SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
-from download_sangkwon_history import fetch_history_list  # noqa: E402
+from download_sangkwon_history import (  # noqa: E402
+    fetch_current_item,
+    fetch_history_list,
+    merge_current_item,
+)
 
 # ── 기준선 ────────────────────────────────────────────────────────────────────
 
 # 이미 받아서 보관 중인 가장 최신 분기(YYYYMMDD). 이보다 뒤면 "새 분기"로 본다.
-# 2026-08-08 실측: data/raw/sangkwon_zips 에 44개 보관, 최신이 20260630.
+# 2026-12-25 실측: data/raw/sangkwon_zips 에 44개 보관, 최신이 20260930(포털 등록 2026-10-30).
 # ⚠️ 새 분기를 받아 적재했으면 **이 값을 올려야** 다음 분기를 제대로 감지한다.
-LATEST_KNOWN_QUARTER = "20260630"
+LATEST_KNOWN_QUARTER = "20260930"
 
 # 파일명 끝의 분기 날짜. download_sangkwon_history.RE_QUARTERLY 와 같은 형태를 보되
 # 여기서는 날짜를 **뽑아내야** 하므로 캡처 그룹을 둔다.
@@ -191,6 +200,7 @@ def main(argv=None):
 
     try:
         items, excluded = fetch_history_list()
+        current = fetch_current_item()
     except Exception as e:  # 네트워크·포털 구조 변경 등
         print("포털 목록 조회 실패: {}".format(e), file=sys.stderr)
         print(
@@ -204,7 +214,8 @@ def main(argv=None):
         print("포털 목록이 비어 있습니다 — 구조가 바뀌었을 가능성이 높습니다.", file=sys.stderr)
         return 1
 
-    new_quarters = find_new_quarters(items)
+    items = merge_current_item(items, current)
+    new_quarters = find_new_quarters(items, LATEST_KNOWN_QUARTER)
 
     if args.json:
         print(json.dumps(
@@ -235,7 +246,7 @@ def main(argv=None):
 
     if new_quarters:
         with open(ISSUE_BODY_FILE, "w", encoding="utf-8") as f:
-            f.write(build_issue_body(new_quarters))
+            f.write(build_issue_body(new_quarters, LATEST_KNOWN_QUARTER))
     write_github_output(new_quarters)
     return 0
 

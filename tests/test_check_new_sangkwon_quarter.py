@@ -267,6 +267,18 @@ def test_write_github_output_writes_found_false(tmp_path, monkeypatch):
 # ── main() 흐름 ───────────────────────────────────────────────────────────────
 
 
+def fake_portal(monkeypatch, history, current, excluded=(), known="20260630"):
+    """포털 두 곳(과거 목록 · 안내 쪽)을 가짜로 막고 기준 분기를 고정한다.
+
+    기준을 여기서 고정하므로 LATEST_KNOWN_QUARTER 를 올려도 이 시험들은 그대로다.
+    """
+    monkeypatch.setattr(chk, "LATEST_KNOWN_QUARTER", known)
+    monkeypatch.setattr(chk, "fetch_history_list", lambda: (items(*history), list(excluded)))
+    monkeypatch.setattr(
+        chk, "fetch_current_item", lambda: {"name": current, "uddi": "uddi:now"}
+    )
+
+
 def test_main_fails_when_portal_unreachable(monkeypatch, capsys):
     def boom():
         raise RuntimeError("연결 실패")
@@ -278,16 +290,29 @@ def test_main_fails_when_portal_unreachable(monkeypatch, capsys):
 
 def test_main_fails_when_portal_returns_empty(monkeypatch, capsys):
     """빈 목록을 '새 분기 없음'으로 조용히 넘기면 구조 변경을 영영 못 알아챈다."""
-    monkeypatch.setattr(chk, "fetch_history_list", lambda: ([], []))
+    fake_portal(monkeypatch, [], "자료_20260930")
     assert chk.main([]) == 1
     assert "비어 있습니다" in capsys.readouterr().err
 
 
+def test_main_fails_when_current_item_unreadable(monkeypatch, capsys, tmp_path):
+    """최신 1건을 못 읽었는데 목록만 보고 '없음'이라 하면 8주 침묵이 되풀이된다."""
+    monkeypatch.chdir(tmp_path)
+    fake_portal(monkeypatch, ["자료_20260630"], "자료_20260930")
+
+    def boom():
+        raise RuntimeError("안내 쪽에서 최신 분기 이름을 못 정했습니다: []")
+
+    monkeypatch.setattr(chk, "fetch_current_item", boom)
+    assert chk.main([]) == 1
+    got = capsys.readouterr()
+    assert "포털 목록 조회 실패" in got.err
+    assert "없음" not in got.out
+
+
 def test_main_reports_no_new_quarter(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        chk, "fetch_history_list", lambda: (items("자료_20260630"), [])
-    )
+    fake_portal(monkeypatch, ["자료_20260630"], "자료_20260930", known="20260930")
     assert chk.main([]) == 0
     assert "새 분기             : 없음" in capsys.readouterr().out
     # 새 분기가 없으면 이슈 본문 파일을 만들지 않는다
@@ -296,23 +321,33 @@ def test_main_reports_no_new_quarter(monkeypatch, capsys, tmp_path):
 
 def test_main_writes_issue_body_when_new(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        chk, "fetch_history_list", lambda: (items("자료_20260930"), [])
-    )
+    # 2026-12-25 실제 모양: 과거 목록의 끝은 20260630, 20260930 은 안내 쪽에만 있다.
+    fake_portal(monkeypatch, ["자료_20260630", "자료_20260331"], "자료_20260930")
     assert chk.main([]) == 0
     body = (tmp_path / chk.ISSUE_BODY_FILE).read_text(encoding="utf-8")
     assert "2026-09-30" in body
+    assert "최신 분기)은 `20260630` 입니다" in body
 
 
 def test_main_json_output(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        chk, "fetch_history_list", lambda: (items("자료_20260930"), ["포천시 업소수"])
-    )
+    fake_portal(monkeypatch, ["자료_20260630"], "자료_20260930", excluded=["포천시 업소수"])
     assert chk.main(["--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["new"] == [{"date": "20260930", "name": "자료_20260930"}]
+    assert data["latest_known"] == "20260630"
+    assert data["portal_total"] == 2
     assert data["excluded"] == 1
+
+
+def test_main_counts_a_quarter_in_both_places_once(monkeypatch, capsys, tmp_path):
+    """같은 분기가 목록과 안내 쪽에 다른 이름으로 있어도 한 건이다."""
+    monkeypatch.chdir(tmp_path)
+    fake_portal(monkeypatch, ["상가정보_20260930", "상가정보_20260630"], "공단_상가정보_20260930")
+    assert chk.main(["--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [n["date"] for n in data["new"]] == ["20260930"]
+    assert data["portal_total"] == 2
 
 
 # ── 감시 워크플로우 자체 점검 (조용한 실패 방지) ─────────────────────────────
