@@ -112,6 +112,12 @@ export function AppFooter({ feedbackContext, lead = null, phoneOrder = false }: 
           바로 다음에 오는 것이 자연스럽다. 서버가 못 답하면 이 자리만 조용히 빈다. */}
       <DataFreshness />
 
+      {/* 사업자 정보 한 줄(👤 2026-12-25 「그림대로 넣기」) — 미분양 사이트 꼬리말과 같은 글, 값은 사업자등록증 그대로.
+          그룹 이름은 여전히 붙이지 않는다. 종이에서는 빠진다(`@media print` 의 `.foot__biz`). */}
+      <p className="foot__biz">
+        이로움기획 | 대표 김상원 | <span className="foot__biz-no">사업자등록번호 267-02-01775</span>
+      </p>
+
       <FeedbackBox context={feedbackContext} />
     </footer>
   );

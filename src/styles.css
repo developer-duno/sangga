@@ -4421,6 +4421,19 @@ body {
   color: var(--accent);
 }
 
+/* 사업자 정보 한 줄 — 안내 글과 같은 옅은 글자색. 종이에서는 빠진다. */
+.foot__biz {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* 좁은 화면에서 등록번호가 하이픈에서 끊기지 않게 통째로 다음 줄로. */
+.foot__biz-no {
+  white-space: nowrap;
+}
+
 .fb {
   margin-top: 16px;
 }
@@ -6453,6 +6466,7 @@ body {
   .links,
   /* 형제 사이트 링크도 같은 이유로 통째로 뺀다 — 눌러야 뜻이 있는 문이다. */
   .family,
+  .foot__biz,
   .card__caret,
   .floor__caret,
   /* ⛔ 접기 버튼만 뺀다 — 그 **안의 공고 줄들은 아래에서 되살린다**(내용이지 장치가 아니다). */

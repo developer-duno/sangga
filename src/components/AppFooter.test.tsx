@@ -95,3 +95,13 @@ describe('AppFooter — 이 화면을 어디까지 믿어도 되나 (결정 0041
     expect(list.textContent).not.toContain('"추정"이라고');
   });
 });
+
+describe('AppFooter — 사업자 정보 한 줄 (👤 2026-12-25)', () => {
+  it('사업자등록증 글자 그대로 한 번만 나오고, 의견함 바로 앞에 선다', () => {
+    const { container } = render(<AppFooter />);
+    const lines = container.querySelectorAll('.foot__biz');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].textContent).toBe('이로움기획 | 대표 김상원 | 사업자등록번호 267-02-01775');
+    expect(lines[0].nextElementSibling?.classList.contains('fb')).toBe(true);
+  });
+});
