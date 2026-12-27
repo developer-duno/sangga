@@ -99,7 +99,7 @@ export function AppFooter({ feedbackContext, lead = null, phoneOrder = false }: 
           <li>
             <a
               className="family__a"
-              href="https://www.xn--hg3bi2ac4o1ig57cnoa.com"
+              href="https://xn--hg3bi2ac4o1ig57cnoa.com"
               rel="noopener noreferrer"
               target="_blank"
             >
