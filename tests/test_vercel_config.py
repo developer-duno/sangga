@@ -200,7 +200,7 @@ def test_functions_run_next_to_the_seoul_database():
     """서버 조각(`api/building.ts`·`api/hub.ts`)이 서울(icn1)에서 도는가 — DB(Supabase)가 서울에 있다.
 
     이 줄이 없으면 Vercel 기본값인 미국 동부(iad1)에서 돌아 건물 화면을 만들 때마다 태평양을 건너
-    자료를 읽는다(2026-12-22~29 실측: 11만여 번 전부 iad1 · 걸린 시간 중간값 0.63초).
+    자료를 읽는다(2026-12-22~29 실측: 건물 조각 11만여 번 전부 iad1 · 날마다 낸 중간값의 평균 0.63초).
     ⚠️ 못 보는 것: 실제 배포가 어디서 도는지 — 응답 머리 `x-vercel-id` 의 둘째 칸으로 본다(결정 0037 §7).
     """
     assert load_config().get("regions") == ["icn1"]
