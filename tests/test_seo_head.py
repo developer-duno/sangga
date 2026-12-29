@@ -12,8 +12,8 @@ JS 를 안 돌리므로 **첫 HTML 의 글자**만 본다 — 여기가 틀리�
 - 태그가 **두 번** 들면 봇마다 아무거나 고른다 → 각 태그 정확히 1개.
 - 주소가 localhost·미리보기 주소로 새면 검색이 엉뚱한 곳을 정본으로 잡는다 → 전부 정식 주소.
 - 설명 글에 금지어(절대 규칙 2)가 들면 그대로 검색 결과에 실린다.
-- robots.txt 는 학습용·광고 조사용 네 봇만 막는다(👤 2026-12-22 결정 0047). 그 밖의 봇이 막히거나
-  네 봇이 풀리면 사장님 결정이 조용히 뒤집힌다.
+- robots.txt 는 학습용·광고 조사용 다섯 봇만 막는다(👤 2026-12-22 결정 0047 · 2026-12-29 덧붙임). 그 밖의 봇이 막히거나
+  그 다섯이 풀리면 사장님 결정이 조용히 뒤집힌다.
 - 탭 제목 정본(`seo.ts`)과 첫 HTML 제목이 갈리면 같은 페이지가 두 이름을 갖는다.
 
 ⛔ 탐지는 아래 작은 함수들로 빼서, 가드 본체와 양성 대조(가짜 HTML)가 같은 함수를 지난다.
@@ -31,8 +31,8 @@ ROOT = Path(__file__).resolve().parent.parent
 INDEX_HTML = ROOT / "index.html"
 ROBOTS = ROOT / "public" / "robots.txt"
 SITEMAP = ROOT / "public" / "sitemap.xml"
-#: 막는 봇 — 이 넷만(결정 0047). 늘리거나 줄이는 것은 사장님 결정.
-BLOCKED_BOTS = {"claudebot", "gptbot", "meta-externalagent", "semrushbot"}
+#: 막는 봇 — 이 다섯만(결정 0047 · serankingbacklinksbot 은 2026-12-29 덧붙임). 늘리거나 줄이는 것은 사장님 결정.
+BLOCKED_BOTS = {"claudebot", "gptbot", "meta-externalagent", "semrushbot", "serankingbacklinksbot"}
 OG_IMAGE = ROOT / "public" / "og-image.png"
 SEO_TS = ROOT / "src" / "lib" / "seo.ts"
 
@@ -344,9 +344,10 @@ def test_control_robots_disallow_and_wrong_sitemap_are_caught():
     for bot in ("Googlebot", "Yeti", "OAI-SearchBot"):
         assert f"막으면 안 되는 봇 막힘: {bot.lower()}" in robots_problems(good + f"\nUser-agent: {bot}\nDisallow: /\n")
     assert "막으면 안 되는 봇 막힘: *" in robots_problems(good.replace("\nAllow: /", "\ndisallow : /"))
-    # 네 봇 묶음의 빈 줄이 사라져 `*` 묶음과 붙어도, 한 봇이 빠져도 잡는다
+    # 막는 봇 묶음의 빈 줄이 사라져 `*` 묶음과 붙어도, 한 봇이 빠져도 잡는다
     assert "막으면 안 되는 봇 막힘: *" in robots_problems(good.replace("Allow: /\n\nUser-agent: ClaudeBot", "User-agent: ClaudeBot"))
     assert robots_problems(good.replace("User-agent: GPTBot\n", "")) == ["막아야 할 봇이 안 막힘: gptbot"]
+    assert robots_problems(good.replace("User-agent: SERankingBacklinksBot\n", "")) == ["막아야 할 봇이 안 막힘: serankingbacklinksbot"]
     # 구글은 막히는데 엄격한 해석기는 못 보는 꼴 셋(첫머리 BOM · 콜론 빠짐 · 오타)
     for text in (
         "\ufeff" + "User-agent: Googlebot\nDisallow: /\n\n" + good,
