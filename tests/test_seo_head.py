@@ -31,8 +31,12 @@ ROOT = Path(__file__).resolve().parent.parent
 INDEX_HTML = ROOT / "index.html"
 ROBOTS = ROOT / "public" / "robots.txt"
 SITEMAP = ROOT / "public" / "sitemap.xml"
-#: 막는 봇 — 이 다섯만(결정 0047 · serankingbacklinksbot 은 2026-12-29 덧붙임). 늘리거나 줄이는 것은 사장님 결정.
-BLOCKED_BOTS = {"claudebot", "gptbot", "meta-externalagent", "semrushbot", "serankingbacklinksbot"}
+#: 막는 봇 — 이 아홉만(결정 0047 과 그 덧붙임). 회사 안내문에 학습용·광고 조사용이라 적혀 있고 검색에 이점이 없는 봇은
+#: 여쭙지 않고 더한 뒤 알린다(👤 2026-12-29) · 줄이는 것과 그 밖의 봇은 사장님 결정.
+BLOCKED_BOTS = {
+    "claudebot", "gptbot", "meta-externalagent", "semrushbot", "serankingbacklinksbot",
+    "mj12bot", "serpstatbot", "reflectionbot", "elevenlabscrawler",
+}
 OG_IMAGE = ROOT / "public" / "og-image.png"
 SEO_TS = ROOT / "src" / "lib" / "seo.ts"
 
@@ -348,6 +352,7 @@ def test_control_robots_disallow_and_wrong_sitemap_are_caught():
     assert "막으면 안 되는 봇 막힘: *" in robots_problems(good.replace("Allow: /\n\nUser-agent: ClaudeBot", "User-agent: ClaudeBot"))
     assert robots_problems(good.replace("User-agent: GPTBot\n", "")) == ["막아야 할 봇이 안 막힘: gptbot"]
     assert robots_problems(good.replace("User-agent: SERankingBacklinksBot\n", "")) == ["막아야 할 봇이 안 막힘: serankingbacklinksbot"]
+    assert robots_problems(good.replace("User-agent: MJ12bot\n", "")) == ["막아야 할 봇이 안 막힘: mj12bot"]
     # 구글은 막히는데 엄격한 해석기는 못 보는 꼴 셋(첫머리 BOM · 콜론 빠짐 · 오타)
     for text in (
         "\ufeff" + "User-agent: Googlebot\nDisallow: /\n\n" + good,
