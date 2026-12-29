@@ -237,7 +237,7 @@ def test_index_json_ld_is_one_block_with_visible_facts_only():
     }
 
 
-def test_robots_blocks_only_the_four_bots_and_points_to_sitemap():
+def test_robots_blocks_only_the_listed_bots_and_points_to_sitemap():
     assert robots_problems(ROBOTS.read_text(encoding="utf-8")) == []
 
 
