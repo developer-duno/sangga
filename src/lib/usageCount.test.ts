@@ -17,7 +17,8 @@ type Opts = {
   host?: string;
   search?: string;
   webdriver?: boolean;
-  nav?: string;
+  /** 탐색 종류. `null` = 값을 못 읽는 브라우저. */
+  nav?: string | null;
   phone?: boolean;
   storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 };
@@ -33,7 +34,7 @@ async function open(o: Opts = {}) {
     matchMedia: () => ({ matches: o.phone ?? false }),
   });
   vi.stubGlobal('navigator', { webdriver: o.webdriver ?? false });
-  vi.stubGlobal('performance', { getEntriesByType: () => [{ type: o.nav ?? 'navigate' }] });
+  vi.stubGlobal('performance', { getEntriesByType: () => (o.nav === null ? [] : [{ type: o.nav ?? 'navigate' }]) });
   const m = await import('./usageCount');
   return {
     ...m,
@@ -105,6 +106,22 @@ describe('usageCount — 무엇이 나가나', () => {
     expect(await sentNow()).toEqual([`page_open/${entry}`]);
   });
 
+  it.each([
+    ['navigate', 'bld'],
+    ['reload', 'reload'],
+    ['back_forward', 'reload'],
+    ['prerender', 'bld'],
+    [null, 'bld'],
+  ])('건물 주소를 탐색 종류 %s 로 열면 들어온 화면 = %s (몸짓 뒤 사건도 같은 값)', async (nav, entry) => {
+    const p = await open({ search: `?sgg=11680&bld=${BLD_A}`, nav });
+    p.gesture();
+    expect(await sentNow()).toEqual([`page_open/${entry}`, `page_engaged/${entry}`]);
+  });
+
+  it('역할 이름과 서버 낱말의 짝', async () => {
+    expect((await open()).ROLE_DETAIL).toEqual({ 투자자: 'investor', 창업자: 'founder', 중개사: 'broker' });
+  });
+
   it('사람 몸짓 전에는 page_open 만 · 지어낸 몸짓은 몸짓이 아니다 · 첫 몸짓에 page_engaged 1번', async () => {
     const p = await open();
     p.countOnce('search');
@@ -167,6 +184,27 @@ describe('usageCount — 한국 날짜', () => {
 });
 
 describe('usageCount — 건물', () => {
+  it('같은 건물만 두 번 열면 first 하나뿐 — 둘째 곳으로 안 센다', async () => {
+    const p = await open();
+    p.gesture();
+    await forget();
+    p.countBuildingOpen(BLD_A);
+    p.countBuildingOpen(BLD_A);
+    expect(await sentNow()).toEqual(['bld_open/first']);
+  });
+
+  it('한국 자정을 넘기면 다시 first 부터 — 어제 본 건물도 새로 센다', async () => {
+    const p = await open();
+    p.gesture();
+    p.countBuildingOpen(BLD_A);
+    p.countBuildingOpen(BLD_B);
+    await forget();
+    at('2027-01-04T15:00:00Z'); // 한국 1/5 0:00
+    p.countBuildingOpen(BLD_A);
+    p.countBuildingOpen(BLD_B);
+    expect(await sentNow()).toEqual(['bld_open/first', 'bld_open/second']);
+  });
+
   it('A · A · B · C → first 1 · second 1 · 셋째는 0', async () => {
     const p = await open();
     p.gesture();

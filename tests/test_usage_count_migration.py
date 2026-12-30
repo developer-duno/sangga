@@ -8,7 +8,9 @@
      · 공개키에 여는 문은 api.count_usage · api.get_usage_signal 둘뿐 · 숫자·합치기 함수에 api 쌍둥이 0
      · 주 합계 표를 지우는 코드 0 · 91일은 본문 상수 · 화면 카드 열쇠 = 허용 값 · 허용 총계 41
      · 덩어리: lock_timeout 이 begin 앞 · begin/commit 하나 · notify 는 commit 뒤 · 새 객체만
-  ② 실행 가드(로컬 PostgreSQL 이 있을 때만 · CI 는 건너뛴다)
+  ② 실행 가드(로컬 PostgreSQL 이 있을 때만 · ⛔ CI 는 건너뛴다)
+     ⛔ 이 마이그나 schema.sql 의 세는 장치 함수를 고치면 서브 컴퓨터에서 이 파일을 `--pg` 로 돌린다 — CI 는 ①(글자 가드)만
+       보므로, 두 파일을 똑같이 틀리게 고치면 CI 는 초록이다.
      마이그를 **통째로** 돌린 뒤 세기·상한·합치기·신호·권한을 실제로 부른다.
      ⓘ 시각은 밖에서 넣는다 — 함수들의 search_path 앞에 가짜 now() 가 든 스키마를 끼워(본문은 그대로) 원하는 순간을
        '지금'으로 만든다. 실제로 흐른 시간에 기대는 단언은 0 이다.
@@ -223,6 +225,14 @@ create function clock.now() returns timestamptz language sql stable
                 for n, s in CLOSED if n != "usage_week_start")
 
 PAGE = ("bld", "naver", "phone", "return")
+# 서버가 받는 낱말 전부 — 화면이 보내는 것과 같다. 여기 없는 것은 전부 버려야 한다.
+ENTRIES = ("home", "hub", "bld", "reload")
+REFS = ("google", "naver", "direct", "internal", "other")
+CARDS = ("district", "floors", "industry", "tx", "floorgap", "rent", "openclose", "sales", "pop", "history",
+         "lhNotice", "txFlow")
+DETAILS = {"bld_open": ("first", "second"), "search": ("-",), "share_copy": ("-",), "print": ("-",),
+           "feedback_sent": ("-",), "role_pick": ("investor", "founder", "broker", "browse", "clear"),
+           "card_open": CARDS}
 
 
 @pytest.fixture(scope="module")
@@ -328,6 +338,34 @@ class TestCounting:
         assert db.daily() == {("2027-01-06", "search", "detail", "-"): 1,
                               ("2027-01-06", "role_pick", "detail", "clear"): 1}
 
+    def test_every_word_the_screen_sends_is_counted(self, db):
+        """막는 쪽만 보면 맞는 낱말까지 버려도 초록이다 — 받는 낱말 전부를 하나씩 센다."""
+        wanted = {}
+        for event in ("page_open", "page_engaged"):
+            for args in ([(e, "direct", "pc", "first") for e in ENTRIES] + [("home", r, "pc", "first") for r in REFS]
+                         + [("home", "direct", d, v) for d in ("phone", "pc") for v in ("first", "return")]):
+                assert db.count(event, *args) is True, (event, args)
+                for dim, val in zip(("entry", "ref", "device", "visit"), args):
+                    key = ("2027-01-06", event, dim, val)
+                    wanted[key] = wanted.get(key, 0) + 1
+        for event, details in DETAILS.items():
+            for detail in details:
+                assert db.count(event, detail) is True, (event, detail)
+                wanted[("2027-01-06", event, "detail", detail)] = 1
+        assert db.daily() == wanted
+
+    @pytest.mark.parametrize("text", ["아무 글", "", "first ", "x" * 5000])
+    def test_no_event_takes_free_text(self, db, text):
+        """⛔ 한 사건이라도 아무 글이나 받으면 공개키로 줄을 끝없이 늘릴 수 있다."""
+        for event in DETAILS:
+            assert db.count(event, text) is False, event
+        for event in ("page_open", "page_engaged"):
+            for i in range(4):
+                args = list(PAGE)
+                args[i] = text
+                assert db.count(event, *args) is False, (event, i)
+        assert db.daily() == {}
+
     @pytest.mark.parametrize("args", [
         ("search", "-", "google"),                              # 갈래는 화면 사건에만
         ("search", "강남"), ("nope",), (None,), ("_rate_limited", "human"),
@@ -368,7 +406,19 @@ class TestCaps:
         assert db.daily()[("2027-01-06", "_rate_limited", "detail", "auto")] == 1
         assert ("2027-01-06", "_rate_limited", "detail", "human") not in db.daily()
 
-    @pytest.mark.parametrize("bucket,cap,args", [("auto", 20000, ("page_open",) + PAGE), ("human", 3000, ("search",))])
+    def test_each_bucket_counts_only_its_own(self, db):
+        for args in (("search",), ("page_open",) + PAGE, ("page_engaged",) + PAGE, ("print",), ("search",)):
+            assert db.count(*args) is True
+        assert sorted(db.run("select bucket, n, day_n from usage_count_gate")) == [
+            ("auto", 1, 1), ("engaged", 1, 1), ("human", 3, 3)]
+
+    def test_human_cap_does_not_starve_engaged(self, db):
+        self.fill(db, "human", 60, 3000)
+        assert db.count("search") is False
+        assert db.count("page_engaged", *PAGE) is True
+
+    @pytest.mark.parametrize("bucket,cap,args", [("auto", 20000, ("page_open",) + PAGE), ("human", 3000, ("search",)),
+                                                 ("engaged", 3000, ("page_engaged",) + PAGE)])
     def test_day_cap_and_it_opens_the_next_korean_day(self, db, bucket, cap, args):
         self.fill(db, bucket, 0, cap - 1)
         assert [db.count(*args) for _ in range(2)] == [True, False]
@@ -382,6 +432,13 @@ class TestCaps:
         self.fill(db, "human", 60, 60)
         db.at("2027-01-06 11:59:59+09")
         assert db.count("search") is False
+
+    def test_a_late_request_from_yesterday_does_not_reopen_today(self, db):
+        """자정 바로 앞에 떠난 요청이 늦게 와도 오늘 센 수가 0 으로 안 돌아간다."""
+        db.gate("human", "2027-01-07 00:00:00+09", 0, "2027-01-07", 3000)
+        db.at("2027-01-06 23:59:59+09")
+        assert db.count("search") is False
+        assert db.run("select day::text, day_n from usage_count_gate") == [("2027-01-07", 3000)]
 
     def test_two_at_once_cannot_both_pass_the_last_seat(self, db, pg):
         self.fill(db, "human", 59, 59)
@@ -399,13 +456,38 @@ class TestCaps:
         other.conn.close()
         assert got == [False]
 
+    def test_reading_and_adding_are_one_step(self, db, pg):
+        """둘이 함께 「59통째」를 읽고 둘 다 들어가는 틈 — 재기와 더하기 사이를 잠가야 막힌다.
 
-def wait_until_blocked(pg):
+        위 시험은 이 틈을 못 본다(첫째가 이미 더한 뒤라 둘째는 그 줄에서 저절로 기다린다). 여기서는 더하기 직전에 둘을
+        함께 세워 둔다: 더하기 앞 방아쇠가 자물쇠 42 를 기다리고, 그 자물쇠는 둘 다 기다리는 것을 본 뒤에 푼다.
+        """
+        self.fill(db, "human", 59, 59)
+        db.run("create function hold() returns trigger language plpgsql as "
+               "$f$ begin perform pg_advisory_xact_lock_shared(42); return null; end $f$; "
+               "create trigger t before update on usage_count_gate for each statement execute function hold();")
+        db.run("select pg_advisory_lock(42)")
+        two, got = [Db(pg), Db(pg)], []
+        for d in two:
+            d.at("2027-01-06 12:00:00+09")
+        threads = [threading.Thread(target=lambda d=d: got.append(d.count("search"))) for d in two]
+        for i, th in enumerate(threads):
+            th.start()
+            wait_until_blocked(pg, i + 1)
+        db.run("select pg_advisory_unlock(42)")
+        for th in threads:
+            th.join(30)
+        for d in two:
+            d.conn.close()
+        assert sorted(got) == [False, True]
+
+
+def wait_until_blocked(pg, waiting=1):
     """다른 연결이 잠금을 기다리는 줄이 보일 때까지 — 잠든 시간이 아니라 사실을 기다린다."""
     eye = Db(pg)
     try:
         for _ in range(200):
-            if eye.one("select count(*) from pg_locks where not granted"):
+            if eye.one("select count(*) from pg_locks where not granted") >= waiting:
                 return
             time.sleep(0.05)
         raise AssertionError("둘째 연결이 잠금에서 안 기다렸다 — 겹침이 만들어지지 않았다")
@@ -503,6 +585,19 @@ class TestRollup:
         assert db.daily()[("2027-04-08", "search", "detail", "-")] == 1
         assert db.daily()[("2026-12-30", "search", "detail", "-")] == 3
 
+    def test_a_rollup_that_runs_out_of_time_does_not_stop_the_count(self, db):
+        """시간 한도에 걸린 합치기(QUERY_CANCELED)는 others 가 안 잡는다 — 그래도 그날 줄은 서야 한다."""
+        db.count("search")
+        db.seed("2026-12-30", 3)
+        # 한도(1초)보다 훨씬 느린 합치기 — 취소가 오면 바로 끝나 시험은 1초 남짓이다.
+        db.run(self.BREAK.replace("raise exception 'boom';", "perform pg_sleep(60); return new;"))
+        db.at("2027-04-08 12:00:00+09")
+        db.run("set statement_timeout = '1s'")
+        assert db.count("search") is True
+        db.run("reset statement_timeout")
+        assert db.daily()[("2027-04-08", "search", "detail", "-")] == 1
+        assert db.daily()[("2026-12-30", "search", "detail", "-")] == 3 and db.weekly() == {}
+
     def test_the_first_call_of_the_day_moves_the_old_rows(self, db):
         db.count("search")
         db.seed("2026-12-30", 3)
@@ -528,6 +623,29 @@ class TestSignal:
         db.seed("2026-12-28", 1, "page_open", "entry", "home")
         assert self.signal(db) == "no_human"
         db.seed("2027-01-03", 1, "page_engaged", "entry", "home")
+        assert self.signal(db) == "counting"
+
+    WEEK = tuple("2027-01-{:02d}".format(d) for d in range(4, 11))      # 월~일
+
+    @pytest.mark.parametrize("flooded,visited", [
+        ((), WEEK),                                                    # 공격 없음
+        (WEEK, WEEK),                                                  # 날마다 검색으로 하루 상한까지
+        (WEEK[:2] + WEEK[3:], WEEK),                                   # 수요일만 비움 · 그날 손님 있음
+        (WEEK[:2] + WEEK[3:], WEEK[:2] + WEEK[3:]),                    # 수요일만 비움 · 그날만 손님 없음
+    ], ids=["none", "every-day", "spare-wed-visited", "spare-wed-empty"])
+    def test_flooding_searches_cannot_flip_the_signal(self, db, flooded, visited):
+        """⛔ 공개키로 검색을 쏟아도 진짜 손님의 몸짓은 세어진다 — 신호로 어느 날 사람이 왔는지도 못 알아낸다."""
+        for day in self.WEEK:
+            if day in flooded:
+                for minute in range(51):
+                    db.at("{} 00:{:02d}:00+09".format(day, minute))
+                    db.run("select count_usage('search') from generate_series(1, 60)")
+                assert db.count("print") is False, "하루 상한이 안 찼다 — 공격이 만들어지지 않았다"
+            db.at(day + " 12:00:00+09")
+            if day in visited:
+                db.count("page_open", *PAGE)
+                db.count("page_engaged", *PAGE)
+        db.at("2027-01-11 10:00:00+09")
         assert self.signal(db) == "counting"
 
     def test_the_weeks_next_to_it_do_not_count(self, db):

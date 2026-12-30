@@ -39,9 +39,14 @@ export const NO_COUNT_KEY = 'sangga.noCount';
 /** 이 기기가 처음 온 한국 날짜. 서버로는 first/return 두 낱말만 간다. */
 export const SEEN_KEY = 'sangga.seen';
 
-/** 들어온 길. 새로고침·뒤로가기는 앞 화면이 어디였든 `internal`(그때 `document.referrer` 는 처음 값 그대로 남아 있다). */
+/** 새로고침·뒤로/앞으로로 **다시 뜬** 화면인가. 탐색 종류를 못 읽는 브라우저(값 없음)는 새로 연 것으로 본다. */
+function cameBack(navigationType: string | undefined): boolean {
+  return navigationType === 'reload' || navigationType === 'back_forward';
+}
+
+/** 들어온 길. 다시 뜬 화면은 앞 화면이 어디였든 `internal`(그때 `document.referrer` 는 처음 값 그대로 남아 있다). */
 export function refOf(referrer: string, navigationType: string | undefined): string {
-  if (navigationType === 'reload' || navigationType === 'back_forward') return 'internal';
+  if (cameBack(navigationType)) return 'internal';
   if (referrer === '') return 'direct';
   let host = '';
   try {
@@ -88,7 +93,7 @@ function deviceWord(): 'phone' | 'pc' {
 
 let counting = false;
 let touched = false;
-let entry: 'home' | 'hub' | 'bld' = 'home';
+let entry: 'home' | 'hub' | 'bld' | 'reload' = 'home';
 let ref = 'direct';
 const sent = new Set<string>();
 /** 몸짓 전에 링크로 열린 건물 — 첫 몸짓 때 센다. */
@@ -154,9 +159,10 @@ function start() {
   try {
     counting = decideCounting();
     if (!counting) return;
-    const opened = parseAppUrl(window.location.search);
-    entry = opened.bldId !== null ? 'bld' : opened.sigungu !== null ? 'hub' : 'home';
     const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    const opened = parseAppUrl(window.location.search);
+    // 다시 뜬 화면은 주소에 건물이 있어도 `reload` — 보던 건물을 새로고침한 것이 「건물로 바로 온 손님」으로 세어지면 안 된다.
+    entry = cameBack(nav?.type) ? 'reload' : opened.bldId !== null ? 'bld' : opened.sigungu !== null ? 'hub' : 'home';
     ref = refOf(document.referrer, nav?.type);
     for (const type of ['pointerdown', 'keydown', 'touchstart', 'wheel']) {
       window.addEventListener(type, onGesture, { capture: true, passive: true });

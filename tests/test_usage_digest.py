@@ -150,7 +150,8 @@ def test_reading_failure_is_swallowed_but_written_down(steps):
 
 FAKE_GH = """#!/bin/sh
 case "$1 $2" in
-  "issue list") printf '%s\\n' "$*" > list_args.txt; cat issues.tsv ;;
+  "issue list") printf '%s\\n' "$*" > list_args.txt
+                while [ $# -gt 1 ] && [ "$1" != --limit ]; do shift; done; head -n "${2:-30}" issues.tsv ;;
   "issue create") printf '%s\\n' "$4" > created_title.txt; printf '%s' "$6" > created_body.txt
                   echo "https://github.com/o/r/issues/77" ;;
   "issue comment") printf '%s\\n' "$3" >> commented.txt; printf '%s' "$5" > comment_body.txt ;;
@@ -169,6 +170,13 @@ def _bash():
             pytest.fail("CI 인데 bash 를 못 찾았습니다 — 워크플로 단계 실행 시험을 건너뛸 수 없습니다")
         pytest.skip("bash 가 없습니다(윈도우는 Git Bash 필요)")
     return path
+
+
+BOT = "app/github-actions"      # `gh issue list --json author` 가 이 워크플로의 봇에 주는 이름(사람 계정에는 `/` 가 못 들어간다)
+
+
+def _row(num, title=TITLE, author=BOT):
+    return "{}\t{}\t{}\n".format(num, author, title)
 
 
 def _write(steps, tmp_path, issues="", outcome="success", signal="counting", today="2027-01-11"):
@@ -199,10 +207,11 @@ def _write(steps, tmp_path, issues="", outcome="success", signal="counting", tod
     ("success", "", "이번 주 신호를 못 읽었습니다"),
 ])
 def test_what_gets_written(steps, tmp_path, outcome, signal, line):
-    read = _write(steps, tmp_path, issues="12\t{}\n".format(TITLE), outcome=outcome, signal=signal)
+    read = _write(steps, tmp_path, issues=_row(12), outcome=outcome, signal=signal)
     body = read("patched_body.txt")
     assert body.splitlines() == [
-        line, "", "- 숫자는 여기 적지 않습니다", "- 켠 주의 다음 월요일부터 뜻이 있습니다", "",
+        line, "", "- 숫자는 여기 적지 않습니다", "- 켠 주의 다음 월요일부터 뜻이 있습니다",
+        "- 이 글은 닫아도 다음 주에 다시 열립니다", "",
         "이 글을 쓴 실행: https://example.test/run/1",
     ]
     assert read("comment_body.txt") == body
@@ -218,15 +227,42 @@ def test_dates_are_the_last_finished_week(steps, tmp_path, today):
 
 
 def test_first_time_creates_one_and_comments_on_it(steps, tmp_path):
-    read = _write(steps, tmp_path, issues="5\t방문 세기 신호 (매주 고쳐 씀) 사본\n6\t다른 글\n")
+    read = _write(steps, tmp_path, issues=_row(5, TITLE + " 사본") + _row(6, "다른 글"))
     assert read("created_title.txt") == TITLE + "\n"
     assert read("commented.txt") == "77\n"
     assert read("patched.txt") is None
 
 
 def test_reuses_the_oldest_and_reopens_it(steps, tmp_path):
-    read = _write(steps, tmp_path, issues="120\t{0}\n9\t{0}\n31\t{0}\n8\t다른 글\n".format(TITLE))
+    read = _write(steps, tmp_path, issues=_row(120) + _row(31) + _row(9) + _row(8, "다른 글"))
     assert read("created_title.txt") is None
     assert read("patched.txt") == "PATCH|repos/o/r/issues/9|state=open\n"
     assert read("commented.txt") == "9\n"
     assert "--state all" in read("list_args.txt")
+
+
+@pytest.mark.parametrize("stranger", ["someone", "github-actions", "app/other-bot", ""])
+def test_a_strangers_issue_with_the_same_title_is_never_used(steps, tmp_path, stranger):
+    """공개 레포라 누구나 같은 제목으로 먼저 열 수 있다 — 더 오래됐어도 우리 봇이 연 글만 고른다."""
+    read = _write(steps, tmp_path, issues=_row(40) + _row(3, author=stranger))
+    assert read("patched.txt") == "PATCH|repos/o/r/issues/40|state=open\n"
+    assert read("commented.txt") == "40\n"
+
+
+def test_only_a_strangers_issue_means_ours_is_still_missing(steps, tmp_path):
+    read = _write(steps, tmp_path, issues=_row(3, author="someone"))
+    assert read("created_title.txt") == TITLE + "\n"
+    assert read("patched.txt") is None and read("commented.txt") == "77\n"
+
+
+def test_asks_for_the_columns_it_compares(steps):
+    """가짜 gh 는 `--jq` 를 안 돌린다 — 실제로 부르는 글자가 번호·작성자·제목 차례인지 여기서 본다."""
+    run = _step(steps, WRITE_STEP)["run"]
+    assert "--json number,author,title --jq '.[] | \"\\(.number)\\t\\(.author.login)\\t\\(.title)\"'" in run
+
+
+def test_finds_ours_behind_hundreds_of_newer_issues(steps, tmp_path):
+    """gh 는 새 글부터 준다 — 의견 이슈가 몇백 개 쌓여도 고정 글을 또 만들지 않는다."""
+    read = _write(steps, tmp_path, issues="".join(_row(n, "다른 글") for n in range(900, 10, -1)) + _row(9))
+    assert read("created_title.txt") is None
+    assert read("commented.txt") == "9\n"

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readdirSync, readFileSync } from 'node:fs';
 import type { BuildingHit, FloorRow } from './types';
 
 /**
@@ -9,10 +10,10 @@ const countOnce = vi.hoisted(() => vi.fn());
 const countBuildingOpen = vi.hoisted(() => vi.fn());
 const feedbackOk = vi.hoisted(() => ({ value: true }));
 
-vi.mock('./lib/usageCount', () => ({
+vi.mock('./lib/usageCount', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./lib/usageCount')>()),
   countOnce,
   countBuildingOpen,
-  ROLE_DETAIL: { 투자자: 'investor', 창업자: 'founder', 중개사: 'broker' },
 }));
 vi.mock('./lib/feedback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/feedback')>()),
@@ -59,6 +60,7 @@ const { SectionCard } = await import('./components/SectionCard');
 const { ShareButton } = await import('./components/ShareButton');
 const { FeedbackBox } = await import('./components/FeedbackBox');
 const { SECTION_PLAN } = await import('./lib/sectionCards');
+const { recordPrinted } = await import('./lib/recentPrintedStore');
 
 const counted = () => countOnce.mock.calls.map((c) => (c as string[]).join('/'));
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
@@ -84,6 +86,32 @@ describe('카드', () => {
     expect(counted()).toEqual(['card_open/pop']);
     fireEvent.click(screen.getByRole('button'));
     expect(counted()).toEqual(['card_open/pop']);
+  });
+
+  /* 카드가 남의 열쇠를 달면 에러 없이 딴 카드의 수가 는다. 카드를 새로 붙이거나 옮기면 이 표에 적는다. */
+  it('카드마다 제 열쇠를 단다', () => {
+    const dir = 'src/components/';
+    const used: Record<string, string[]> = {};
+    for (const f of readdirSync(dir).filter((n) => n.endsWith('.tsx') && !n.endsWith('.test.tsx'))) {
+      const code = readFileSync(dir + f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      const keys = [...code.matchAll(/<SectionCard\s+cardKey=(?:"(\w+)"|\{(\w+)\})/g)].map((m) => m[1] ?? `{${m[2]}}`);
+      expect(keys.length, f).toBe([...code.matchAll(/<SectionCard\s/g)].length);
+      if (keys.length > 0) used[f] = keys;
+    }
+    expect(used).toEqual({
+      'CensusPopSection.tsx': ['pop', 'pop'],
+      'EmptySection.tsx': ['{kind}'],
+      'FloorGapSection.tsx': ['floorgap'],
+      'FloorStack.tsx': ['floors', 'district', 'tx'],
+      'HistorySection.tsx': ['history', 'history'],
+      'IndustryMixSection.tsx': ['industry', 'industry'],
+      'LhNoticeSection.tsx': ['lhNotice'],
+      'OpenCloseSection.tsx': ['openclose', 'openclose', 'openclose', 'openclose'],
+      'PopSection.tsx': ['pop', 'pop'],
+      'RentStatSection.tsx': ['rent', 'rent', 'rent'],
+      'SalesSection.tsx': ['sales', 'sales'],
+      'TxFlowSection.tsx': ['txFlow'],
+    });
   });
 });
 
@@ -157,6 +185,15 @@ describe('App', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: /인쇄/ }))[0]);
     expect(counted()).toEqual(['search', 'print']);
     vi.unstubAllGlobals();
+  });
+
+  it('중개사가 「최근 뽑은 건물」에서 다시 연 건물도 넘긴다', async () => {
+    localStorage.setItem('sangga.viewerRole', '중개사');
+    recordPrinted(HIT);
+    render(<App />);
+    click(/최근 뽑은 건물/);
+    click(/테스트빌딩/);
+    expect(countBuildingOpen.mock.calls).toEqual([[BLD]]);
   });
 
   it('링크로 연 건물도 넘긴다 — 되살린 뒤 한 번', async () => {

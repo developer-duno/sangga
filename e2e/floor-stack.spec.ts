@@ -1203,6 +1203,7 @@ test.describe('층별 스택뷰 — 종이로 뽑기', () => {
     await expect(page.locator('.family')).toBeHidden();
     await expect(page.locator('.foot__biz')).toBeHidden();
     await expect(page.locator('.foot__addr')).toBeHidden();
+    await expect(page.locator('.foot__count')).toBeHidden();
     // ⓘ 서울 건물에는 빈 카드가 없다(위 참조) — 빼는 이름표 `card--empty` 는 빈 상태일 때만 붙는다.
     await expect(page.locator('section.card--empty')).toHaveCount(0);
 
@@ -7590,7 +7591,7 @@ test.describe('방문 세는 장치 (결정 0048 물결 2)', () => {
     expect(crashed).toEqual([]);
   });
 
-  test('CV. 정확히 한 번 — 화면 열림은 몸짓 전에 1 · 몸짓 뒤 사람 화면 1 · 검색 두 번에 1 · 건물 1 · 카드는 펼칠 때 1', async ({ page }) => {
+  test('CV. 정확히 한 번 — 화면 열림은 몸짓 전에 1 · 몸짓 뒤 사람 화면 1 · 검색 두 번에 1 · 같은 건물 두 번에 1 · 카드는 펼칠 때 1', async ({ page }) => {
     const sent = await mockCounting(page, true);
     await page.goto('/');
     await expect.poll(() => sent).toEqual(['page_open/home']); // StrictMode 가 두 번 그려도 한 번
@@ -7600,8 +7601,13 @@ test.describe('방문 세는 장치 (결정 0048 물결 2)', () => {
     await expect.poll(() => sent.length).toBe(5);
     await gotoTab(page, '찾기');
     await search(page, '테헤란로');
-    await page.getByRole('button', { name: /테스트빌딩/ }).first().click();
+    // ⛔ 결과 **줄**(`.hit`)을 누른다 — 이름으로 첫 단추를 고르면 PC 두 칸에서는 「← 보던 건물(테스트빌딩)로」라 다시 열기가 아니다.
+    await page.locator('button.hit', { hasText: '테스트빌딩' }).click();
     await expect(page.locator('section.stack').getByRole('heading', { name: '테스트빌딩' })).toBeVisible();
-    expect([...sent].sort()).toEqual(['bld_open/first', 'card_open/floorgap', 'page_engaged/home', 'page_open/home', 'search/-']);
+    // 더 나간 것이 없는지는 **뒤에 보낸 것이 도착한 다음** 본다 — 바로 보면 늦게 오는 요청을 놓치고 초록이 된다.
+    await page.evaluate('window.print = () => {}');
+    await page.getByRole('button', { name: '인쇄 · PDF로 저장' }).click();
+    await expect.poll(() => sent).toContain('print/-');
+    expect([...sent].sort()).toEqual(['bld_open/first', 'card_open/floorgap', 'page_engaged/home', 'page_open/home', 'print/-', 'search/-']);
   });
 });

@@ -10,7 +10,7 @@
 --
 -- 무엇이 생기나 (전부 새 객체 — 기존 표·함수는 한 글자도 안 바꾼다)
 -- ------------------------------------------------------------------
---   ① 표 셋 — usage_count_daily(날짜별 합계) · usage_count_weekly(주 합계 · 기한 없음) · usage_count_gate(상한 통 둘).
+--   ① 표 셋 — usage_count_daily(날짜별 합계) · usage_count_weekly(주 합계 · 기한 없음) · usage_count_gate(상한 통 셋).
 --      셋 다 RLS 켬 + 권한 회수(공개키 0).
 --   ② count_usage(닫힘) + api.count_usage(공개키 · 돌려주는 값 없음) — 화면이 부르는 세는 문.
 --   ③ usage_week_start · rollup_usage_counts(닫힘) — 13주 지난 날 줄을 주 합계로. count_usage 가 통마다 그날 첫 호출 때
@@ -86,7 +86,7 @@ create table if not exists usage_count_weekly (
 comment on table usage_count_weekly is
   '방문 세는 장치의 주 합계 — 13주 지난 날 줄을 주 단위로 합쳐 둔 것. ⛔ 기한이 없다(지우는 코드를 만들지 않는다).';
 
--- 통별 상한을 재는 자리. 줄은 많아야 둘(auto·human)이고 count_usage 가 처음 불릴 때 스스로 만든다.
+-- 통별 상한을 재는 자리. 줄은 많아야 셋(auto·engaged·human)이고 count_usage 가 처음 불릴 때 스스로 만든다.
 create table if not exists usage_count_gate (
   bucket  text        primary key,
   minute  timestamptz not null,
@@ -96,7 +96,7 @@ create table if not exists usage_count_gate (
 );
 
 comment on table usage_count_gate is
-  '방문 세는 장치의 상한 통 둘(auto = 저절로 뜨는 page_open · human = 사람 몸짓 뒤의 나머지). '
+  '방문 세는 장치의 상한 통 셋(auto = 저절로 뜨는 page_open · engaged = 첫 몸짓 page_engaged · human = 그 뒤 누른 것). '
   '이번 분에 센 수와 오늘(한국 날짜) 센 수만 들고 있다.';
 
 -- 숫자는 밖에 안 보인다(👤 결정) — 표 셋 모두 공개키에 닫는다.
@@ -171,7 +171,9 @@ set search_path = public
 as $$
 declare
   v_screen  boolean := coalesce(p_event in ('page_open', 'page_engaged'), false);
-  v_bucket  text    := case when p_event = 'page_open' then 'auto' else 'human' end;
+  -- ⛔ page_engaged 는 자기 통이다 — 주간 신호가 이것 하나로 갈린다. 누른 것들과 한 통이면 공개키로 검색을 쏟아 하루 상한을
+  --    채우는 것만으로 진짜 손님의 몸짓이 버려져 신호가 거짓 「사람 방문 0」이 된다.
+  v_bucket  text    := case p_event when 'page_open' then 'auto' when 'page_engaged' then 'engaged' else 'human' end;
   -- 상한은 안전망이지 사업 기준이 아니다(어림값 — 켠 뒤 2주를 보고 조인다).
   v_cap_min integer := case v_bucket when 'auto' then 120   else 60   end;
   v_cap_day integer := case v_bucket when 'auto' then 20000 else 3000 end;
@@ -184,8 +186,8 @@ begin
   -- 1) 값 검증이 맨 앞이다 — 틀린 값이 상한 통을 깎으면 아무나 엉터리 값으로 진짜 손님을 굶길 수 있다.
   --    모르는 값은 조용히 버린다(예외를 던지지 않는다).
   if v_screen then
-    -- 화면 사건의 세부 = 어느 화면으로 들어왔나(entry).
-    v_ok := p_detail in ('home', 'hub', 'bld')
+    -- 화면 사건의 세부 = 어느 화면으로 들어왔나(entry). 새로고침·뒤로/앞으로 다시 뜬 화면은 주소와 상관없이 reload 다.
+    v_ok := p_detail in ('home', 'hub', 'bld', 'reload')
         and p_ref    in ('google', 'naver', 'direct', 'internal', 'other')
         and p_device in ('phone', 'pc')
         and p_visit  in ('first', 'return');
@@ -228,7 +230,7 @@ begin
     v_new_day    := true;
   end if;
 
-  -- 3) 통별 상한. 통이 둘이라 로봇이 화면을 쏟아 열어도(auto) 사람 쪽(human)은 계속 센다.
+  -- 3) 통별 상한. 통이 갈려 있어 한 통이 차도(로봇이 화면을 쏟아 열거나 누군가 검색을 쏟아도) 다른 통은 계속 센다.
   if v_gate.n >= v_cap_min or v_gate.day_n >= v_cap_day then
     insert into usage_count_daily as d (day, event, dim, val, n)
     values (v_today, '_rate_limited', 'detail', v_bucket, 1)
@@ -255,10 +257,12 @@ begin
   end if;
 
   -- 5) 그날 첫 호출이면 묵은 날 줄을 주 합계로 옮긴다(새 예약을 안 만든다). 옮기다 실패해도 세기는 남는다.
+  -- ⛔ query_canceled 를 따로 적는다 — others 는 시간 초과 취소를 안 잡는다(PostgreSQL 문서 「Trapping Errors」: "OTHERS matches every
+  --    error type except QUERY_CANCELED and ASSERT_FAILURE"). 빠지면 느린 날의 세기가 통째로 되돌려지고 다음 호출도 또 걸린다.
   if v_new_day then
     begin
       perform rollup_usage_counts();
-    exception when others then
+    exception when query_canceled or others then
       null;
     end;
   end if;
@@ -269,8 +273,8 @@ $$;
 
 comment on function count_usage(text, text, text, text, text) is
   '방문 세는 장치 — 정해 둔 사건·값이면 오늘(한국 날짜) 합계에 +1 하고 true, 모르는 값이거나 상한에 걸리면 false. '
-  '상한은 통별로 auto 분당 120 · 하루 20,000 / human 분당 60 · 하루 3,000 이고, 넘친 것은 _rate_limited 줄에 센다. '
-  '화면 사건의 p_detail 은 들어온 화면(home·hub·bld)이다. security definer: 표가 anon 에게 닫혀 있다.';
+  '상한은 통별로 auto 분당 120 · 하루 20,000 / engaged·human 저마다 분당 60 · 하루 3,000 이고, 넘친 것은 _rate_limited 줄에 센다. '
+  '화면 사건의 p_detail 은 들어온 화면(home·hub·bld · 다시 뜬 화면은 reload)이다. security definer: 표가 anon 에게 닫혀 있다.';
 
 revoke all on function count_usage(text, text, text, text, text) from public, anon, authenticated;
 
