@@ -300,7 +300,36 @@ describe('RegionPicker — 구 목록', () => {
     setup();
     await waitFor(() => expect(screen.getByText(/불러오지 못했습니다/)).toBeTruthy());
     expect(screen.getByRole('button', { name: '다시 시도' })).toBeTruthy();
-    // 목록을 못 받으면 "지금 볼 수 있는 지역"을 말할 수 없다 — 불러오는 중이라고 알린다.
-    expect(screen.getByText(/불러오는 중/)).toBeTruthy();
+    // 불러오기는 이미 끝났다 — 실패 옆에 "불러오는 중"이 남으면 기다리면 될 것처럼 읽힌다
+    // (2026-12-31 결정 0048 물결 1 — 예전 시험은 거꾸로 남아 있는 것을 정답으로 봤다).
+    expect(screen.queryByText(/불러오는 중/)).toBeNull();
+  });
+
+  it('「불러오는 중이에요」는 불러오는 동안에만 — 실패하면 사라지고, 다시 시도를 누르면 다시 선다', async () => {
+    const LOADING = '볼 수 있는 지역을 불러오는 중이에요.';
+    let answerFirst!: (v: unknown) => void;
+    rpc.mockReturnValueOnce(new Promise((r) => (answerFirst = r)));
+    setup();
+    expect(screen.getAllByText(LOADING)).toHaveLength(1);
+
+    answerFirst({ data: null, error: { message: 'network error' } });
+    await waitFor(() => expect(screen.getAllByText(/지역 목록을 불러오지 못했습니다/)).toHaveLength(1));
+    expect(screen.queryByText(LOADING)).toBeNull();
+
+    let answerRetry!: (v: unknown) => void;
+    rpc.mockReturnValueOnce(new Promise((r) => (answerRetry = r)));
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(screen.getAllByText(LOADING)).toHaveLength(1);
+
+    answerRetry({ data: [gu()], error: null });
+    await waitFor(() => expect(screen.getByText(/지금 보실 수 있는 지역은/)).toBeTruthy());
+    expect(screen.queryByText(LOADING)).toBeNull();
+  });
+
+  it('받은 목록이 비어 있으면 「아직 볼 수 있는 지역이 없습니다」만 말한다 — 불러오는 중이 아니다', async () => {
+    rpc.mockResolvedValue({ data: [], error: null });
+    setup();
+    await waitFor(() => expect(screen.getByText('아직 볼 수 있는 지역이 없습니다.')).toBeTruthy());
+    expect(screen.queryByText(/불러오는 중/)).toBeNull();
   });
 });

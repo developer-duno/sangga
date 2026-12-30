@@ -824,6 +824,91 @@ describe('BuildingSearch — 가게 이름으로 찾은 땅', () => {
     search(input, '다른가게');
     await waitFor(() => expect(screen.queryByText('옛가게건물')).toBeNull());
   });
+
+  // ── 0건 뒤 확인 요청(`search_scope`) — 2026-12-31 결정 0048 물결 1 ──
+  it.each([
+    ['오류를 돌려주면', () => Promise.resolve({ data: null, error: { message: 'x' } })],
+    ['던지면', () => Promise.reject(new Error('x'))],
+  ])('건물 0건 뒤 확인 요청이 %s 「찾지 못했습니다」가 아니라 검색 실패라고 말한다 — 가게 줄은 그대로', async (_, scope) => {
+    // ⛔ 확인을 못 했으면 없는 것인지 너무 넓은 것인지 **모른다** — "없다"고 단정하면 거짓말이다.
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    rpc.mockImplementation((fn: string) => {
+      if (fn === 'search_scope') return scope();
+      return Promise.resolve({ data: fn === 'search_stores' ? [storeHit()] : [], error: null });
+    });
+    const { input } = setup();
+    search(input, '스타벅스');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '검색' })).toBeTruthy());
+    await waitFor(() => expect(document.querySelectorAll('.msg--error')).toHaveLength(1));
+    expect(document.querySelector('.msg--error')?.textContent).toMatch(/검색에 실패했습니다/);
+    expect(screen.queryByText(/찾지 못했습니다/)).toBeNull();
+    expect(log).toHaveBeenCalledWith('건물 검색 실패', expect.objectContaining({ message: 'x' }));
+    // 부분 실패는 부분으로(결정 0028 결정 4) — 받아 온 가게 결과는 남는다.
+    expect(region()?.querySelectorAll('.stores__row')).toHaveLength(1);
+    log.mockRestore();
+  });
+
+  it('새 검색의 가게 줄이 서는 순간 앞 검색의 건물 줄은 없다 — 확인 요청을 기다리는 동안에도', async () => {
+    let resolveScope!: (v: unknown) => void;
+    rpc.mockImplementation((fn: string, args: { q: string }) => {
+      const first = args.q === '첫검색';
+      if (fn === 'search_scope') return new Promise((r) => (resolveScope = r));
+      if (fn === 'search_stores') {
+        return Promise.resolve({ data: first ? [] : [storeHit({ bld_nm: '새가게건물' })], error: null });
+      }
+      return Promise.resolve({
+        data: first
+          ? [
+              hit({ bld_id: 'a', bld_nm: '앞건물하나', total_cnt: 2 }),
+              hit({ bld_id: 'b', bld_nm: '앞건물둘', total_cnt: 2 }),
+            ]
+          : [],
+        error: null,
+      });
+    });
+    const { input } = setup();
+    search(input, '첫검색');
+    await waitFor(() => expect(document.querySelectorAll('.hit')).toHaveLength(2));
+
+    search(input, '둘째검색');
+    await waitFor(() => expect(screen.getByText('새가게건물')).toBeTruthy());
+    expect(document.querySelectorAll('.hit')).toHaveLength(0);
+    expect(screen.queryByText(/건물 2개/)).toBeNull();
+    // 아직 묻는 중이다 — "없다"고 먼저 말하지 않는다.
+    expect(screen.queryByText(/찾지 못했습니다/)).toBeNull();
+
+    resolveScope({ data: [{ too_broad: false, match_cnt: 0 }], error: null });
+    await waitFor(() => expect(screen.getByText(/찾지 못했습니다/)).toBeTruthy());
+    expect(screen.getByText('새가게건물')).toBeTruthy();
+  });
+
+  it('좁은 화면(오른쪽 자리 없음)에서는 새 검색의 건물 답이 오기 전까지 앞 건물 줄이 그대로 서 있다', async () => {
+    // ⛔ 검색을 누르자마자 비우면 느린 검색 내내 화면이 빈다. PC 두 칸(`listHost`)만 숨기고 「찾는 중…」을 말한다.
+    let resolveSecond!: (v: unknown) => void;
+    rpc.mockImplementation((fn: string, args: { q: string }) => {
+      if (fn !== 'search_buildings') return Promise.resolve({ data: [], error: null });
+      if (args.q === '둘째검색') return new Promise((r) => (resolveSecond = r));
+      return Promise.resolve({
+        data: [
+          hit({ bld_id: 'a', bld_nm: '앞건물하나', total_cnt: 2 }),
+          hit({ bld_id: 'b', bld_nm: '앞건물둘', total_cnt: 2 }),
+        ],
+        error: null,
+      });
+    });
+    const { input } = setup();
+    const names = () => [...document.querySelectorAll('section.search .hit__name')].map((n) => n.textContent);
+    search(input, '첫검색');
+    await waitFor(() => expect(names()).toEqual(['앞건물하나', '앞건물둘']));
+
+    search(input, '둘째검색');
+    await waitFor(() => expect(screen.getByRole('button', { name: '찾는 중…' })).toBeTruthy());
+    expect(names()).toEqual(['앞건물하나', '앞건물둘']);
+
+    resolveSecond({ data: [hit({ bld_id: 'c', bld_nm: '새건물', total_cnt: 1 })], error: null });
+    await waitFor(() => expect(names()).toEqual(['새건물']));
+  });
 });
 
 // ── 안내창이 뜰 때 옛 결과가 남지 않는다 (2026-09-10) ────────────────────────
