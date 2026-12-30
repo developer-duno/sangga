@@ -101,7 +101,7 @@ export function FloorGapSection({
   const sourceBasis = !roneShown ? { rone: null } : roneBasis === null ? undefined : { rone: roneBasis };
 
   return (
-    <SectionCard plan={plan} className="gap card--floorgap" summary={FLOOR_GAP_SUMMARY} sourceBasis={sourceBasis}>
+    <SectionCard cardKey="floorgap" plan={plan} className="gap card--floorgap" summary={FLOOR_GAP_SUMMARY} sourceBasis={sourceBasis}>
       <ol className="gap__heads">
         <li className="gap__head gap__head--base">
           <span className="grade__badge">A등급 · 공식 고시</span> {heads.base}

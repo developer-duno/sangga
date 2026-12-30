@@ -7,6 +7,7 @@ import {
   type FeedbackCategory,
   type FeedbackContext,
 } from '../lib/feedback';
+import { countOnce } from '../lib/usageCount';
 
 /**
  * 보던 사람이 한마디 남기는 자리.
@@ -67,6 +68,7 @@ export function FeedbackBox({ context }: Props) {
     setStatus('sending');
     const ok = await submitFeedback('opinion', trimmed, { ...context, category });
     if (ok) {
+      countOnce('feedback_sent');
       setStatus('sent');
       setBody('');
       setCategory(null);

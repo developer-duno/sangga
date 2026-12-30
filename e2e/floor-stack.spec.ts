@@ -7538,3 +7538,70 @@ test.describe('층별 스택뷰 — 가게 이력 카드 (결정 0045 PR④)', (
     expect(cardOver).toBeLessThanOrEqual(2);
   });
 });
+
+/**
+ * 방문 세는 장치(결정 0048 물결 2) — 자동 조종 브라우저는 안 세므로, 이 묶음만 강제 열쇠(개발 서버 + 자동 조종 + 저장소 표시)를 켠다.
+ * 다른 시험은 열쇠가 없어 이 주소로 아무것도 안 나간다.
+ */
+test.describe('방문 세는 장치 (결정 0048 물결 2)', () => {
+  const COUNT_PATTERN = '**/rest/v1/rpc/count_usage*';
+
+  /** 강제 열쇠를 켜고 세는 주소를 가로챈다 — 보낸 사건을 적어 둔다. 고장 판은 500 과 끊김을 번갈아 준다. */
+  async function mockCounting(page: Page, works: boolean): Promise<string[]> {
+    const sent: string[] = [];
+    await page.addInitScript(() => {
+      (globalThis as unknown as { localStorage: { setItem(k: string, v: string): void } }).localStorage.setItem(
+        'sangga.countForce',
+        '1',
+      );
+    });
+    await page.route(COUNT_PATTERN, async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        await route.fulfill({ status: 204, headers: CORS_HEADERS });
+        return;
+      }
+      const b = route.request().postDataJSON() as { p_event: string; p_detail: string };
+      sent.push(`${b.p_event}/${b.p_detail}`);
+      if (works) await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      else if (sent.length % 2 === 0) await route.abort('connectionreset');
+      else await route.fulfill({ status: 500, headers: CORS_HEADERS, body: '{"message":"x"}' });
+    });
+    return sent;
+  }
+
+  /** 첫 화면 → 구 → 검색 → 건물. */
+  async function walk(page: Page) {
+    await mockOpenSigungu(page);
+    await mockJson(page, SEARCH_PATTERN, [searchHit()]);
+    await mockFloorStack(page);
+    await page.goto('/');
+    await pickGu(page, '서울', '강남구');
+    await search(page, '테헤란로');
+    await page.getByRole('button', { name: /테스트빌딩/ }).first().click();
+    await expect(page.locator('section.stack').getByRole('heading', { name: '테스트빌딩' })).toBeVisible();
+  }
+
+  test('CU. 세는 주소가 500 을 내거나 끊겨도 검색·건물 열림은 그대로 · 화면 오류 0 · 다시 보내지 않는다', async ({ page }) => {
+    const crashed: string[] = [];
+    page.on('pageerror', (e) => crashed.push(String(e)));
+    const sent = await mockCounting(page, false);
+    await walk(page);
+    await expect.poll(() => [...sent].sort()).toEqual(['bld_open/first', 'page_engaged/home', 'page_open/home', 'search/-']);
+    expect(crashed).toEqual([]);
+  });
+
+  test('CV. 정확히 한 번 — 화면 열림은 몸짓 전에 1 · 몸짓 뒤 사람 화면 1 · 검색 두 번에 1 · 건물 1 · 카드는 펼칠 때 1', async ({ page }) => {
+    const sent = await mockCounting(page, true);
+    await page.goto('/');
+    await expect.poll(() => sent).toEqual(['page_open/home']); // StrictMode 가 두 번 그려도 한 번
+    sent.length = 0;
+    await walk(page); // 새로 여는 화면 = 다시 처음부터
+    await openCard(page, /층별 공표값 나란히/);
+    await expect.poll(() => sent.length).toBe(5);
+    await gotoTab(page, '찾기');
+    await search(page, '테헤란로');
+    await page.getByRole('button', { name: /테스트빌딩/ }).first().click();
+    await expect(page.locator('section.stack').getByRole('heading', { name: '테스트빌딩' })).toBeVisible();
+    expect([...sent].sort()).toEqual(['bld_open/first', 'card_open/floorgap', 'page_engaged/home', 'page_open/home', 'search/-']);
+  });
+});

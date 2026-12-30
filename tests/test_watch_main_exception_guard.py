@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-감시 스크립트 일곱 개의 main() 이 **예외로 죽을 때 조용해지지 않는지** 훑는 가드.
+감시 스크립트 여덟 개의 main() 이 **예외로 죽을 때 조용해지지 않는지** 훑는 가드.
 
 왜 필요한가
 -----------
@@ -160,6 +160,12 @@ def _install_feedback(mp, mod, scenario):
     return lambda: mod.main(["--url", "https://example.invalid", "--anon-key", "anon-fake"])
 
 
+def _install_usage(mp, mod, scenario):
+    signal = "no_human" if scenario == TELL else "counting"
+    mp.setattr(mod, "rpc", lambda base_url, anon_key, fn_name, payload: signal)
+    return lambda: mod.main(["--url", "https://example.invalid", "--anon-key", "anon-fake"])
+
+
 def _install_live(mp, mod, scenario):
     def fake_check(site, sleep=None):
         if scenario == TELL:
@@ -274,6 +280,14 @@ TARGETS = {
         install=_install_feedback,
         normal={QUIET: 0, TELL: 0},
         evidence={QUIET: "\nfalse\n", TELL: "\ntrue\n"},
+    ),
+    "usage_digest": Target(
+        kind=B,
+        calls={"fetch_signal": None, "_emit_output": None},
+        handler_only=(),
+        install=_install_usage,
+        normal={QUIET: 0, TELL: 0},
+        evidence={QUIET: "\ncounting\n", TELL: "\nno_human\n"},
     ),
     "check_live_health": Target(
         kind=B,

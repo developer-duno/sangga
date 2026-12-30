@@ -76,7 +76,7 @@ export function CensusPopSection({ pnu, prefetch, plan = SECTION_PLAN.pop }: Pro
 
   if (head) {
     return (
-      <SectionCard plan={cardPlan} className="pop pop--census pop--none" summary={summary}>
+      <SectionCard cardKey="pop" plan={cardPlan} className="pop pop--census pop--none" summary={summary}>
         <p className="pop__lead">{censusHeadBody(head.status, pnu)}</p>
         <p className="pop__src">{source}</p>
       </SectionCard>
@@ -84,7 +84,7 @@ export function CensusPopSection({ pnu, prefetch, plan = SECTION_PLAN.pop }: Pro
   }
 
   return (
-    <SectionCard plan={cardPlan} className="pop pop--census" summary={summary}>
+    <SectionCard cardKey="pop" plan={cardPlan} className="pop pop--census" summary={summary}>
       <p className="pop__lead">
         <strong>{CENSUS_LEAD_STRONG}</strong>
         {CENSUS_LEAD_REST[0]}

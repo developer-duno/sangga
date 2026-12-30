@@ -360,7 +360,7 @@ export function IndustryMixSection({
 
   if (mix === null) {
     return (
-      <SectionCard plan={plan} className="mix mix--wait" summary="불러오는 중…" />
+      <SectionCard cardKey="industry" plan={plan} className="mix mix--wait" summary="불러오는 중…" />
     );
   }
 
@@ -420,7 +420,7 @@ export function IndustryMixSection({
     .join(' · ');
 
   return (
-    <SectionCard plan={plan} className="mix" summary={summary}>
+    <SectionCard cardKey="industry" plan={plan} className="mix" summary={summary}>
       <p className="mix__lead">
         <strong>이 건물만이 아니라 이 땅 둘레의 가게들입니다.</strong> 무슨 장사가 몇 곳 있는지
         세어 본 것이고, 값이나 매출은 아닙니다.

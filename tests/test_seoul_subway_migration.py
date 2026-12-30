@@ -9,7 +9,7 @@
      · 신선도 = SGIS 판(2026-11-01b) + 정한 갈래(18번 줄 · subway 규칙 · 서울시 세 줄 +6개월 · comment)만 — 그 밖의 차이는 빨강
      · 반경 = parcel.geom 점 + st_dwithin(geography, 500, false) · char(19) · grant 는 api 쌍둥이에만 · 표 둘 RLS·revoke
      · 기본키 = 원문 열쇠 (use_mm, ride_line_nm, ride_sttn_nm) · station_id FK(메인 결정 ⑥-1)
-     · post_load 허용 총계 39 · ANALYZE_TABLES 둘 · 그물 6호 힌트 열쇠 = 정본 자료 이름
+     · post_load 허용 총계 41(2026-12-31a 방문 세는 장치 둘 포함) · ANALYZE_TABLES 둘 · 그물 6호 힌트 열쇠 = 정본 자료 이름
      · 덩어리: lock_timeout 이 begin 앞 · begin/commit 하나 · notify 는 commit 뒤 · 새 객체만
   ② 실행 가드(로컬 PostgreSQL 이 있을 때만 · CI 는 건너뛴다)
      ⓘ 이 PC 의 로컬 PostgreSQL 에는 PostGIS 가 없다(2026-11-02 실측) — 형제 시험처럼 흉내 판이다: 점 = 'lng lat' 글자 ·
@@ -326,7 +326,7 @@ class TestPermissions:
         assert FN not in post_load.ANON_CALLABLE_ALLOWLIST and "public." + FN not in post_load.ANON_CALLABLE_ALLOWLIST
         for t in TABLES:
             assert t not in post_load.ANON_READABLE_ALLOWLIST
-        assert len(post_load.ANON_READABLE_ALLOWLIST) + len(post_load.ANON_CALLABLE_ALLOWLIST) == 39
+        assert len(post_load.ANON_READABLE_ALLOWLIST) + len(post_load.ANON_CALLABLE_ALLOWLIST) == 41
         assert set(TABLES) <= set(post_load.ANALYZE_TABLES)
 
 
