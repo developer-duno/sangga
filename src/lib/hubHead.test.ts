@@ -234,7 +234,7 @@ describe('renderHubHtml — 실제 index.html', () => {
     expect(main.name).toBe(page.title);
     expect(main.url).toBe('https://xn--o39a90bi5t73ggug.com/?sgg=11680');
     expect(main.description).toBe(page.querySelector('p.seo-intro')?.textContent);
-    // 2u 세션 549 — 옛 판은 첫 화면의 WebApplication(applicationCategory·operatingSystem)을 이름만 바꿔 썼다.
+    // 그집얼마 세션 549 — 옛 판은 첫 화면의 WebApplication(applicationCategory·operatingSystem)을 이름만 바꿔 썼다.
     expect(main).toEqual({
       '@context': 'https://schema.org',
       '@type': 'CollectionPage',
@@ -416,7 +416,7 @@ describe('커밋된 public/hub/*.json — 실제 index.html 로 굽고 사이트
   });
 });
 
-/* ── 첫 화면 첫 HTML 의 구 허브 링크(2u 세션 549) ─────────────────────────────── */
+/* ── 첫 화면 첫 HTML 의 구 허브 링크(그집얼마 세션 549) ─────────────────────────────── */
 
 const HUB_DIR = resolve(ROOT, 'public', 'hub');
 

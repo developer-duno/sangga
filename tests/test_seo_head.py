@@ -452,7 +452,7 @@ def placeholder_problems(html):
     정확히 1번씩 바꾸는 자리라 첫 화면 HTML 에 **하나씩 · 비어 있게** 있어야 한다.
     - h1.seo-title 1개 · 글자 = 첫 화면 제목(TITLE)
     - #root 안 nav.seo-links 1개 · 안이 비었음 — 첫 화면의 구 허브 링크는 **빌드가** 채운다(`vite.config.ts` 의
-      `home-hub-links` 가 `public/hub/*.json` 목록으로 · 2u 세션 549). 소스에 손으로 적으면 허브가 늘고 줄 때 낡으므로
+      `home-hub-links` 가 `public/hub/*.json` 목록으로 · 그집얼마 세션 549). 소스에 손으로 적으면 허브가 늘고 줄 때 낡으므로
       여기서 막는다(채워진 결과의 짝 시험 = `src/lib/hubHead.test.ts` 「첫 화면 첫 HTML 의 구 허브 링크」)
     - 머리(head) 안 빵부스러기 자리 주석 1개(첫 화면엔 JSON-LD 를 더 두지 않는다 — 빈 JSON-LD 는 구글이 오류로 본다)
     ⚠️ 못 보는 것: 주석 안의 태그 · 치환 자리의 뜻(글자만 본다)."""

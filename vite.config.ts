@@ -12,7 +12,7 @@ import { homeHubsFromFiles, renderHomeHubLinks } from './src/lib/hubHead.ts'
 const HUB_DIR = join(dirname(fileURLToPath(import.meta.url)), 'public', 'hub')
 
 /**
- * 첫 화면(`/`) 첫 HTML 의 빈 `nav.seo-links` 에 구 허브 링크를 채운다(2u 세션 549 · JS 를 안 돌리는 봇이 첫 화면 → 허브 → 건물로
+ * 첫 화면(`/`) 첫 HTML 의 빈 `nav.seo-links` 에 구 허브 링크를 채운다(그집얼마 세션 549 · JS 를 안 돌리는 봇이 첫 화면 → 허브 → 건물로
  * 가는 길). 목록은 매번 `public/hub/*.json` 에서 읽으므로 허브가 늘고 줄면 링크도 따라간다(손으로 적지 않는다 — 소스
  * `index.html` 의 nav 는 비어 있어야 한다: `tests/test_seo_head.py`). 건물·허브 장은 서버 조각이 이 nav 를 통째로 바꾼다.
  */

@@ -401,7 +401,7 @@ def fetch_all_pages(session, service_key, sigungu_code, deal_ym, call_counter=No
         if page_no >= page_count(total_count):
             break
         page_no += 1
-    # 세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지. 쪽 상한(절단)은 호출부가 경고로 남긴다.
+    # 세션 548 · 그집얼마 세션에서 고침 — 0건/덜 받음은 done 금지. 쪽 상한(절단)은 호출부가 경고로 남긴다.
     # 덜 받은 달이 done 이 되면 load_transactions 의 「raw 행 수 == done row_count」 판정이
     # 모자란 수끼리 맞아 그 달의 정상 행을 옛 행으로 지울 수 있다.
     if not truncated and len(items) < expected:
@@ -426,7 +426,7 @@ def collect_one_month(session, service_key, sigungu_code, deal_ym, raw_dir, now_
     raw 원자성: 그 달을 끝까지 받은 뒤에 한 번에 쓴다(중간 실패 시 raw 무기록).
     QuotaExceededError·ServiceKeyError는 잡지 않고 올려보낸다 — 안전 종료는 호출부 책임.
 
-    세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지:
+    세션 548 · 그집얼마 세션에서 고침 — 0건/덜 받음은 done 금지:
       - 0건 응답 + 최근 달(is_recent_month) → pending, raw 안 씀(신고 30일이 덜 찬 달이 0건으로 굳지 않게)
       - 0건 응답 + 오래된 달 → done 유지 + error_msg(진짜 0건 달을 매일 다시 불러 일 한도를 먹지 않게)
       - 덜 받음(받은 행 < totalCount) → fetch_all_pages 의 ApiError → failed

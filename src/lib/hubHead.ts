@@ -11,7 +11,7 @@
   재료 = `scripts/build_sitemap.py` 가 빌드 때 굽는 `public/hub/<sgg>.json`(사이트맵과 같은 대상 · 요청 때 DB 0).
   이름 글은 건물 쪽 h1 과 **같은 함수·같은 재료**로 만든다(`dongSuffix` — 같은 땅 여러 동이면 동 구분).
 
-  첫 화면(`/`) 첫 HTML 의 구 허브 링크(2u 세션 549)도 여기서 만든다 — 빌드 때 `vite.config.ts` 의 `home-hub-links`
+  첫 화면(`/`) 첫 HTML 의 구 허브 링크(그집얼마 세션 549)도 여기서 만든다 — 빌드 때 `vite.config.ts` 의 `home-hub-links`
   가 `public/hub/*.json` 목록을 읽어 `renderHomeHubLinks` 로 `nav.seo-links` 를 채운다(손으로 적지 않는다 · 허브 파일이
   늘고 줄면 링크도 따라간다). 건물·허브 장은 이 nav 를 통째로 바꾸므로 영향 0, 사람 화면은 React 가 덮는다.
 
@@ -206,7 +206,7 @@ const LD_RE = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g;
 
 /**
  * 허브 JSON-LD = 목록 장(`CollectionPage` — schema.org WebPage 의 하위 종류) + 사이트에 속함(`isPartOf` — 건물 쪽
- * `buildingJsonLd` 와 같은 꼴). 칸은 화면에 보이는 것뿐(제목·소개문·정식 주소 · 2u 세션 549 — 옛 판은 첫 화면의
+ * `buildingJsonLd` 와 같은 꼴). 칸은 화면에 보이는 것뿐(제목·소개문·정식 주소 · 그집얼마 세션 549 — 옛 판은 첫 화면의
  * `WebApplication` 을 이름만 바꿔 썼다). 구글 구조화 데이터 일반 지침: "Don't mark up content that is not visible to readers".
  */
 export function hubJsonLd(name: string, description: string, url: string): string {
@@ -274,7 +274,7 @@ export function renderHubHtml(homeHtml: string, data: HubData): string {
   return html;
 }
 
-// ── 첫 화면 첫 HTML 의 구 허브 링크(2u 세션 549) ──────────────────────────────────
+// ── 첫 화면 첫 HTML 의 구 허브 링크(그집얼마 세션 549) ──────────────────────────────────
 
 const HUB_FILE_RE = /^(\d{5})\.json$/;
 

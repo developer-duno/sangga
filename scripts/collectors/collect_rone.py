@@ -487,7 +487,7 @@ def fetch_page(session, key, statbl_id, quarter_id_, page_no,
     서비스키 문제는 ServiceKeyError, 그 외는 ApiError. 모든 예외 문자열은
     mask_secret()을 통과시킨다.
     call_counter([정수] 한 칸)를 넘기면 보낸 요청마다 1씩 올린다 — 재시도도 포털 한도를 먹으므로
-    장부(api_quota_log)에 쪽 수가 아니라 실제 요청 수가 남는다(2u 세션 561 · #428 검사 🟡5).
+    장부(api_quota_log)에 쪽 수가 아니라 실제 요청 수가 남는다(그집얼마 세션 561 · #428 검사 🟡5).
     """
     query = {
         "KEY": key,
@@ -545,7 +545,7 @@ def fetch_all_pages(session, key, statbl_id, quarter_id_, call_counter=None, **k
 
     call_counter를 넘기면 예외로 중단되더라도 그때까지 보낸 호출 수가 남는다
     (collect_transactions.py의 fetch_all_pages와 같은 이유 — 실패한 호출도
-    포털 한도를 먹는다). 세는 자리는 fetch_page 안 — 재시도한 요청까지 하나씩 센다(2u 세션 561).
+    포털 한도를 먹는다). 세는 자리는 fetch_page 안 — 재시도한 요청까지 하나씩 센다(그집얼마 세션 561).
     """
     rows = []
     page_no = 1
@@ -573,7 +573,7 @@ def fetch_all_pages(session, key, statbl_id, quarter_id_, call_counter=None, **k
         if page_no >= page_count(page_total):
             break
         page_no += 1
-    # 세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지. 쪽 상한(절단)은 아래 경고로 남긴다.
+    # 세션 548 · 그집얼마 세션에서 고침 — 0건/덜 받음은 done 금지. 쪽 상한(절단)은 아래 경고로 남긴다.
     if not truncated and len(rows) < total_count:
         raise ApiError("받은 행 {:,}개 < list_total_count {:,} — 덜 받은 분기라 파일 안 씀".format(
             len(rows), total_count))
@@ -588,7 +588,7 @@ def collect_one(session, key, bld_type, metric, quarter_id_, raw_dir, **kwargs):
     '다 걷었다'로 굳는 것을 막는다(CLAUDE.md 수집 규칙 · collect_seoul_openclose 와 같은 꼴).
     덜 받은 분기(받은 행 < list_total_count)는 fetch_all_pages 가 ApiError 로 올려 failed.
     raw 원자성: 끝까지 받은 뒤에 한 번에 쓴다(중간 실패 시 raw 무기록).
-    세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지.
+    세션 548 · 그집얼마 세션에서 고침 — 0건/덜 받음은 done 금지.
     """
     statbl_id = statbl_id_for(bld_type, metric, quarter_id_)
     counter = [0]
