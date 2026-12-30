@@ -516,7 +516,7 @@ def fetch_all_pages(session, service_key, endpoint, params, **kwargs):
         if page_no >= pages:
             break
         page_no += 1
-    # 세션 548 · 2u 세션에서 고침 — 0건/덜 받음은 done 금지. 쪽 상한(절단)은 지금처럼
+    # 세션 548 · 그집얼마 세션에서 고침 — 0건/덜 받음은 done 금지. 쪽 상한(절단)은 지금처럼
     # truncated 로 돌려주고, 그 밖에 덜 받았으면 ApiError → 호출부가 failed(raw 무기록).
     if not truncated and len(items) < expected:
         raise ApiError("{} 받은 행 {:,}개 < totalCount {:,} — 덜 받은 응답이라 파일 안 씀".format(

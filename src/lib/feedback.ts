@@ -24,7 +24,7 @@ export type FeedbackKind = 'opinion' | 'error';
 export type FeedbackContext = Record<string, unknown>;
 
 /**
- * 사람이 쓴 의견의 종류(2026-10-06 — 2u 의견함과 같은 네 갈래, 글자도 그대로).
+ * 사람이 쓴 의견의 종류(2026-10-06 — 그집얼마 의견함과 같은 네 갈래, 글자도 그대로).
  *
  * 순서·키·글자를 **여기 한 곳**에만 둔다 — 화면(라디오 순서)과 창고에 실리는 키가
  * 따로 놀면 쌓인 편지를 종류별로 셀 때 어긋난다.

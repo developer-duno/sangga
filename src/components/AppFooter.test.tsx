@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, within, fireEvent } from '@testing-library/react';
 
 /**
- * 화면 맨 아래 — 「함께 보면 좋은 사이트」 구역 시험(2026-10-06 · 2u 인계 10-05).
+ * 화면 맨 아래 — 「함께 보면 좋은 사이트」 구역 시험(2026-10-06 · 그집얼마 인계 10-05).
  *
  * 여기서 지키는 것 둘:
  *  ① **링크 두 개의 글자·주소·새 창·`rel`** — `rel` 이 없으면 새 창으로 열린 쪽이 우리 창을
