@@ -762,7 +762,7 @@ def test_main_nothing_pending_respects_bld_type_and_metric(monkeypatch, capsys):
     assert "failed 1개가 남아 있습니다" in out and "집합상가:yield" not in out
 
 
-# ── 12. --retry-failed 는 요청한 분기만 · 2쪽째부터 온 INFO-200 은 시도로 센다 (2u 세션 554) ──
+# ── 12. --retry-failed 는 요청한 분기만 · 2쪽째부터 온 INFO-200 은 시도로 센다 (그집얼마 세션 554) ──
 
 
 def test_retry_failed_only_reopens_the_requested_quarters(monkeypatch):
@@ -801,7 +801,7 @@ def test_info_200_counts_as_attempt_only_from_the_second_page(monkeypatch, tmp_p
     assert target.can_retry(rows[0]) is (page == 1)     # 2쪽째는 다섯 번째에 잠긴다
 
 
-# ── 13. 2쪽째 쿼터·키 오류는 실행을 멈춘다 · 빈 분기 집합은 0 (2u 세션 559 · #419 검사 🟡1·🟡2) ──
+# ── 13. 2쪽째 쿼터·키 오류는 실행을 멈춘다 · 빈 분기 집합은 0 (그집얼마 세션 559 · #419 검사 🟡1·🟡2) ──
 
 # 두 오류의 진짜 문구는 아직 실측 못 해 토큰이 비어 있다 — 시험은 가짜 토큰을 끼워 그 길을 탄다.
 _STOP_ERRORS = [
@@ -859,7 +859,7 @@ def test_retry_failed_with_an_empty_quarter_set_reopens_nothing(monkeypatch):
     assert sent == []
 
 
-# ── 14. 장부(api_quota_log) 호출 수 = 실제로 보낸 요청 수 (2u 세션 561 · #428 검사 🟡1·🟡5) ──
+# ── 14. 장부(api_quota_log) 호출 수 = 실제로 보낸 요청 수 (그집얼마 세션 561 · #428 검사 🟡1·🟡5) ──
 
 
 @pytest.mark.parametrize("tokens_attr,exc", _STOP_ERRORS)

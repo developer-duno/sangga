@@ -1643,7 +1643,7 @@ def test_main_null_check_skipped_for_old_quarter_and_sigungu_mode(tmp_path, monk
     assert target.main() == 0
 
 
-# ── 빈 도로명주소·좌표로 parcel 기존 값을 덮지 않는다 (2u 세션 549 후속 · 브이월드 #410 과 같은 결함) ──
+# ── 빈 도로명주소·좌표로 parcel 기존 값을 덮지 않는다 (그집얼마 세션 549 후속 · 브이월드 #410 과 같은 결함) ──
 # parcel 은 merge-duplicates 라 None 을 보내면 이전 분기가 채운 주소·좌표가 NULL 로 덮인다.
 # 이제 빈 칸의 키는 빼고(좌표 세 칸은 한 묶음), 키 묶음이 같은 행끼리만 한 배치로 보낸다.
 # 행 자체는 빼지 않는다 — 새 필지는 넣어야 한다. unit_business(append-only)는 그대로다.

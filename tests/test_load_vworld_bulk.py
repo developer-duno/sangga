@@ -334,7 +334,7 @@ def test_parse_args_기본값():
     assert b.dry_run is True and b.period_key == "202605"
 
 
-# ── 6. 빈 칸은 보내지 않는다 (load_vworld_land #410 와 같은 결함 · 2u 세션 549) ──
+# ── 6. 빈 칸은 보내지 않는다 (load_vworld_land #410 와 같은 결함 · 그집얼마 세션 549) ──
 # 옛 코드는 CSV 가 빈 값으로 준 칸을 None 그대로 upsert 해서 DB 에 있던 값을 NULL 로
 # 덮었다(merge-duplicates 는 보낸 칸을 바꾼다). 이제 빈 칸의 키는 빼고, 키 묶음이 같은
 # 행끼리만 한 배치(POST 한 번)로 보낸다. 함수는 load_vworld_land 것을 그대로 쓴다.
@@ -494,7 +494,7 @@ def test_main_보낼_칸이_하나도_없으면_1(tmp_path, monkeypatch, capsys)
     assert "갱신 대상" not in out
 
 
-# ── 7. 검사 🟡 후속 (2u 세션 549 · #411) ───────────────────────────────────────
+# ── 7. 검사 🟡 후속 (그집얼마 세션 549 · #411) ───────────────────────────────────────
 
 
 def test_scan_zip_file_쌍이_깨져_남은_칸이_0인_행은_안_보내고_센다(tmp_path):
@@ -574,7 +574,7 @@ def test_main_연도_경고는_회차_전체로_판정한다(tmp_path, monkeypat
     assert _YEAR_WARN not in capsys.readouterr().out
 
 
-# ── 8. 한 목록만 들고 다닌다 (2u 세션 549 후속 · #411 검사 🟡2) ──────────────────
+# ── 8. 한 목록만 들고 다닌다 (그집얼마 세션 549 후속 · #411 검사 🟡2) ──────────────────
 # scan_zip_file 이 6칸 전부 담은 중간 목록(updates)과 보낼 행(rows)을 둘 다 돌려주던 것을
 # rows 한 목록 + 매칭 수(matched)로 줄였다. 보내는 본문은 바이트 하나 바뀌면 안 된다 —
 # 아래 기대 본문은 줄이기 전 판(6492fa1)으로 뽑아 박은 것이다.

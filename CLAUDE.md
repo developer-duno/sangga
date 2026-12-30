@@ -144,7 +144,7 @@ pnpm exec oxlint                                # 프론트 린트
 ```
 
 ```bash
-python -m pytest tests/ -q                      # 파이썬 테스트 (6,607개(2026-12-08 2u 세션 549 상가 후속 판 수집 실측 --collect-only 6,607 · 그 앞 11-02 PR⑥ 판 6,528 부터의 전체 실행·vitest·E2E 기록은 아래 상세 §시험 개수 이력) · 워크트리는 원본 자료가 없어 몇 개를 건너뛴다(10-06 실측 3) · CI 는 로컬 PostgreSQL·shapely 가 없어 약 30개를 더 건너뛴다(test_district_openclose_migration 실행 시험 16 · test_industry_median_migration 실행 시험 11 · test_backtest_openclose 도형 1 등)) (상세: .claude/rules-detail/CLAUDE-root.md §시험 개수 이력)
+python -m pytest tests/ -q                      # 파이썬 테스트 (6,607개(2026-12-08 그집얼마 세션 549 상가 후속 판 수집 실측 --collect-only 6,607 · 그 앞 11-02 PR⑥ 판 6,528 부터의 전체 실행·vitest·E2E 기록은 아래 상세 §시험 개수 이력) · 워크트리는 원본 자료가 없어 몇 개를 건너뛴다(10-06 실측 3) · CI 는 로컬 PostgreSQL·shapely 가 없어 약 30개를 더 건너뛴다(test_district_openclose_migration 실행 시험 16 · test_industry_median_migration 실행 시험 11 · test_backtest_openclose 도형 1 등)) (상세: .claude/rules-detail/CLAUDE-root.md §시험 개수 이력)
 python scripts/check_new_sangkwon_quarter.py    # 새 분기 스냅샷이 떴나 (읽기만, 키 불필요)
 python scripts/check_district_source_update.py  # 상권 원천(서울·소진공) 수정일이 바뀌었나 (읽기만, 키 불필요)
 python scripts/check_watch_heartbeat.py         # 예약 6종이 아직 돌고 있나 (읽기만, 키 불필요 — 멈춤=exit 1 · 조회·판정 실패=2 · 결과 쓰기 실패=4)
