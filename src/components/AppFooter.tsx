@@ -6,6 +6,9 @@ import { FeedbackBox } from './FeedbackBox';
 import { HandoffLinks } from './HandoffLinks';
 import { HomeScreenHint } from './HomeScreenHint';
 
+const BIZ_ADDRESS = '대전광역시 유성구 계룡로38번길 92, 201호(구암동, 황제빌라)';
+const BIZ_EMAIL = 'kyh11kyh@gmail.com';
+
 /**
  * 화면 맨 아래 — 이 자료를 어떻게 받아들여야 하는지 + 한마디 남기는 자리.
  *
@@ -116,6 +119,13 @@ export function AppFooter({ feedbackContext, lead = null, phoneOrder = false }: 
           그룹 이름은 여전히 붙이지 않는다. 종이에서는 빠진다(`@media print` 의 `.foot__biz`). */}
       <p className="foot__biz">
         이로움기획 | 대표 김상원 | <span className="foot__biz-no">사업자등록번호 267-02-01775</span>
+      </p>
+      {/* 주소·이메일(👤 2026-12-31) — 그집얼마 바닥글 둘째 줄과 같은 글. 전화번호·통신판매 신고번호는 넣지 않는다. 종이에서 빠진다. */}
+      <p className="foot__addr">
+        {BIZ_ADDRESS} | 이메일{' '}
+        <a className="foot__mail" href={`mailto:${BIZ_EMAIL}`}>
+          {BIZ_EMAIL}
+        </a>
       </p>
 
       <FeedbackBox context={feedbackContext} />
