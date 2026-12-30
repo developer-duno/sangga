@@ -311,13 +311,17 @@ export function BuildingSearch({
       // 서버는 ②일 때 무거운 일을 하기 전에 0건으로 돌려주므로, 여기서 한 번 더 물어
       // 어느 쪽인지 가린다(0건일 때만 물으므로 평소 검색은 느려지지 않는다).
       if (rows.length === 0) {
+        // ⛔ 앞 검색의 건물 줄은 묻기 **전에** 비운다 — 새 가게 줄은 위에서 이미 섰으므로, 기다리는 동안
+        //    두면 옛 건물과 새 가게가 한 검색의 결과처럼 섞인다(2026-12-31 · 결정 0048 물결 1).
+        setHits([]);
+        setTotal(0);
         const scope = await supabase.rpc(SEARCH_SCOPE_FN, { q, sigungu });
         if (runId !== latestRun.current) return;
+        // ⛔ 확인에 실패하면 ①인지 ②인지 모른다 — "찾지 못했습니다"가 아니라 검색 실패로 말한다(2026-12-31 · 결정 0048 물결 1).
+        if (scope.error) throw scope.error;
         const row = (scope.data ?? [])[0] as { too_broad?: boolean; match_cnt?: number } | undefined;
         if (row?.too_broad) {
           setNotice({ kind: 'broad', word: q, count: Number(row.match_cnt ?? 0) });
-          setHits([]);
-          setTotal(0);
           setSearched(false); // "결과가 없습니다"와 안내창이 겹쳐 보이지 않게
           return;
         }
@@ -387,6 +391,7 @@ export function BuildingSearch({
     ⓘ 수는 싣지 않는다(할루 검사 🟡a · 구현자 판단) — 건물 표(건물 수)와 가게 이름 표(땅 수)는 세는 대상이 달라 합치면 같은 건물을
       두 번 셀 수 있고, 어느 한쪽 수만 적으면 다른 표 머리와 어긋난다. 몇 곳인지는 목록의 두 머리 줄이 말한다.
     ⓘ 못 찾음(0건)도 목록이다(오른쪽에 「찾지 못했습니다」가 선다) · 찾는 중에는 앞 결과가 그대로라 그 이름 그대로 · 오류·안내창만이면 없음.
+      단 건물 0건이라 확인 요청을 기다리는 동안은 앞 건물 줄을 비운다 · 2026-12-31 결정 0048 물결 1.
   */
   /*
     → 보완 3(화면 적대검증 🟡): 찾는 중·오류·너무 넓음(건물·가게)도 목록이다 — 검색을 누르면 오른쪽이 곧바로 이 목록(「찾는 중…」)이 되고,
@@ -450,7 +455,8 @@ export function BuildingSearch({
        §백로그 🟡-10 의 두 줄(너무 넓은 검색)만 고쳤고, 그 둘은 일부러 남겼다(별건 — 한 번에
        손대면 "무엇이 무엇을 고쳤는지" 못 가른다). 다 고친 것으로 읽지 말 것.
     → PC 두 칸 오른쪽 자리(보완 3 · 화면 적대검증 🟡)에서는 찾는 동안 이 줄이 「찾는 중…」을 말한다(같은 자리 · 13px) — 결과가 오기 전
-      오른쪽이 비지 않게. 휴대폰·한 열은 지금 그대로(찾는 동안 앞 결과가 서 있다).
+      오른쪽이 비지 않게. 휴대폰·한 열은 지금 그대로(찾는 동안 앞 결과가 서 있다 —
+      단 건물 0건이라 확인 요청을 기다리는 동안은 앞 건물 줄을 비운다 · 2026-12-31 결정 0048 물결 1).
   */
   const liveBldEl = (
     <p className="msg msg--live" role="status" aria-live="polite">
