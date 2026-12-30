@@ -97,11 +97,39 @@ describe('AppFooter — 이 화면을 어디까지 믿어도 되나 (결정 0041
 });
 
 describe('AppFooter — 사업자 정보 한 줄 (👤 2026-12-25)', () => {
-  it('사업자등록증 글자 그대로 한 번만 나오고, 의견함 바로 앞에 선다', () => {
+  it('사업자등록증 글자 그대로 한 번만 나오고, 주소 줄 바로 앞에 선다', () => {
     const { container } = render(<AppFooter />);
     const lines = container.querySelectorAll('.foot__biz');
     expect(lines).toHaveLength(1);
     expect(lines[0].textContent).toBe('이로움기획 | 대표 김상원 | 사업자등록번호 267-02-01775');
+    expect(lines[0].nextElementSibling?.classList.contains('foot__addr')).toBe(true);
+  });
+});
+
+describe('AppFooter — 주소·이메일 한 줄 (👤 2026-12-31)', () => {
+  it('승인받은 글자 그대로 한 번만 나오고, 의견함 바로 앞에 선다', () => {
+    const { container } = render(<AppFooter />);
+    const lines = container.querySelectorAll('.foot__addr');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].textContent).toBe(
+      '대전광역시 유성구 계룡로38번길 92, 201호(구암동, 황제빌라) | 이메일 kyh11kyh@gmail.com',
+    );
     expect(lines[0].nextElementSibling?.classList.contains('fb')).toBe(true);
+  });
+
+  it('이메일만 링크다 — 글자도 주소도 그 메일', () => {
+    const { container } = render(<AppFooter />);
+    const links = container.querySelectorAll('.foot__addr a');
+    expect(links).toHaveLength(1);
+    expect(links[0].textContent).toBe('kyh11kyh@gmail.com');
+    expect(links[0].getAttribute('href')).toBe('mailto:kyh11kyh@gmail.com');
+  });
+
+  it('전화번호와 통신판매업 신고번호는 바닥글에 없다', () => {
+    const { container } = render(<AppFooter />);
+    const foot = container.querySelector('footer.foot')!;
+    expect(foot.textContent).not.toMatch(/0\d{1,2}-\d{3,4}-\d{4}/);
+    expect(foot.textContent).not.toContain('통신판매');
+    expect(foot.querySelector('a[href^="tel:"]')).toBeNull();
   });
 });

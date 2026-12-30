@@ -1202,6 +1202,7 @@ test.describe('층별 스택뷰 — 종이로 뽑기', () => {
     // 형제 사이트 링크 구역도 같은 이유로 빠진다(2026-10-06).
     await expect(page.locator('.family')).toBeHidden();
     await expect(page.locator('.foot__biz')).toBeHidden();
+    await expect(page.locator('.foot__addr')).toBeHidden();
     // ⓘ 서울 건물에는 빈 카드가 없다(위 참조) — 빼는 이름표 `card--empty` 는 빈 상태일 때만 붙는다.
     await expect(page.locator('section.card--empty')).toHaveCount(0);
 
