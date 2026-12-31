@@ -99,7 +99,7 @@ describe('EmptySection', () => {
 
   it('양성 대조 — 같은 칸(자료 칸 있음)을 빈 카드 거르기 없이 그리면 날짜 줄이 서고 신선도를 묻는다(위 「줄 0」이 헛돌지 않는다)', async () => {
     expect(SECTION_PLAN.sales.sources?.length).toBeGreaterThan(0);
-    const { container } = render(<SectionCard plan={SECTION_PLAN.pop} className="card--empty" summary="비어 있음" />);
+    const { container } = render(<SectionCard cardKey="pop" plan={SECTION_PLAN.pop} className="card--empty" summary="비어 있음" />);
     await waitFor(() => expect(container.querySelector('.card__src')).not.toBeNull());
     expect(container.querySelector('.card__src')?.textContent).toContain('서울시 상권분석서비스 2026년 2분기');
     expect(rpcCalls).toEqual(['get_data_freshness']);

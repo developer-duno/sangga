@@ -76,7 +76,7 @@ afterEach(cleanup);
 describe('SectionCard — 기본 상태', () => {
   it('defaultOpen 이 참이면 본문이 처음부터 보인다', () => {
     render(
-      <SectionCard plan={OPEN} className="card--floors" summary="층 3개 · 점포 12곳">
+      <SectionCard cardKey="floors" plan={OPEN} className="card--floors" summary="층 3개 · 점포 12곳">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -86,7 +86,7 @@ describe('SectionCard — 기본 상태', () => {
 
   it('defaultOpen 이 거짓이면 본문을 감춘다 — 지우지는 않는다 (종이로 뽑을 때 되살린다)', () => {
     const { container } = render(
-      <SectionCard plan={CLOSED} className="band" summary="값을 낸 층 2개">
+      <SectionCard cardKey="floors" plan={CLOSED} className="band" summary="값을 낸 층 2개">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -99,7 +99,7 @@ describe('SectionCard — 기본 상태', () => {
 
   it('접혀 있어도 제목과 핵심 한 줄은 그대로 보인다 (접힘 ≠ 숨김)', () => {
     const { container } = render(
-      <SectionCard plan={CLOSED} className="band" summary="값을 낸 층 2개">
+      <SectionCard cardKey="floors" plan={CLOSED} className="band" summary="값을 낸 층 2개">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -109,7 +109,7 @@ describe('SectionCard — 기본 상태', () => {
 
   it('역할 태그를 카드 머리에 적는다', () => {
     const { container } = render(
-      <SectionCard plan={CLOSED} className="band" summary="값을 낸 층 2개" />,
+      <SectionCard cardKey="floors" plan={CLOSED} className="band" summary="값을 낸 층 2개" />,
     );
     expect(container.querySelector('.card__role')?.textContent).toBe('투자자');
   });
@@ -118,7 +118,7 @@ describe('SectionCard — 기본 상태', () => {
 describe('SectionCard — 접고 펼치기', () => {
   it('누르면 펼쳐지고 다시 누르면 접힌다', () => {
     const { container } = render(
-      <SectionCard plan={CLOSED} className="band" summary="값을 낸 층 2개">
+      <SectionCard cardKey="floors" plan={CLOSED} className="band" summary="값을 낸 층 2개">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -135,7 +135,7 @@ describe('SectionCard — 접고 펼치기', () => {
 
   it('접으면 요약은 남고 본문만 감춰진다', () => {
     const { container } = render(
-      <SectionCard plan={OPEN} className="card--floors" summary="층 3개 · 점포 12곳">
+      <SectionCard cardKey="floors" plan={OPEN} className="card--floors" summary="층 3개 · 점포 12곳">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -146,7 +146,7 @@ describe('SectionCard — 접고 펼치기', () => {
 
   it('접힌 카드에는 표시용 class 가 붙는다', () => {
     const { container } = render(
-      <SectionCard plan={CLOSED} className="band" summary="값을 낸 층 2개">
+      <SectionCard cardKey="floors" plan={CLOSED} className="band" summary="값을 낸 층 2개">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -159,7 +159,7 @@ describe('SectionCard — 접고 펼치기', () => {
 describe('SectionCard — 겉모양 계약', () => {
   it('넘겨받은 class 를 겉 section 에 그대로 붙인다 (기존 스타일·시험이 이 이름으로 찾는다)', () => {
     const { container } = render(
-      <SectionCard plan={OPEN} className="mix mix--wait" summary="불러오는 중…" />,
+      <SectionCard cardKey="floors" plan={OPEN} className="mix mix--wait" summary="불러오는 중…" />,
     );
     const section = container.querySelector('section');
     expect(section?.classList.contains('card')).toBe(true);
@@ -169,7 +169,7 @@ describe('SectionCard — 겉모양 계약', () => {
 
   it('본문이 없으면 빈 상자를 남기지 않는다', () => {
     const { container } = render(
-      <SectionCard plan={OPEN} className="band band--wait" summary="불러오는 중…" />,
+      <SectionCard cardKey="floors" plan={OPEN} className="band band--wait" summary="불러오는 중…" />,
     );
     expect(container.querySelector('.card__body')).toBeNull();
   });
@@ -179,7 +179,7 @@ describe('SectionCard — 겉모양 계약', () => {
     // 사람에게는 안 열리는 화살표지만, 읽어 주는 기기를 쓰는 사람에게는 "펼칠 수 있음"이라는
     // 거짓말이라 없는 내용을 찾아 헤매게 된다.
     const { container } = render(
-      <SectionCard plan={OPEN} className="band band--wait" summary="불러오는 중…" />,
+      <SectionCard cardKey="floors" plan={OPEN} className="band band--wait" summary="불러오는 중…" />,
     );
     expect(screen.queryByRole('button')).toBeNull();
     expect(container.querySelector('[aria-expanded]')).toBeNull();
@@ -194,7 +194,7 @@ describe('SectionCard — 겉모양 계약', () => {
     // 빈 버튼이 생긴다 — `toArray` 라야 걸러진다.
     const show = false;
     render(
-      <SectionCard plan={OPEN} className="mix" summary="요약">
+      <SectionCard cardKey="floors" plan={OPEN} className="mix" summary="요약">
         {show && <p>본문입니다</p>}
         {null}
       </SectionCard>,
@@ -204,7 +204,7 @@ describe('SectionCard — 겉모양 계약', () => {
 
   it('펼쳤을 때 버튼이 본문을 aria-controls 로 가리킨다', () => {
     const { container } = render(
-      <SectionCard plan={OPEN} className="card--floors" summary="층 3개">
+      <SectionCard cardKey="floors" plan={OPEN} className="card--floors" summary="층 3개">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -215,7 +215,7 @@ describe('SectionCard — 겉모양 계약', () => {
 
   it('접혀 있어도 본문을 가리킨다 — 본문이 자리에 있으므로 (아코디언 표준형)', () => {
     const { container } = render(
-      <SectionCard plan={CLOSED} className="band" summary="값을 낸 층 2개">
+      <SectionCard cardKey="floors" plan={CLOSED} className="band" summary="값을 낸 층 2개">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -228,7 +228,7 @@ describe('SectionCard — 겉모양 계약', () => {
 
   it('요약이 없으면 요약 줄 자체를 안 그린다', () => {
     const { container } = render(
-      <SectionCard plan={OPEN} className="card--floors" summary={null}>
+      <SectionCard cardKey="floors" plan={OPEN} className="card--floors" summary={null}>
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -237,7 +237,7 @@ describe('SectionCard — 겉모양 계약', () => {
 
   it('제목은 h3 안의 버튼 하나다 (목차에서 사라지지 않게)', () => {
     const { container } = render(
-      <SectionCard plan={OPEN} className="card--floors" summary="층 3개">
+      <SectionCard cardKey="floors" plan={OPEN} className="card--floors" summary="층 3개">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -248,7 +248,7 @@ describe('SectionCard — 겉모양 계약', () => {
 
   it('화살표는 읽어 주는 기기에서 감춘다 (aria-expanded 와 겹쳐 읽히지 않게)', () => {
     const { container } = render(
-      <SectionCard plan={OPEN} className="card--floors" summary="층 3개">
+      <SectionCard cardKey="floors" plan={OPEN} className="card--floors" summary="층 3개">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -265,7 +265,7 @@ describe('SectionCard — 밖에서 부르는 신호', () => {
           <button type="button" onClick={() => setSignal((n) => n + 1)}>
             밖에서 펼치기
           </button>
-          <SectionCard plan={OPEN} className="card--floors" summary="층 3개" openSignal={signal}>
+          <SectionCard cardKey="floors" plan={OPEN} className="card--floors" summary="층 3개" openSignal={signal}>
             <p>본문입니다</p>
           </SectionCard>
         </>
@@ -286,6 +286,7 @@ describe('SectionCard — 밖에서 부르는 신호', () => {
     const seen: boolean[] = [];
     render(
       <SectionCard
+        cardKey="floors"
         plan={OPEN}
         className="card--floors"
         summary="층 3개"
@@ -311,7 +312,7 @@ describe('SectionCard — 역할을 바꿀 때 (결정 0036 결정 18)', () => {
   */
   it('★ 다른 표가 오면 사람이 바꾼 펼침도 새 표대로 다시 선다', () => {
     const { rerender } = render(
-      <SectionCard plan={CLOSED} className="band" summary="요약">
+      <SectionCard cardKey="floors" plan={CLOSED} className="band" summary="요약">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -321,7 +322,7 @@ describe('SectionCard — 역할을 바꿀 때 (결정 0036 결정 18)', () => {
 
     // 다른 역할의 표 — 이 카드는 접힘. 사람이 펼쳐 둔 것도 새 표대로 접힌다.
     rerender(
-      <SectionCard plan={{ ...CLOSED }} className="band" summary="요약">
+      <SectionCard cardKey="floors" plan={{ ...CLOSED }} className="band" summary="요약">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -329,7 +330,7 @@ describe('SectionCard — 역할을 바꿀 때 (결정 0036 결정 18)', () => {
 
     // 또 다른 표 — 이번엔 펼침.
     rerender(
-      <SectionCard plan={{ ...CLOSED, defaultOpen: true }} className="band" summary="요약">
+      <SectionCard cardKey="floors" plan={{ ...CLOSED, defaultOpen: true }} className="band" summary="요약">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -338,13 +339,13 @@ describe('SectionCard — 역할을 바꿀 때 (결정 0036 결정 18)', () => {
 
   it('같은 표로 다시 그려지면 사람이 바꾼 펼침이 그대로다', () => {
     const { rerender } = render(
-      <SectionCard plan={CLOSED} className="band" summary="요약">
+      <SectionCard cardKey="floors" plan={CLOSED} className="band" summary="요약">
         <p>본문입니다</p>
       </SectionCard>,
     );
     fireEvent.click(screen.getByRole('button'));
     rerender(
-      <SectionCard plan={CLOSED} className="band" summary="새 요약">
+      <SectionCard cardKey="floors" plan={CLOSED} className="band" summary="새 요약">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -355,7 +356,7 @@ describe('SectionCard — 역할을 바꿀 때 (결정 0036 결정 18)', () => {
 describe('SectionCard — 제목 아래 날짜 줄 (S3 · 👤 2026-10-16)', () => {
   it('자료 칸이 있으면 제목 **바로 아래**에 \'자료: 이름 날짜\' 한 줄 — 접혀 있어도 보인다', async () => {
     const { container } = render(
-      <SectionCard plan={SECTION_PLAN.floorgap} className="gap" summary="요약 한 줄">
+      <SectionCard cardKey="floors" plan={SECTION_PLAN.floorgap} className="gap" summary="요약 한 줄">
         <p>본문</p>
       </SectionCard>,
     );
@@ -380,7 +381,7 @@ describe('SectionCard — 제목 아래 날짜 줄 (S3 · 👤 2026-10-16)', () 
     // ⓘ 결정 0045 PR④ 부터 SECTION_PLAN 의 카드는 전부 자료 칸이 있다(빈 카드는 EmptySection 이 그 칸을 뺀다) —
     //   그래서 자료 칸 없는 칸을 여기서 만든다(빈 카드가 실제로 받는 꼴).
     const noSrc: SectionPlan = { title: SECTION_PLAN.history.title, role: SECTION_PLAN.history.role, defaultOpen: false };
-    const { container, unmount } = render(<SectionCard plan={noSrc} className="card--empty" summary="비어 있음" />);
+    const { container, unmount } = render(<SectionCard cardKey="floors" plan={noSrc} className="card--empty" summary="비어 있음" />);
     // 다른 카드가 물었다면 답이 왔을 시간을 준다.
     await new Promise((r) => setTimeout(r, 0));
     expect(container.querySelector('.card__src')).toBeNull();
@@ -388,7 +389,7 @@ describe('SectionCard — 제목 아래 날짜 줄 (S3 · 👤 2026-10-16)', () 
     unmount();
 
     const withSrc = { ...SECTION_PLAN.history, sources: ['tx'] } as const satisfies SectionPlan;
-    const again = render(<SectionCard plan={withSrc} className="card--empty" summary="비어 있음" />);
+    const again = render(<SectionCard cardKey="floors" plan={withSrc} className="card--empty" summary="비어 있음" />);
     await waitFor(() => expect(again.container.querySelector('.card__src')).not.toBeNull());
   });
 
@@ -396,7 +397,7 @@ describe('SectionCard — 제목 아래 날짜 줄 (S3 · 👤 2026-10-16)', () 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     fresh.response = { data: null, error: { code: 'PGRST202', message: 'function does not exist' } };
     const { container } = render(
-      <SectionCard plan={SECTION_PLAN.floors} className="card--floors" summary="층 3개">
+      <SectionCard cardKey="floors" plan={SECTION_PLAN.floors} className="card--floors" summary="층 3개">
         <p>본문입니다</p>
       </SectionCard>,
     );
@@ -410,8 +411,8 @@ describe('SectionCard — 제목 아래 날짜 줄 (S3 · 👤 2026-10-16)', () 
   it('⛔ 그 자료 줄이 서버 표에 없으면 그 조각만 빠진다(부동산원 줄 없음 → 임대 동향 카드는 줄 없음)', async () => {
     const { container } = render(
       <>
-        <SectionCard plan={SECTION_PLAN.rent} className="rent" summary="상권 1곳" />
-        <SectionCard plan={SECTION_PLAN.floors} className="card--floors" summary="층 3개" />
+        <SectionCard cardKey="floors" plan={SECTION_PLAN.rent} className="rent" summary="상권 1곳" />
+        <SectionCard cardKey="floors" plan={SECTION_PLAN.floors} className="card--floors" summary="층 3개" />
       </>,
     );
     // 층 목록 카드는 줄이 선다(같은 표를 받았다는 양성 대조).
@@ -425,9 +426,9 @@ describe('SectionCard — 제목 아래 날짜 줄 (S3 · 👤 2026-10-16)', () 
   it('⛔ 카드 여러 장과 맨 아래 표가 **같은 한 번의 요청**을 나눠 쓴다', async () => {
     const { container } = render(
       <>
-        <SectionCard plan={SECTION_PLAN.district} className="card--district" summary="a" />
-        <SectionCard plan={SECTION_PLAN.floors} className="card--floors" summary="b" />
-        <SectionCard plan={SECTION_PLAN.tx} className="tx" summary="c" />
+        <SectionCard cardKey="floors" plan={SECTION_PLAN.district} className="card--district" summary="a" />
+        <SectionCard cardKey="floors" plan={SECTION_PLAN.floors} className="card--floors" summary="b" />
+        <SectionCard cardKey="floors" plan={SECTION_PLAN.tx} className="tx" summary="c" />
         <DataFreshness today="2026-10-16" />
       </>,
     );

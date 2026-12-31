@@ -1,6 +1,10 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ShareButton } from './ShareButton';
+
+// 방문 세는 장치가 부르는 클라이언트만 막는다(환경변수 없이 읽히게) — 여기서는 호스트가 달라 아무것도 안 나간다.
+vi.mock('../lib/supabase', () => ({ supabase: {} }));
+
+const { ShareButton } = await import('./ShareButton');
 
 /**
  * 여기서 특히 지키는 것

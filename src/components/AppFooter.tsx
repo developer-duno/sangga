@@ -127,6 +127,12 @@ export function AppFooter({ feedbackContext, lead = null, phoneOrder = false }: 
           {BIZ_EMAIL}
         </a>
       </p>
+      {/* 방문 세기 안내(👤 2026-12-31 「가」 · 결정 0049) — ⛔ 고르신 글 그대로. 세는 것·이 기기에 남기는 것(`lib/usageCount.ts`)이
+          바뀌면 이 글이 거짓이 된다 → 먼저 여쭙는다. 종이에서 빠진다. */}
+      <p className="foot__count">
+        방문 횟수를 익명 숫자로만 셉니다. 누가, 어느 건물을 봤는지는 세지 않습니다. 다시 오셨는지 알려고 이 기기에{' '}
+        <span className="foot__count-mark">'처음 온 날'</span> 표시 하나를 남깁니다.
+      </p>
 
       <FeedbackBox context={feedbackContext} />
     </footer>

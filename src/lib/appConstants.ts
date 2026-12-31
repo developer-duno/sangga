@@ -313,6 +313,12 @@ export const DAEJEON_CLOSURE_FN = 'get_daejeon_dong_closure';
 export const SUBMIT_FEEDBACK_FN = 'submit_feedback';
 
 /**
+ * 방문 세는 장치가 부르는 서버 함수(2026-12-31a · 결정 0048 물결 2). 부르는 곳은 `usageCount.ts` 하나뿐이다.
+ * ⚠️ 인자 이름은 `p_event`·`p_detail`·`p_ref`·`p_device`·`p_visit` 다. 돌려주는 값이 없다 — 셌는지 화면은 모른다.
+ */
+export const COUNT_USAGE_FN = 'count_usage';
+
+/**
  * 의견 본문 글자 수 상한. **서버가 정본**이다
  * (`supabase/schema.sql` 의 `submit_feedback` → `left(v_body, 2000)` + 표 CHECK 제약).
  *

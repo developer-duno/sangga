@@ -137,7 +137,7 @@ export function HistorySection({ pnu, prefetch, plan = SECTION_PLAN.history }: P
   const all = [...cur, ...past];
   const summary = historySummary(all);
   if (all[0].status === 'no_data') {
-    return <SectionCard plan={plan} className="card--history hist hist--none" summary={summary} />;
+    return <SectionCard cardKey="history" plan={plan} className="card--history hist hist--none" summary={summary} />;
   }
 
   const head = all[0];
@@ -192,7 +192,7 @@ export function HistorySection({ pnu, prefetch, plan = SECTION_PLAN.history }: P
   };
 
   return (
-    <SectionCard plan={plan} className="card--history hist" summary={summary}>
+    <SectionCard cardKey="history" plan={plan} className="card--history hist" summary={summary}>
       <p className="hist__lead">
         <strong>{HISTORY_LEAD_STRONG}</strong>
         {HISTORY_LEAD_MID}

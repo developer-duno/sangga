@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
+import { countOnce } from '../lib/usageCount';
+
 /**
  * 지금 보고 있는 화면의 주소를 복사해 주는 버튼.
  *
@@ -50,6 +52,7 @@ export function ShareButton({ url, label }: Props) {
       // `navigator.clipboard` 자체가 없는 환경이 있다(https 가 아닌 곳).
       if (!navigator.clipboard?.writeText) throw new Error('클립보드를 쓸 수 없습니다');
       await navigator.clipboard.writeText(url);
+      countOnce('share_copy');
       setPhase('copied');
     } catch {
       setPhase('failed');
