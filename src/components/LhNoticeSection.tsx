@@ -102,7 +102,7 @@ export function LhNoticeSection({ sigungu }: Props) {
   const { regional, nationwide } = splitByRegion(notices);
 
   return (
-    <SectionCard plan={ENTRY_SECTION_PLAN.lhNotice} className="lh" summary={lhSummary(notices)}>
+    <SectionCard cardKey="lhNotice" plan={ENTRY_SECTION_PLAN.lhNotice} className="lh" summary={lhSummary(notices)}>
       <p className="lh__lead">
         한국토지주택공사(LH)가 낸 상가 분양·임대 공고입니다.{' '}
         <strong>신청 방법과 가격·자격은 공고문에 있습니다</strong> — 여기서는 지금 무엇이 열려

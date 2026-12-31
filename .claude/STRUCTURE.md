@@ -88,6 +88,7 @@ src/                     # 프론트 (라우터·상태관리 라이브러리 �
     ├── urlState.ts      # 주소(?sgg=&bld=) 조립/파싱 순수 부품(결정 0019) — 물음표 방식, rewrite 불필요
     ├── restoreBuilding.ts  # 링크로 들어온 건물을 v_floor_stack 행에서 되살림(검색 안 거침)
     ├── printStamp.ts    # 종이에 적을 "언제 뽑았나" 문구 생성(결정 0020) — toLocaleString 지역차 회피
+    ├── usageCount.ts    # 방문 세는 장치(결정 0048 물결 2) — main.tsx 가 App 보다 먼저 들여옴 · 정해 둔 낱말만 보냄
     └── feedback.ts       # 의견/오류 둘 다 submit_feedback 하나로 보냄 — 절대 예외를 밖으로 안 던짐
 
 public/                  # 정적 자산 (Supabase 를 안 거치는 것만)
@@ -112,6 +113,7 @@ scripts/                 # 데이터 파이프라인 전부 24개 (수동 실행
 ├── publish_snapshot.py              # 분기 표지(snapshot_release) 보기·되돌리기 전용(결정 0035) — 평소엔 post_load 가 올림
 ├── check_live_health.py             # 라이브(첫 화면+JS 번들+상권 지도)가 밖에서 두드려 서 있나 확인
 ├── feedback_digest.py               # 의견함 주간 알림 — 숫자만(get_feedback_stats), 본문은 안 뽑음
+├── usage_digest.py                  # 방문 세기 주간 신호 한 낱말(get_usage_signal) — 숫자는 안 가져옴
 ├── setup_git_hooks.py               # main 잠금(로컬 훅+GitHub 규칙) 새 컴퓨터에서 1회 세팅/확인
 ├── download_sangkwon_history.py     # 상권정보 "주기성 과거 데이터" 분기별 zip 일괄 다운로드
 ├── make_env_local.py                # .env → .env.local (브라우저용 공개키만 골라 씀)
@@ -165,7 +167,7 @@ docs/                    # 상세계획·알려진한계(조사 전 필독)·데
 | `src/lib/urlState.ts` | 화면 상태 ↔ `?sgg=&bld=` 주소 변환 순수 부품(결정 0019). 되살리는 중엔 절대 안 씀(링크 자멸 방지) |
 | `scripts/post_load.py` | "했다고 믿지 않고 다시 잰다" — 등식 검증·geojson 대조·24개월 창·anon 허용목록(`--check`) |
 | `scripts/collectors/load_transactions.py` | 실거래 적재: PNU 조립(집합만 가능)·층 정규화·unit_price 는 DB 생성 컬럼 |
-| `supabase/schema.sql` | 3층 구조 + district(공간 조인만) + transaction(FK 없이 sigungu/pnu 로 연결) + app_feedback(넣기 전용 함수 1개만 열림) |
+| `supabase/schema.sql` | 3층 구조 + district(공간 조인만) + transaction(FK 없이 sigungu/pnu 로 연결) + app_feedback(넣기 전용 함수 1개만 열림) + 방문 세기 표 셋(usage_count_daily·weekly·gate — `2026-12-31a_usage_count.sql` · 넣기 `api.count_usage` 와 신호 한 낱말 `api.get_usage_signal` 만 열림) |
 
 ## 의존성 / 데이터 흐름
 

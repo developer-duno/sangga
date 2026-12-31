@@ -97,7 +97,7 @@ export function TxFlowSection({ sigungu }: Props) {
   const max = maxMedian(rows);
 
   return (
-    <SectionCard plan={ENTRY_SECTION_PLAN.txFlow} className="flow" summary={flowSummary(rows)}>
+    <SectionCard cardKey="txFlow" plan={ENTRY_SECTION_PLAN.txFlow} className="flow" summary={flowSummary(rows)}>
       <p className="flow__lead">
         {guName === null ? '' : `${guName}에서 `}신고된{' '}
         <strong>상가(근린생활·판매) 집합 매매</strong>를 해마다 모아 ㎡당 가운데값을 잰 것입니다.

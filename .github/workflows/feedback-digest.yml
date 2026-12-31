@@ -122,6 +122,57 @@ jobs:
           gh issue create --title "$TITLE" --body-file feedback_digest_issue.md
           echo "이슈를 열었습니다: $TITLE"
 
+      # ── 방문 세기 신호 (결정 0048 물결 2) ────────────────────────────────
+      # 서버가 **낱말 하나**만 준다(counting · no_human · suspect) — 이 레포는 공개라 숫자는 어디에도 안 적는다.
+      # continue-on-error: 신호를 못 읽은 것을 의견함 고장으로 알리지 않는다. 대신 바로 다음 걸음이 고정 글에 적는다.
+      - name: 방문 세기 신호 읽기
+        id: usage
+        if: ${{ !cancelled() && steps.creds.outputs.ready == 'true' }}
+        continue-on-error: true
+        env:
+          SANGGA_SUPABASE_URL: ${{ vars.SANGGA_SUPABASE_URL }}
+          SANGGA_SUPABASE_ANON_KEY: ${{ vars.SANGGA_SUPABASE_ANON_KEY }}
+        run: python scripts/usage_digest.py
+
+      # 이슈 **하나**를 매주 고쳐 쓴다(의견 이슈와 반대 — 신호는 주마다 새 글이 될 만큼의 내용이 없다).
+      # 지난 신호는 댓글로 남는다. 정상인 주에도 적어야 「소식 없음」과 「장치가 죽음」이 갈린다.
+      - name: 신호를 고정 글에 적는다
+        if: ${{ !cancelled() && steps.usage.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.usage.outcome }}
+          SIGNAL: ${{ steps.usage.outputs.signal }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="방문 세기 신호 (매주 고쳐 씀)"
+          # 지난 끝난 주(월~일) — 손으로 다른 요일에 돌려도 서버 함수와 같은 주를 가리킨다.
+          TODAY="${TODAY:-$(date +%F)}"
+          DOW="$(date -d "$TODAY" +%u)"
+          FROM="$(date -d "$TODAY -$((DOW + 6)) days" +%F)"
+          TO="$(date -d "$TODAY -$DOW days" +%F)"
+          case "$OUTCOME/$SIGNAL" in
+            success/counting) LINE="세고 있음 — 지난주($FROM ~ $TO) 사람 방문이 있었습니다" ;;
+            success/no_human) LINE="**지난주 사람 방문 0**" ;;
+            success/suspect) LINE="**고장 의심 — 화면 열림도 0**" ;;
+            *) LINE="이번 주 신호를 못 읽었습니다" ;;
+          esac
+          BODY="$(printf '%s\n\n- 숫자는 여기 적지 않습니다\n- 켠 주의 다음 월요일부터 뜻이 있습니다\n- 이 글은 닫아도 다음 주에 다시 열립니다\n\n이 글을 쓴 실행: %s\n' "$LINE" "$RUN_URL")"
+          # 닫힌 것까지 찾는다(닫았다고 새로 만들면 고정 글이 둘이 된다). 둘 이상이면 가장 오래된 것.
+          # --limit 을 크게 두는 이유: 의견 이슈가 매주 쌓여 이 글이 100개 밖으로 밀리면 또 만들게 된다.
+          # ⛔ 이 워크플로(봇)가 연 글만 본다 — 공개 레포라 누구나 같은 제목으로 먼저 열 수 있다. 사람 계정 이름에는 `/` 를 못 쓴다.
+          ISSUES="$(gh issue list --state all --limit 1000 --json number,author,title --jq '.[] | "\(.number)\t\(.author.login)\t\(.title)"')"
+          NUM="$(awk -F'\t' -v t="$TITLE" '$2 == "app/github-actions" && $3 == t { print $1 }' <<< "$ISSUES" | sort -n | sed -n 1p)"
+          if [ -z "$NUM" ]; then
+            URL="$(gh issue create --title "$TITLE" --body "$BODY")"
+            NUM="${URL##*/}"
+          else
+            # 본문 고치기와 다시 열기를 한 번에(열려 있으면 그대로다).
+            gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/issues/$NUM" -f state=open -f body="$BODY"
+          fi
+          gh issue comment "$NUM" --body "$BODY"
+          echo "고정 글 #$NUM 에 적었습니다: $LINE"
+
       # ── 상호 감시 ────────────────────────────────────────────────────────
       # 여기까지 왔다는 건 **내 예약은 살아 있다**는 뜻이다. 그 김에 형제 감시들이 아직
       # 도는지 본다 — 예약이 아예 안 도는 경우(60일 무활동 자동중지·큐 드롭)는 실패조차

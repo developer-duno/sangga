@@ -1411,6 +1411,11 @@ ANON_CALLABLE_ALLOWLIST = (
     # subway_ridership_m)은 **여기 없다** — 화면은 이 함수 하나로만 읽고, 나가는 것은 500m 안 역 묶음의 이름·호선·거리와
     # 역 묶음 합계 수(하루 평균 승차·하차 · 시간대 여섯 칸)뿐이다.
     "api.list_nearby_subway",
+    # 방문 세는 장치(2026-12-31a · 결정 0048 물결 2 · 공개 호출 허용 총계 39 → 41). 표 셋(usage_count_daily · usage_count_weekly ·
+    # usage_count_gate)과 숫자 함수 get_usage_stats 는 **여기 없다**(👤 숫자는 닫음) — 화면이 부르는 세는 문은 돌려주는 값이
+    # 없고(void), 주간 워크플로가 부르는 신호 문은 낱말 하나(counting·no_human·suspect)만 준다.
+    "api.count_usage",
+    "api.get_usage_signal",
 )
 
 # ── 공개키가 아직 못 닫은 "대기" 함수 — 지금은 비어 있다 ─────────────────

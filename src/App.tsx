@@ -45,6 +45,7 @@ import { SIDOS } from './lib/regions';
 import type { AddrArea } from './lib/shortAddr';
 import { useIsPhone } from './lib/useIsPhone';
 import { useIsWide } from './lib/useIsWide';
+import { countBuildingOpen, countOnce, ROLE_DETAIL } from './lib/usageCount';
 import {
   BROWSE_ROLE,
   loadStoredRole,
@@ -384,7 +385,8 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
   /** 역할 고르기(큰 카드·작은 단추 줄 공용). null = 둘러보기·해제 — 지우지 않고 `둘러보기` 로 적는다(다시 안 묻는다). */
-  function handlePickRole(role: ViewerRole | null) {
+  function handlePickRole(role: ViewerRole | null, none: 'browse' | 'clear' = 'clear') {
+    countOnce('role_pick', role === null ? none : ROLE_DETAIL[role]);
     const v: StoredRole = role ?? BROWSE_ROLE;
     setStoredRole(v);
     saveStoredRole(v);
@@ -398,7 +400,7 @@ export default function App() {
   const roleCardsFocusRef = useRef(false);
   function handlePickFromCards(role: ViewerRole | null) {
     roleCardsFocusRef.current = true;
-    handlePickRole(role);
+    handlePickRole(role, 'browse');
     // 휴대폰에서 큰 카드로 창업자를 고르면 지도 탭으로 — 카드 문구 「상권 지도·업종 분포를 먼저 보여 드립니다」와 0036 ④
     // (`firstTab` 과 같은 규칙 · 검사 🟠 F3). 건물이 열려 있거나 되살리는 중이면 탭을 안 옮긴다 · 다른 역할은 찾기 그대로.
     if (isPhone && role === '창업자' && selected === null && !restoring) setTab('map');
@@ -720,6 +722,7 @@ export default function App() {
     userActedRef.current = true;
     setRestoreFailed(false);
     setSelected(hit);
+    countBuildingOpen(hit.bld_id);
     openBuildingTab(); // 휴대폰만 — 지금 폭·탭은 ref 로 읽는다
     openBuildingRight(); // PC 두 칸만 — 오른쪽 목록에서 골랐으면 뒤로가기 한 칸
     foldEntry(true); // 첫 그림의 것을 쥐어도 된다 — setState·ref 만 쓴다
@@ -748,6 +751,7 @@ export default function App() {
   */
   const [recentPrinted, setRecentPrinted] = useState<RecentPrintedEntry[]>(() => loadRecentPrinted());
   function handleBeforePrint() {
+    countOnce('print');
     if (viewerRole === '중개사' && selected) setRecentPrinted(recordPrinted(selected));
   }
   /*
@@ -802,6 +806,7 @@ export default function App() {
       setMapPick(EMPTY_MAP_PICK);
     }
     setSelected({ ...item });
+    countBuildingOpen(item.bld_id);
     openBuildingTab();
     openBuildingRight();
     foldEntry(true);
@@ -852,8 +857,10 @@ export default function App() {
           console.error('링크의 건물 조회 실패', error);
         }
         const hit = error ? null : buildingFromFloorRows((data ?? []) as FloorRow[]);
-        if (hit) setSelected(hit);
-        else setRestoreFailed(true);
+        if (hit) {
+          setSelected(hit);
+          countBuildingOpen(hit.bld_id); // 링크로 연 건물 — 첫 몸짓이 있을 때 센다
+        } else setRestoreFailed(true);
         setRestoring(false);
       });
 

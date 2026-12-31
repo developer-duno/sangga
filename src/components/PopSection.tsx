@@ -116,7 +116,7 @@ export function PopSection({ pnu, prefetch, plan = SECTION_PLAN.pop }: Props) {
 
   if (head) {
     return (
-      <SectionCard plan={plan} className="pop pop--none" summary={summary}>
+      <SectionCard cardKey="pop" plan={plan} className="pop pop--none" summary={summary}>
         <p className="pop__lead">{headBody(head.status, pnu)}</p>
         {withSubway && <SubwayChunk rows={subway!} />}
         <p className="pop__src">{POP_NOTES.source}</p>
@@ -125,7 +125,7 @@ export function PopSection({ pnu, prefetch, plan = SECTION_PLAN.pop }: Props) {
   }
 
   return (
-    <SectionCard plan={plan} className="pop" summary={summary}>
+    <SectionCard cardKey="pop" plan={plan} className="pop" summary={summary}>
       <p className="pop__lead">
         <strong>{POP_LEAD_STRONG}</strong>
         {POP_LEAD_REST[0]}

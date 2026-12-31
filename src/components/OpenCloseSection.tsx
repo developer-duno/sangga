@@ -235,7 +235,7 @@ export function OpenCloseSection({
       text = '이 건물의 위치 정보가 없어 속한 상권을 찾지 못했습니다.';
     }
     return (
-      <SectionCard plan={plan} className="oc oc--none" summary={summary}>
+      <SectionCard cardKey="openclose" plan={plan} className="oc oc--none" summary={summary}>
         <p className="oc__lead">{text}</p>
         <p className="oc__src">{SOURCE_TEXT}</p>
       </SectionCard>
@@ -251,7 +251,7 @@ export function OpenCloseSection({
   const scaleMax = trendScaleMax(view);
 
   return (
-    <SectionCard plan={plan} className="oc" summary={summary}>
+    <SectionCard cardKey="openclose" plan={plan} className="oc" summary={summary}>
       <p className="oc__lead">
         <strong>이 건물이 속한 상권의 개업·폐업입니다</strong> — 서울시가 공표한 점포 수 그대로입니다.
       </p>
@@ -309,7 +309,7 @@ function DaejeonCard({ row, plan, chip }: { row: DaejeonDongClosure; plan: Secti
   const summary = daejeonSummary(row);
   if (row.status !== 'ok' || row.dong_nm === null || row.quarters === null || row.clsbiz_sum === null) {
     return (
-      <SectionCard plan={djPlan} className="oc oc--none oc--dj" summary={summary}>
+      <SectionCard cardKey="openclose" plan={djPlan} className="oc oc--none oc--dj" summary={summary}>
         <p className="oc__lead">{DAEJEON_NO_DONG_TEXT}</p>
         <p className="oc__src">{DAEJEON_CLOSURE_NOTES[0]}</p>
       </SectionCard>
@@ -321,7 +321,7 @@ function DaejeonCard({ row, plan, chip }: { row: DaejeonDongClosure; plan: Secti
   const { top, rest } = industryTable(row.industries ?? []);
   const sumN = (row.sum_quarters ?? []).length;
   return (
-    <SectionCard plan={djPlan} className="oc oc--dj" summary={summary}>
+    <SectionCard cardKey="openclose" plan={djPlan} className="oc oc--dj" summary={summary}>
       <div className="oc__district">
         <p className="oc__name">{dongLine(row.dong_nm)}</p>
         <p className="oc__latest">

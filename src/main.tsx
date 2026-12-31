@@ -1,5 +1,7 @@
 // 홈 화면 추가 창 이벤트(`beforeinstallprompt`)는 그리기 전에 올 수 있다(MDN) — 무엇보다 먼저 들여와 듣기 시작한다(W4b).
 import './lib/installPrompt';
+// 방문 세는 장치 — App 이 주소를 다시 쓰기 전에 첫 주소를 읽어야 해서 App 보다 먼저다.
+import './lib/usageCount';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';

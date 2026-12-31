@@ -147,7 +147,7 @@ export function RentStatSection({
   if (rows.length === 0 && noCoord) {
     // 좌표가 없어 상권을 못 찾은 것이다 — 개업·폐업 카드의 같은 사정과 같은 글(`rentStats.ts`).
     return (
-      <SectionCard plan={plan} className="rent rent--none" summary={summary}>
+      <SectionCard cardKey="rent" plan={plan} className="rent rent--none" summary={summary}>
         <p className="rent__lead">{RENT_NO_COORD_TEXT}</p>
         <p className="rent__src">출처: 한국부동산원 상업용부동산 임대동향조사.</p>
       </SectionCard>
@@ -156,7 +156,7 @@ export function RentStatSection({
 
   if (rows.length === 0) {
     return (
-      <SectionCard plan={plan} className="rent rent--none" summary={summary}>
+      <SectionCard cardKey="rent" plan={plan} className="rent rent--none" summary={summary}>
         <p className="rent__lead">
           부동산원 임대동향조사는 전국 모든 상권이 아니라 <strong>정해진 표본 상권</strong>만
           조사합니다. 이 자리가 그 표본에 들지 않았다는 뜻이지, 장사가 안 되는 자리라는 뜻이
@@ -199,6 +199,7 @@ export function RentStatSection({
 
   return (
     <SectionCard
+      cardKey="rent"
       plan={plan}
       className="rent"
       summary={summary}
