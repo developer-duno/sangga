@@ -2542,9 +2542,9 @@ revoke all on function price_use_group_nm(text) from public, anon, authenticated
 --   시각은 KST 고정 — now() 는 UTC 라 월말·월초에 한 달이 어긋난다(timezone 룰).
 -- 왜 unit_price 가 있는 행만 세나: n 은 화면에 "표본 N건"으로 나가고 중앙값은 unit_price
 --   로 낸다. 단가가 없는 행을 n 에 세면 근거로 쓴 것보다 표본이 많다고 말하게 된다.
--- ⚠️ '지하'는 지금 **항상 0건**이다 — 2017년부터 국토부가 상업업무용 실거래의 floor 를
---    빈 값으로 준다(알려진한계). 지하는 '층미상'에 흡수돼 있다. 칸을 남겨 두는 이유는
---    자료가 돌아오는 날 화면이 저절로 따라오게 하기 위해서다.
+-- ⚠️ '지하'는 건물 몇 곳의 거래뿐이다 — 2017년부터 국토부가 상업업무용 실거래의 지하 floor 를 빈 값으로 줘
+--    대부분 '층미상'에 있고(알려진한계), 대장과 맞대 층이 분명해진 것만 '지하'로 온다(결정 0050).
+--    그래서 화면은 이 줄의 가운데값을 쓰지 않는다(건수만 · 결정 0051 — 낱건은 아래 list_sigungu_basement_tx).
 -- ⚠️ 옥탑(99)은 '3층이상'에 들어간다(결정 0012 의 층대 정의가 ">=3").
 -- ⓘ 층대는 **바른 층** 기준이다(2026-12-31b · 결정 0050) — 「10층」으로 적힌 1층 거래가 '3층이상' 값을 끌어올리지
 --    않게 위 ⓪ 의 mv_tx_floor_fix 를 먼저 본다. 목록(①)과 같은 표를 읽어 둘이 다른 층을 말하지 않는다.
@@ -2642,6 +2642,58 @@ comment on function get_sigungu_tx_stats(text) is
 
 revoke all on function list_parcel_transactions(text) from public, anon, authenticated;
 revoke all on function get_sigungu_tx_stats(text) from public, anon, authenticated;
+
+-- ── ②-1 구의 지하 거래 낱건 (2026-12-31d · 결정 0051) ───────────────────────
+-- 왜 낱건인가: 지하는 대장과 맞대 층이 분명해진 거래뿐이라 한 구에 몇 건, 그것도 건물 몇 곳의 것이다.
+--   가운데값 하나로 적으면 구 전체의 지하 값으로 읽힌다 → 화면은 거래마다 점 하나 + 「건물 N곳, M건」.
+-- ⛔ where 는 위 mv_sigungu_tx_stats 와 **같은 조건**이어야 한다 — 다르면 「지하 N건」과 점 수가 갈린다.
+--    창의 시작 달은 다시 계산하지 않고 그 표의 window_from 을 읽는다(갱신을 미룬 날 둘이 어긋나지 않게).
+-- ⛔ 캐스트 둘(::char(5) · ::char(6))을 지우지 말 것 — 칸이 char 라 text 와 견주면 칸 쪽이 캐스트돼 idx_tx_region 을 못 탄다.
+-- ⓘ building_no 는 상한 100 으로 자른 **뒤에** 매긴다 — 이 답 안의 땅들을 땅 번호(pnu) 차례로 1부터 센 번호다. 땅 번호 자체는 내보내지 않는다.
+create or replace function list_sigungu_basement_tx(sigungu text)
+returns table (
+  floor_no     smallint,
+  contract_ym  text,
+  bld_area_m2  numeric,
+  price_won    bigint,
+  unit_price   numeric,
+  building_no  int
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select r.floor_no, r.contract_ym, r.bld_area_m2, r.price_won, r.unit_price,
+         case when r.pnu is not null then (dense_rank() over (order by r.pnu))::int end
+  from (
+    select coalesce(fx.floor_no, t.floor_no) as floor_no,
+           t.contract_ym::text               as contract_ym,
+           t.bld_area_m2, t.price_won, t.unit_price,
+           t.pnu, t.contract_day, t.tx_id
+    from transaction t
+    left join mv_tx_floor_fix fx on fx.tx_id = t.tx_id
+    where t.sigungu_code = list_sigungu_basement_tx.sigungu::char(5)
+      and t.tx_type = '집합'
+      and t.unit_price is not null
+      and not t.is_share
+      and price_use_group_nm(t.main_use) = 'shop'
+      and t.contract_ym >= (select max(m.window_from) from mv_sigungu_tx_stats m)::char(6)
+      and coalesce(fx.floor_no, t.floor_no) < 0
+    order by t.contract_ym desc, t.contract_day desc nulls last, t.tx_id
+    limit 100
+  ) r
+  order by r.contract_ym desc, r.contract_day desc nulls last, r.tx_id;
+$$;
+
+comment on function list_sigungu_basement_tx(text) is
+  '결정 0051 구 상가의 지하 거래 낱건 — 화면이 지하 가운데값 대신 거래마다 점 하나를 찍는 재료(건물 몇 곳의 거래라 '
+  '가운데값을 내면 구 전체의 지하 값처럼 읽힌다). 세는 조건은 mv_sigungu_tx_stats 의 「지하」 칸과 같다(집합 · 단가 있음 · '
+  '지분 아님 · 상가 · 바른 층이 0 아래 · 창의 시작 달은 그 요약표의 window_from). 최신순 100행 상한. '
+  'building_no 는 이 답 안에서 땅마다 매긴 번호일 뿐이다(건물 수를 세는 데만 쓴다 · 땅을 모르면 NULL) — '
+  '땅 번호·주소·건물 이름·거래 번호는 내보내지 않는다. security definer — transaction 이 anon 에게 닫혀 있어 소유자 권한으로 대신 읽는다';
+
+revoke all on function list_sigungu_basement_tx(text) from public, anon, authenticated;
 
 
 -- ── ③ 구 × 연도 단가 흐름 (사전계산 · 2026-09-09a · 결정 0027) ──────────────
@@ -3939,6 +3991,21 @@ security definer
 set search_path = ''
 as $$ select * from public.get_sigungu_tx_stats(sigungu) $$;
 
+create or replace function api.list_sigungu_basement_tx(sigungu text)
+returns table (
+  floor_no     smallint,
+  contract_ym  text,
+  bld_area_m2  numeric,
+  price_won    bigint,
+  unit_price   numeric,
+  building_no  int
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$ select * from public.list_sigungu_basement_tx(sigungu) $$;
+
 create or replace function api.get_sigungu_tx_yearly(sigungu text)
 returns table (
   yr                text,
@@ -4008,6 +4075,7 @@ revoke all on function api.list_open_sigungu()                from public, anon,
 revoke all on function api.list_building_districts(text)      from public, anon, authenticated;
 revoke all on function api.list_parcel_transactions(text)     from public, anon, authenticated;
 revoke all on function api.get_sigungu_tx_stats(text)         from public, anon, authenticated;
+revoke all on function api.list_sigungu_basement_tx(text)     from public, anon, authenticated;
 revoke all on function api.get_sigungu_tx_yearly(text)        from public, anon, authenticated;
 revoke all on function api.list_industry_mix(text)            from public, anon, authenticated;
 revoke all on function api.list_industry_detail(text, text)   from public, anon, authenticated;
@@ -4021,6 +4089,7 @@ grant execute on function api.list_open_sigungu()                to anon, authen
 grant execute on function api.list_building_districts(text)      to anon, authenticated;
 grant execute on function api.list_parcel_transactions(text)     to anon, authenticated;
 grant execute on function api.get_sigungu_tx_stats(text)         to anon, authenticated;
+grant execute on function api.list_sigungu_basement_tx(text)     to anon, authenticated;
 grant execute on function api.get_sigungu_tx_yearly(text)        to anon, authenticated;
 grant execute on function api.list_industry_mix(text)            to anon, authenticated;
 grant execute on function api.list_industry_detail(text, text)   to anon, authenticated;

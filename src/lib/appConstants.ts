@@ -131,6 +131,12 @@ export const TX_BASEMENT_MISSING_SINCE = 2017;
 export const SIGUNGU_TX_STATS_FN = 'get_sigungu_tx_stats';
 
 /**
+ * 구의 지하 상가 거래 낱건(`sigungu` 5자리를 받는다 · 결정 0051). 위 함수의 「지하」 칸이 0건이 아닐 때만 부른다.
+ * 함수가 없거나(옛 서버) 실패하면 지하 띠는 건수만 적는다 — 가운데값으로 물러서지 않는다.
+ */
+export const SIGUNGU_BASEMENT_TX_FN = 'list_sigungu_basement_tx';
+
+/**
  * 구 실거래 단가의 **연도별** 흐름(결정 0027). 인자는 `sigungu`(5자리다).
  *
  * ⚠️ 인자 이름을 여기 적어 두는 이유 — 목(mock)은 인자 **이름**을 안 보므로 딴 이름으로

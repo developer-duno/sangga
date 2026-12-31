@@ -1,6 +1,6 @@
 import type { BasePrice, FloorRow, RentStat, SigunguTxStat } from '../types';
 import { pairBasePrices } from './basePrice';
-import { TX_MIN_SAMPLE } from './appConstants';
+import { TX_NO_MEDIAN, txNoValueText, txStatShowsValue } from './txViz';
 import { formatDayKo, formatFloor, formatManWon, formatMonthKo } from './format';
 import { defaultBldType, floorRentLines, quarterLabel, rentSummary } from './rentStats';
 
@@ -114,10 +114,10 @@ export function floorGapRows(
     const s = bandName && txStats ? txStats.find((x) => x.floor_band === bandName) : undefined;
     if (s) {
       const n = s.n.toLocaleString('ko-KR');
-      tx =
-        s.n >= TX_MIN_SAMPLE && s.median_unit_price !== null
-          ? { value: `㎡당 ${formatManWon(s.median_unit_price)}`, sub: `${s.floor_band} · ${n}건` }
-          : { value: `표본 부족 (${n}건)`, sub: null };
+      const sub = `${s.floor_band} · ${n}건`;
+      const why = txNoValueText(s);
+      if (txStatShowsValue(s)) tx = { value: `㎡당 ${formatManWon(s.median_unit_price)}`, sub };
+      else tx = why === TX_NO_MEDIAN ? { value: why, sub } : { value: `${why} (${n}건)`, sub: null };
     }
 
     let rent: GapCell = NONE;
@@ -189,10 +189,10 @@ export function baseHeadNote(basePrices: readonly BasePrice[] | null, failed: bo
 /**
  * 카드를 세울 만한가 — **값이 든 칸이 하나라도** 있으면 선다(결정 0041 E2 · 👤 2026-10-18 — 예: 기준시가만 있는
  * 건물도 선다. 옛 규칙 「둘 이상 + 국세청·부동산원 중 하나」(👤 2026-10-11)는 이 결정으로 바뀌었다).
- * 칸에 값이 들었다 = 작은 글(`sub`)이 있다(표본 부족·'–' 은 없다). 셋 다 비면 카드째 숨긴다.
+ * 칸에 값이 들었다 = 작은 글(`sub`)이 있다(표본 부족·'–' 은 없다 · 「가운데값 없음」은 작은 글이 있어도 값이 아니다). 셋 다 비면 카드째 숨긴다.
  */
 export function floorGapShowable(rows: readonly GapRow[]): boolean {
-  return rows.some((r) => r.base.sub !== null || r.tx.sub !== null || r.rent.sub !== null);
+  return rows.some((r) => r.base.sub !== null || (r.tx.sub !== null && r.tx.value !== TX_NO_MEDIAN) || r.rent.sub !== null);
 }
 
 /** 구 실거래 표본 전체(배지 옆 건수). 못 받았으면 null. */

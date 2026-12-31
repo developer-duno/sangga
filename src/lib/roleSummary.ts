@@ -16,7 +16,8 @@ import type { ViewerRole } from './sectionCards';
 import { chipMatch, type FounderChip } from './founderChips';
 import { pairBasePrices, type BasePriceRow } from './basePrice';
 import { TX_STAT_BADGE, baseSub, txBandOf } from './floorGap';
-import { TX_LIST_CAP, TX_MIN_SAMPLE, TX_OPEN_SINCE_LABEL } from './appConstants';
+import { TX_LIST_CAP, TX_OPEN_SINCE_LABEL } from './appConstants';
+import { txNoValueText, txStatShowsValue } from './txViz';
 import { LAND_PRICE_BADGE, LAND_PRICE_NOTE, formatLandPriceAmount } from './landPrice';
 import { defaultBldType, rentSummary, toRentRows } from './rentStats';
 import {
@@ -159,7 +160,7 @@ export function txLineText(t: ParcelTransaction): string {
 }
 
 /**
- * 거래 건수 뒤 꼬리 — 목록이 서버 상한(`TX_LIST_CAP`)에 닿았으면 카드 제목과 같은 「 (최근 100건까지)」, 아니면 빈 글.
+ * 거래 건수 뒤 꼬리 — 목록이 서버 상한(`TX_LIST_CAP`)에 닿았으면 「 (최근 100건까지)」, 아니면 빈 글.
  * ⓘ 타일 첫 줄·중개사 근거 줄·한 줄 답이 **이 함수 하나**로 같은 꼴을 붙인다(셋이 서로 다른 건수를 말하지 않게).
  */
 function txCapTail(n: number): string {
@@ -216,7 +217,7 @@ function pickTxStat(input: RoleSummaryInput): TxStatPick | null {
   return {
     label: formatFloor(f.floor_no, f.floor_label),
     stat,
-    enough: stat.n >= TX_MIN_SAMPLE && stat.median_unit_price !== null,
+    enough: txStatShowsValue(stat),
   };
 }
 
@@ -228,7 +229,7 @@ function txStatsTile(input: RoleSummaryInput): SummaryTile | null {
   return {
     key: 'txstat',
     label: `구 상가 단가 (${pick.label})`,
-    lines: [pick.enough ? `㎡당 ${formatManWon(stat.median_unit_price)}` : '표본 부족'],
+    lines: [pick.enough ? `㎡당 ${formatManWon(stat.median_unit_price)}` : txNoValueText(stat)],
     basis: [`${where} · 표본 ${stat.n.toLocaleString('ko-KR')}건 · 상가 거래 기준`],
     grade: { text: TX_STAT_BADGE, est: false },
   };

@@ -155,7 +155,7 @@ class TestDoors:
                 or "api." + name not in post_load.ANON_CALLABLE_ALLOWLIST
         for name in TABLES:
             assert name not in post_load.ANON_READABLE_ALLOWLIST
-        assert len(post_load.ANON_READABLE_ALLOWLIST) + len(post_load.ANON_CALLABLE_ALLOWLIST) == 41
+        assert len(post_load.ANON_READABLE_ALLOWLIST) + len(post_load.ANON_CALLABLE_ALLOWLIST) == 42
 
 
 class TestPromises:

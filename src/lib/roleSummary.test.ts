@@ -298,6 +298,30 @@ describe('투자자 「얼마고 얼마 벌리나」', () => {
     expect(tile(v, 'txstat')!.lines).toEqual(['표본 부족']);
     expect(tile(v, 'txstat')!.basis).toEqual(['강남구 1층 · 표본 4건 · 상가 거래 기준']);
     expect(v.answer).toBe('이 땅 신고 거래는 4건입니다.');
+    // 표본은 찼는데 가운데값이 없으면 「표본 부족」이라 하지 않는다.
+    const none = view({ basePrices: [], txStats: [txStat('1층', 5, null)] });
+    expect(tile(none, 'txstat')!.lines).toEqual(['가운데값 없음']);
+    expect(none.answer).toBe('이 땅 신고 거래는 4건입니다.');
+  });
+
+  it('지하만 있는 건물 — 구 상가 단가 타일·문장이 서지 않는다(지하 가운데값은 어디에도 안 쓴다 · 결정 0051)', () => {
+    const v = view({ basePrices: null, floors: [floor(-1, 1)], txStats: [txStat('지하', 10)] });
+    expect(tile(v, 'txstat')).toBeUndefined();
+    expect(v.answer).toBe('이 땅 신고 거래는 4건입니다.');
+  });
+
+  it('★ 지하 가운데값은 세 역할의 타일에도 한 줄 답에도 안 나온다 — 구 지하 표본이 많고 1층은 모자라도(결정 0051)', () => {
+    // 지하 값은 다른 어디에도 없는 숫자(777만) — 새면 바로 보인다.
+    const under = { ...txStat('지하', 500), median_unit_price: 7_770_000 };
+    for (const role of ['투자자', '창업자', '중개사'] as const) {
+      for (const floors of [[floor(1, 1), floor(-1, 1)], [floor(-1, 1)]]) {
+        const t = allText(view({ role, basePrices: null, floors, txStats: [under, txStat('1층', 4)] }));
+        expect(t).not.toContain('777만');
+        expect(t).not.toContain('지하 상가 거래');
+      }
+    }
+    // 대조 — 같은 값이 1층 것이면 나온다.
+    expect(allText(view({ basePrices: null, txStats: [{ ...under, floor_band: '1층' }] }))).toContain('777만');
   });
 
   it('일부 실패(기준시가·구 단가·임대·공시지가) = 그 칸 없음 — 「없음」이라 적지 않는다 · 타일 셋도 된다', () => {

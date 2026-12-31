@@ -7,11 +7,8 @@ import {
   BUILDING_DISTRICTS_FN,
   PARCEL_TX_FN,
   SIGUNGU_TX_STATS_FN,
+  SIGUNGU_BASEMENT_TX_FN,
   BASE_PRICES_FN,
-  TX_LIST_CAP,
-  TX_OPEN_SINCE_LABEL,
-  TX_BASEMENT_MISSING_SINCE,
-  TX_MIN_SAMPLE,
   UNIT_FLOOR_SUMMARY_FN,
   FLOOR_UNITS_FN,
   FLOOR_UNITS_PAGE,
@@ -19,17 +16,6 @@ import {
   FLOOR_INDUSTRY_FN,
 } from '../lib/appConstants';
 import { LAND_PRICE_BADGE, landPriceText, parseLandPrice } from '../lib/landPrice';
-import { TX_STAT_BADGE } from '../lib/floorGap';
-import {
-  TX_SHAPE_LABEL,
-  txBandAxisMaxWon,
-  txBandMark,
-  txPlot,
-  type TxBandMark,
-  type TxPlot,
-  type TxShape,
-} from '../lib/txViz';
-import { cssVar, VIZ_TONES } from '../lib/viz';
 import {
   FLOOR_INDUSTRY_LEGEND_LEAD,
   bandLabel,
@@ -52,6 +38,7 @@ import type {
   FloorUnit,
   ParcelBuilding,
   ParcelTransaction,
+  SigunguBasementTx,
   SigunguTxStat,
   UnitFloorSummary,
 } from '../types';
@@ -86,12 +73,8 @@ import {
   formatApproveDate,
   formatFloor,
   formatJiphap,
-  formatManWon,
-  formatMonthKo,
   formatParking,
   formatQuarter,
-  formatWon,
-  formatYearMonth,
   floorMissingPhrase,
 } from '../lib/format';
 import { FOUNDER_CHIP_ALL, type FounderChip } from '../lib/founderChips';
@@ -131,18 +114,7 @@ import { isDaejeonPnu } from '../lib/daejeonClosure';
 import { FloorGapSection } from './FloorGapSection';
 import { SectionCard } from './SectionCard';
 import { RoleSummary } from './RoleSummary';
-
-/**
- * 구 단가에서 수치를 보여줄 최소 표본 수(결정 0012).
- *
- * 이보다 적으면 중앙값·사분위를 **적지 않는다.** 3건으로 낸 중앙값은 숫자 모양만
- * 통계일 뿐이고, 화면에 적히는 순간 사람은 그걸 근거로 쓴다 — 검증 규칙의 미표시 원칙이다.
- *
- * ⚠️ 값 자체는 `appConstants` 에 있다(결정 0027) — 입구의 『동네 매매 단가 흐름』 카드도
- *    같은 자로 가려야 해서다. 두 곳에 5 를 따로 적어 두면 한쪽만 고치는 날 같은 자료를
- *    두 화면이 다르게 가린다.
- */
-const MIN_SAMPLE = TX_MIN_SAMPLE;
+import { ParcelDeals, SigunguFloorPrices } from './TxCards';
 
 /**
  * 도로접면을 **적지 않는** 값(로드맵 Wave 2 PR-A).
@@ -294,7 +266,7 @@ type PrintedUnits = { units: FloorUnit[]; total: number };
  * 이 줄 수 이하면 단추도 없다(지금 그대로).
  *  · 층 목록 = **아래 10줄**(👤 검사 뒤 다시 여쭘 — 지하·1층·2층이 바로 보이게). 서버 순서(위층부터)는
  *    그대로 두고 앞쪽(위층) 줄을 숨긴다 · 단추는 목록 맨 위. → `floorFoldCut`
- *  · 이 땅 거래 목록 = 처음 10건 · 단추는 목록 아래.
+ *  · 이 땅 거래 목록은 처음 10건(결정 0051 · `TxCards.tsx` 가 따로 접는다).
  * ⛔ 줄은 늘 전부 그린다 — 넘치는 줄에는 `list__folded` 이름표만 붙고, 숨김은 styles.css 의
  *    `@media screen` 규칙이 한다. 그래서 종이에는 늘 전부 나오고 `floor-N` id 도 늘 있다.
  */
@@ -392,6 +364,8 @@ export function FloorStack({
   const [txs, setTxs] = useState<ParcelTransaction[] | null>(null);
   /** 이 구의 층대별 단가 분포(Stage A). 못 읽으면 null로 남고 그 블록만 안 그린다. */
   const [txStats, setTxStats] = useState<SigunguTxStat[] | null>(null);
+  /** 이 구의 지하 상가 거래 낱건(결정 0051). 아직 안 왔거나 못 읽으면 null — 그때 지하 띠는 건수만 적는다. */
+  const [basementTx, setBasementTx] = useState<SigunguBasementTx[] | null>(null);
   /**
    * 이 필지의 층별 국세청 기준시가. null = 아직 안 왔거나 못 읽음. 『층별 공표값 나란히』와 역할 요약 판(투자자)이 쓴다.
    *
@@ -725,6 +699,7 @@ export function FloorStack({
     let cancelled = false;
     setTxs(null);
     setTxStats(null);
+    setBasementTx(null);
     setBasePrices(null);
     setBasePricesFailed(false);
 
@@ -746,7 +721,19 @@ export function FloorStack({
           console.warn('구 실거래 단가 조회 실패 — 그 블록 없이 표시합니다', err);
           return;
         }
-        setTxStats(data as SigunguTxStat[]);
+        const rows = data as SigunguTxStat[];
+        setTxStats(rows);
+        if (!rows.some((s) => s.floor_band === '지하' && s.n > 0)) return;
+        supabase
+          .rpc(SIGUNGU_BASEMENT_TX_FN, { sigungu: building.pnu.slice(0, 5) })
+          .then(({ data: list, error: listErr }) => {
+            if (cancelled) return;
+            if (listErr || !Array.isArray(list)) {
+              console.warn('구 지하 거래 조회 실패 — 지하는 건수만 표시합니다', listErr);
+              return;
+            }
+            setBasementTx(list as SigunguBasementTx[]);
+          });
       });
 
     // ── 국세청 기준시가 ────────────────────────────────────────────────────
@@ -1088,7 +1075,7 @@ export function FloorStack({
         chip={founderChip}
       />
     ),
-    tx: <TransactionSection txs={txs} stats={txStats} plan={plans.tx} bldId={building.bld_id} />,
+    tx: <TransactionSection txs={txs} stats={txStats} basement={basementTx} plan={plans.tx} bldId={building.bld_id} />,
     /*
       층별 공표값 나란히(결정 0036 결정 15 · 물결 1-C2 → 결정 0041 — 내린 참고 매매 시세 카드의 자리). 이미 받은
       기준시가·구 단가를 그대로 넘기고, 부동산원 조사값은 임대 카드와 같은 미리 보낸 답을 카드가 스스로 받는다. ⛔ 비율 계산 0.
@@ -1546,13 +1533,15 @@ function BizSummary({ floors }: { floors: FloorRow[] }) {
 function TransactionSection({
   txs,
   stats,
+  basement,
   plan = SECTION_PLAN.tx,
   bldId,
 }: {
   txs: ParcelTransaction[] | null;
   stats: SigunguTxStat[] | null;
+  basement: SigunguBasementTx[] | null;
   plan?: SectionPlan;
-  /** 거래 목록의 「전부 보기」를 건물마다 새로 세우는 열쇠(S2) — 같은 땅의 다른 동으로 넘어가도 처음 10건부터. */
+  /** 거래 칸의 펼침·누른 점을 건물마다 새로 세우는 열쇠(S2) — 같은 땅의 다른 동으로 넘어가도 처음 모습부터. */
   bldId: string;
 }) {
   // 둘 다 아직 안 왔거나 못 읽었으면 섹션 자체를 그리지 않는다(빈 제목만 남기지 않는다).
@@ -1561,7 +1550,7 @@ function TransactionSection({
   if (!hasHistory && !hasStats) return null;
 
   // 접혀 있어도 보이는 한 줄 — **몇 건인지**와 **무엇이 들어 있는지**만 말한다.
-  // ⚠️ 아래 블록 제목("이 땅에서 신고된 거래 N건" · "○○구 층대별 거래 단가")과 **같은
+  // ⚠️ 아래 두 칸의 제목(「거래 N건」 · 「○○구 상가는 층마다 얼마였나요?」)과 **같은
   //    글자를 쓰지 않는다.** 같은 말이 화면에 둘이 되면 사람은 두 번 세고, 이름으로 찾는
   //    시험은 어느 쪽을 잡았는지 모르게 된다.
   const guName = stats?.find((s) => s.sigungu_nm)?.sigungu_nm ?? null;
@@ -1574,297 +1563,9 @@ function TransactionSection({
 
   return (
     <SectionCard cardKey="tx" plan={plan} className="tx" summary={summary}>
-      {hasHistory && <ParcelTxList key={bldId} txs={txs!} />}
-      {hasStats && <SigunguTxBands stats={stats!} />}
+      {hasHistory && <ParcelDeals key={bldId} txs={txs!} />}
+      {hasStats && <SigunguFloorPrices stats={stats!} basement={basement} />}
     </SectionCard>
-  );
-}
-
-/** ① 이 땅에서 신고된 거래 목록. */
-function ParcelTxList({ txs }: { txs: ParcelTransaction[] }) {
-  // 지분 거래(2026-10-08a)는 지우지 않고 꼬리표를 단다. 설명 한 줄은 지분 행이 **하나라도
-  // 있을 때만** — 없는 목록에 붙이면 읽을 이유가 없는 글이 된다. `=== true` 인 이유: 옛 서버는
-  // 이 칸을 안 준다(undefined).
-  const hasShare = txs.some((t) => t.is_share === true);
-  // 처음 10건만 화면에(S2) — 펼침은 이 목록의 상태라 건물이 바뀌면(key) 다시 접힌다.
-  const [all, setAll] = useState(false);
-  // 설명 줄은 **화면에 보이는 줄**에 지분이 있을 때만 화면에 선다(👤 2026-10-16) — 숨은 줄에만 있으면
-  // 줄은 그리되 숨은 줄과 같은 이름표를 달아 `@media screen` 에서만 숨긴다(종이에는 줄이 전부 나오니 설명도 늘).
-  // 점그림(결정 0038 B · V2) — 목록의 거래가 5건 이상이고 찍을 점이 있을 때만. 그림이 서면 숨은 줄의 지분도 점(빈 꼴)으로
-  // 화면에 보이므로 설명 줄은 **늘** 선다(위 `shownShare` 의 예외 · 지분이 0건이면 지금처럼 줄 자체가 없다).
-  const plot = txPlot(txs);
-  const shownShare =
-    plot !== null || (all ? hasShare : txs.slice(0, LIST_FOLD_AT).some((t) => t.is_share === true));
-  const listId = useId();
-  return (
-    <div className="tx__block">
-      <h4 className="tx__sub">
-        이 땅에서 신고된 거래 {txs.length.toLocaleString('ko-KR')}건
-        {/* 서버가 끊는 건수다(한 필지에 852건인 곳이 실재한다). 잘렸으면 잘렸다고 말한다.
-            숫자는 서버 짝(TX_LIST_CAP)에서 온다 — 화면에 따로 박으면 서버만 늘어난 날 거짓말이 된다. */}
-        {txs.length >= TX_LIST_CAP && (
-          <span className="tx__cap"> (최근 {TX_LIST_CAP}건까지)</span>
-        )}
-      </h4>
-      {plot !== null && <TxDotPlot plot={plot} />}
-      <ul className="tx__list" id={listId}>
-        {txs.map((t, i) => (
-          <li key={i} className={!all && i >= LIST_FOLD_AT ? 'list__folded' : undefined}>
-            <span className="tx__floor">
-              {t.floor_no === null ? '층 미상' : formatFloor(t.floor_no, null)}
-            </span>
-            <span className="tx__when">{formatYearMonth(t.contract_ym)}</span>
-            <span className="tx__area">{formatArea(t.bld_area_m2)}</span>
-            <span className="tx__price">{formatWon(t.price_won)}</span>
-            <span className="tx__unit">
-              {t.unit_price === null ? '㎡당 —' : `㎡당 ${formatManWon(t.unit_price)}`}
-            </span>
-            <span className="tx__kind">{t.tx_type || '거래유형 미상'}</span>
-            {t.is_share === true && <span className="tx__share">지분</span>}
-          </li>
-        ))}
-      </ul>
-      {txs.length > LIST_FOLD_AT && (
-        <ListFoldButton
-          expanded={all}
-          controls={listId}
-          moreText={`거래 전부 보기 (${txs.length.toLocaleString('ko-KR')}건)`}
-          lessText="거래 목록 접기"
-          onToggle={setAll}
-        />
-      )}
-      {hasShare && (
-        <p className={`tx__note tx__share-note${shownShare ? '' : ' list__folded'}`}>
-          지분 = 건물 일부 몫만 사고판 거래라 ㎡당 값이 낮게 나옵니다 — 층대별 단가 계산에서는 뺍니다.
-        </p>
-      )}
-      <p className="tx__note">
-        <strong>{TX_OPEN_SINCE_LABEL} 이후 계약분만 보입니다.</strong> 그 전 거래는 지번이
-        가려져 이 땅에 붙일 수 없고, 건물 한 채를 통째로 사고파는 거래도 같은 이유로 빠집니다.{' '}
-        {TX_BASEMENT_MISSING_SINCE}년부터는 층이 빈 값으로 오는 거래가 많아{' '}
-        <strong>층 미상</strong>으로 남습니다.
-      </p>
-    </div>
-  );
-}
-
-/**
- * ② 구의 층대별 단가 분포.
- *
- * 표본이 MIN_SAMPLE 건 미만인 층대는 수치를 적지 않는다 — 칸을 지우지는 않는다.
- * 칸이 사라지면 "그 층은 아예 안 판다"처럼 읽히지만, 실제로는 "셀 만큼 없다"가 사실이다.
- */
-function SigunguTxBands({ stats }: { stats: SigunguTxStat[] }) {
-  // 구 이름·집계 시작 달은 서버가 준 값을 그대로 쓴다 — 화면에 박으면 자료가 바뀌는 날
-  // 코드를 한 줄도 안 고쳤는데 문구만 틀려진다(상권 출처 줄과 같은 원칙).
-  const guName = stats.find((s) => s.sigungu_nm)?.sigungu_nm ?? null;
-  const from = stats.find((s) => s.window_from)?.window_from ?? null;
-  const total = stats.reduce((sum, s) => sum + (s.n ?? 0), 0);
-  // 띠 축(결정 0038 B · V2) — 0 ~ 값을 내는 줄의 최댓값 올림. 값을 내는 줄이 없으면 띠·축 없이 지금 글만.
-  const axisMax = txBandAxisMaxWon(stats);
-
-  return (
-    <div className="tx__block">
-      {/* 상가(근생·판매) 거래만 센 표다(결정 0040 D3 · 서버 mv_sigungu_tx_stats 의 where) — 제목이 그 사실을 말한다. */}
-      <h4 className="tx__sub">
-        {guName ? `${guName} 층대별 거래 단가 (상가 거래 기준)` : '층대별 거래 단가 (상가 거래 기준)'}
-      </h4>
-      <ul className={`tx__bands${axisMax !== null ? ' tx__bands--viz' : ''}`}>
-        {stats.map((s) => {
-          const enough = s.n >= MIN_SAMPLE;
-          return (
-            <li key={s.floor_band}>
-              <span className="tx__band">{s.floor_band}</span>
-              {axisMax !== null && <TxBandViz mark={txBandMark(s, axisMax)} />}
-              <span className={`tx__val${enough ? '' : ' tx__val--none'}`}>
-                {enough ? (
-                  <>
-                    중앙값 ㎡당 {formatManWon(s.median_unit_price)}
-                    <span className="tx__spread">
-                      {' '}
-                      (가운데 절반 {formatManWon(s.p25_unit_price)}~
-                      {formatManWon(s.p75_unit_price)})
-                    </span>
-                  </>
-                ) : (
-                  '표본 부족'
-                )}
-              </span>
-              <span className="tx__n">표본 {s.n.toLocaleString('ko-KR')}건</span>
-            </li>
-          );
-        })}
-      </ul>
-      {axisMax !== null && (
-        // 띠 축의 눈금 글 한 줄 — 그림 밖 HTML(§2-2) · 띠 칸과 같은 자리 · 띠와 함께 읽는 글이라 띠처럼 낭독기에서 뺀다.
-        <div className="tx__axis" aria-hidden="true">
-          <span className="tx__axis-scale">
-            <span>0</span>
-            <span>㎡당 {formatManWon(axisMax)}</span>
-          </span>
-        </div>
-      )}
-      <p className="grade">
-        {/* 구 층대 가운데값 = 우리가 세어 낸 집계 — 세 잣대 칸·요약 타일과 같은 배지(결정 0041 보완 1차 · 꼬리말 약속). */}
-        <span className="grade__badge">{TX_STAT_BADGE}</span>
-        추정한 값이 아니라 <strong>신고된 거래를 센 값</strong>입니다. 표본이{' '}
-        {MIN_SAMPLE}건 미만인 층대는 수치를 적지 않습니다 — 몇 건으로 낸 가운데값은 숫자
-        모양만 통계이기 때문입니다.
-      </p>
-      <p className="tx__src">
-        출처: 국토교통부 상업업무용 부동산 매매 실거래가 ·{' '}
-        {guName ? `${guName} ` : ''}상가(근린생활·판매) 집합(구분소유) 거래
-        {/* 날짜 말투는 카드 머리 날짜 줄과 같은 '2024년 10월'(F1 · 👤 2026-10-16 ④) — 못 읽으면 원본 그대로. */}
-        {from ? ` ${formatMonthKo(from) ?? from} 이후 계약분` : ''} 집계 · 지분 거래 제외 · 전체 표본{' '}
-        {total.toLocaleString('ko-KR')}건.
-      </p>
-    </div>
-  );
-}
-
-/**
- * 구 층대 줄 하나의 띠(결정 0038 B · V2) — p25~p75 띠 + 가운데값 세로 눈금 · 축 = 0 ~ 블록 상한(㎡당).
- * 사실 색(호박) · 사분위가 없거나 폭 0 이면 눈금만 · 값을 안 내는 줄은 "–"(까닭 「표본 부족」은 옆 글에 그대로 · 0 으로 안 그린다).
- * 옆 글과 같은 내용이라 낭독기에서 뺀다(§2-1). 크기는 % 로만(§2-3 — DOM 을 재지 않는다).
- */
-function TxBandViz({ mark }: { mark: TxBandMark }) {
-  if (mark.kind === 'none') {
-    return (
-      <span className="tx__viz tx__viz--none" aria-hidden="true">
-        –
-      </span>
-    );
-  }
-  return (
-    <span className="tx__viz" aria-hidden="true">
-      <span className="tx__track" style={{ background: cssVar(VIZ_TONES.fact.bg), borderColor: cssVar(VIZ_TONES.fact.line) }}>
-        {mark.kind === 'band' && (
-          <span
-            className="tx__range"
-            style={{ left: `${mark.left}%`, width: `${mark.width}%`, background: cssVar(VIZ_TONES.fact.steps[1]) }}
-          />
-        )}
-        <span className="tx__tick" style={{ left: `${mark.x}%`, background: cssVar(VIZ_TONES.fact.steps[3]) }} />
-      </span>
-    </span>
-  );
-}
-
-/**
- * 점 하나의 꼴(결정 0038 B) — ● 1층 · ■ 2층 · ▲ 3층 이상 · ◆ 지하 · 회색 ● 층 미상 · 지분은 같은 꼴의 빈 꼴.
- * SVG 에는 도형만(§2-2) · 고정 viewBox 라 칸이 줄어도 꼴이 찌그러지지 않는다(자리는 바깥 span 의 %).
- * 색은 styles.css 의 `.tx__shape` 규칙이 `data-shape`·`data-hollow` 로 칠한다(사실 호박 `--fact-3`·`--fact-4` · 층 미상 `--viz-na` ·
- * 빈 꼴 `--card`) — ⛔ SVG 속성(`fill="var(--…)"`)에 변수를 넣지 않는다(속성 값의 var() 는 브라우저마다 안 먹을 수 있다).
- */
-function TxShapeIcon({ shape, hollow }: { shape: TxShape; hollow: boolean }) {
-  return (
-    <svg className="tx__shape" viewBox="0 0 10 10" data-shape={shape} data-hollow={hollow ? '1' : '0'} focusable="false">
-      {shape === '2' ? (
-        <rect x="1.4" y="1.4" width="7.2" height="7.2" />
-      ) : shape === '3+' ? (
-        <polygon points="5,0.9 9.3,8.9 0.7,8.9" />
-      ) : shape === 'b' ? (
-        <polygon points="5,0.6 9.4,5 5,9.4 0.6,5" />
-      ) : (
-        <circle cx="5" cy="5" r="4" />
-      )}
-    </svg>
-  );
-}
-
-/**
- * 이 땅 거래 점그림(결정 0038 B · V2) — 세로 = ㎡당 단가(0 ~ 최댓값 올림) · 가로 = 계약 시기(가장 이른 달 ~ 가장 늦은 달).
- * 바로 아래 목록과 같은 거래라 그림·눈금·범례는 낭독기에서 뺀다(§2-1). 눈금·범례 글자는 SVG 밖 HTML(§2-2).
- * 점이 없는 거래(㎡당 값 없음 등)는 0 에 찍지 않고 그 수를 한 줄로 말한다(§2-4).
- */
-function TxDotPlot({ plot }: { plot: TxPlot }) {
-  const from = formatMonthKo(plot.fromYm) ?? plot.fromYm;
-  const to = formatMonthKo(plot.toYm) ?? plot.toYm;
-  // 세로 눈금 글(보완 1 F4) — 값만(맨 아래 「0」) · 단위 「㎡당」은 눈금 칸 위 한 줄(눈금 칸을 좁혀 점 칸을 넓힌다 — 휴대폰).
-  const tickText = (k: number, won: number) => (k === 0 ? '0' : formatManWon(won));
-  const top = tickText(plot.ticks.length - 1, plot.yMaxWon);
-  return (
-    <div className="tx__plot" aria-hidden="true">
-      <div className="tx__plot-frame">
-        <span className="tx__plot-unit">㎡당</span>
-        <span className="tx__plot-y">
-          {/* 칸 폭을 가장 긴 눈금 글로 잡는 빈 자리(눈금 글은 아래 % 자리에 겹쳐 선다 · DOM 을 재지 않는다). */}
-          <span className="tx__plot-yw">{top}</span>
-          <span className="tx__plot-yin">
-            {plot.ticks.map((t, k) => (
-              <span key={k} className="tx__tick-y" style={{ bottom: `${t.y}%` }}>
-                {tickText(k, t.won)}
-              </span>
-            ))}
-          </span>
-        </span>
-        <span className="tx__plot-area" style={{ background: cssVar(VIZ_TONES.fact.bg), borderColor: cssVar(VIZ_TONES.fact.line) }}>
-          <span className="tx__plot-in">
-            {plot.ticks.map((t, k) => (
-              <span key={`g${k}`} className="tx__grid" style={{ bottom: `${t.y}%` }} />
-            ))}
-            {plot.points.map((p, i) => (
-              <span key={i} className="tx__dot" style={{ left: `${p.x}%`, bottom: `${p.y}%` }}>
-                <TxShapeIcon shape={p.shape} hollow={p.hollow} />
-              </span>
-            ))}
-            {/* 점 금액 글자(보완 1 F1~F3) — 넓은 화면·종이용과 휴대폰용 두 벌 중 CSS 가 하나만 보인다(@media screen 720 묶음). */}
-            {(['wide', 'narrow'] as const).map((kind) => (
-              <span key={kind} className={`tx__labs tx__labs--${kind}`}>
-                {plot.labels[kind].map((l, i) => (
-                  <span
-                    key={i}
-                    className={`tx__lab tx__lab--${l.side}`}
-                    // 칸 끝에 붙인 글자('L'·'R')는 칸 왼쪽·오른쪽 끝 기준 · 나머지는 제 점 자리 기준.
-                    style={
-                      l.side === 'L'
-                        ? { left: 0, bottom: `${l.y}%` }
-                        : l.side === 'R'
-                          ? { right: 0, bottom: `${l.y}%` }
-                          : { left: `${l.x}%`, bottom: `${l.y}%` }
-                    }
-                  >
-                    {l.text}
-                  </span>
-                ))}
-              </span>
-            ))}
-          </span>
-        </span>
-        <span className="tx__plot-x">
-          <span>{from}</span>
-          {to !== from && <span>{to}</span>}
-        </span>
-      </div>
-      {/* 글자를 못 단 점이 있으면 한 줄(보완 3 G1) — 벌마다 따로(넓은 화면·종이 / 휴대폰 · 글자 벌과 같은 CSS 로 고른다). */}
-      {(['wide', 'narrow'] as const).map((kind) =>
-        plot.unlabeled[kind] > 0 ? (
-          <p key={kind} className={`tx__plot-note tx__plot-note--${kind}`}>
-            {/* 「거래 전부 보기」 포함 — 글자 없는 점의 거래가 접힌 10건 밖일 수 있다(보완 4 · 재검사 🟡). */}
-            글자 자리가 없는 점 {plot.unlabeled[kind].toLocaleString('ko-KR')}개 — 금액은 아래 거래 목록(「거래 전부 보기」 포함)에 있습니다
-          </p>
-        ) : null,
-      )}
-      <p className="tx__keys">
-        {plot.shapes.map((s) => (
-          <span key={s} className="tx__key">
-            <TxShapeIcon shape={s} hollow={false} />
-            {TX_SHAPE_LABEL[s]}
-          </span>
-        ))}
-        {plot.hasHollow && (
-          <span className="tx__key">
-            <TxShapeIcon shape="1" hollow />
-            속이 빈 꼴 = 지분
-          </span>
-        )}
-        {plot.skipped > 0 && (
-          <span className="tx__key tx__key--skip">
-            ㎡당 값이나 계약 달이 없는 거래 {plot.skipped.toLocaleString('ko-KR')}건은 점이 없습니다
-          </span>
-        )}
-      </p>
-    </div>
   );
 }
 

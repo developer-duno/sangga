@@ -1305,6 +1305,8 @@ ANON_CALLABLE_ALLOWLIST = (
     # Stage A 실거래 표시(결정 0012). 물질화뷰 mv_sigungu_tx_stats 는 **여기 없다** —
     # 화면은 함수로만 읽고, 표 자체가 열리면 그건 사고다.
     "api.list_parcel_transactions", "api.get_sigungu_tx_stats",
+    # 구의 지하 거래 낱건(2026-12-31d · 결정 0051) — 땅 번호·주소는 안 나간다(그 답 안에서 매긴 번호만).
+    "api.list_sigungu_basement_tx",
     # ⓘ Stage B 참고 시세 밴드(api.list_price_bands)는 결정 0041(2026-10-18a)로 지웠다 — 허용 목록에서도 뺐다.
     # 둘레의 업종 분포(결정 0014). 사전계산표 mv_district_industry_mix 는 **여기 없다** —
     # 그 표가 열리면 상호명은 안 나가더라도 상권별 점포 구성이 통째로 긁힌다.

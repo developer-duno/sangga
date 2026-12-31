@@ -137,6 +137,16 @@ describe('floorGapRows — 층마다 세 칸', () => {
     expect(b2.tx.value).toBe('표본 부족 (0건)');
   });
 
+  it('★ 지하는 구 표본이 5건을 넘어도 가운데값을 적지 않는다(결정 0051 — 건물 몇 곳의 거래뿐)', () => {
+    const rows = floorGapRows([floor(1), floor(-1)], null, [tx('지하', 10, 11_000_000), tx('1층', 10, 11_000_000)], null);
+    expect(rows.map((r) => r.tx.value)).toEqual(['㎡당 1,100만', '가운데값 없음']);
+    expect(rows[1].tx.sub).toBe('지하 · 10건');
+    // 문턱 — 5건이면 「가운데값 없음」, 4건은 그대로 「표본 부족」.
+    const under = (n: number) => floorGapRows([floor(-1)], null, [tx('지하', n, 11_000_000)], null)[0].tx;
+    expect(under(5)).toEqual({ value: '가운데값 없음', sub: '지하 · 5건' });
+    expect(under(4)).toEqual({ value: '표본 부족 (4건)', sub: null });
+  });
+
   it('6-10 열쇠가 없는 상가 조사면 6+ 로', () => {
     const rows = floorGapRows([floor(8), floor(15)], null, null, [rent({ floor_rent: { '6+': 41, '1': 70 } })]);
     expect(rows.map((r) => r.rent)).toEqual([
@@ -257,6 +267,8 @@ describe('floorGapShowable — 값 든 칸이 하나라도 있으면 선다 (결
     expect(floorGapShowable(floorGapRows([floor(99)], null, null, [rent()]))).toBe(false);
     // 표본 부족뿐인 실거래는 값이 아니다.
     expect(floorGapShowable(floorGapRows([floor(2)], null, TX, null))).toBe(false);
+    // 「가운데값 없음」뿐이어도 마찬가지다(작은 글에 건수가 있어도).
+    expect(floorGapShowable(floorGapRows([floor(-1)], null, [tx('지하', 10, 11_000_000)], null))).toBe(false);
   });
 });
 
