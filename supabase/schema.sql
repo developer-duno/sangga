@@ -2188,11 +2188,34 @@ comment on function api.search_stores(text, int, text, int) is
 -- 왜 구인가: 실거래의 동은 **문자**(emd_nm), 건물의 법정동은 **코드**라 이름 대조가 조용히
 -- 어긋난다. 구는 pnu 앞 5자리로 확정된다. 법정동은 매핑 검증 후의 경로다(결정 0012 §4).
 
--- ── ⓪ 실거래의 바른 층 (2026-12-31b · 결정 0050) ────────────────────────────
+-- 국세청 기준시가 표 — 설명·색인·잠금은 아래 「국세청 기준시가」 묶음에 있다(여기는 바로 아래 요약표가 읽어서 정의만 먼저).
+create table if not exists nts_base_price (
+  id              bigserial primary key,
+  -- 조립 실패('가,확정예정지번' 11,008행)를 **버리지 않고** 담기 위해 NULL 을 허용한다.
+  pnu             char(19),
+  -- 원본이 적어 준 법정동코드 그대로(광주 29·전남 46 포함). pnu 는 통합코드 12 로 재코딩된
+  -- 값이라, 원본을 잃으면 "우리가 바꾼 것"과 "원래 그랬던 것"을 다시 못 가린다.
+  bjd_code_orig   char(10)  not null,
+  special_cd      text      not null,   -- '일반지번' / '산' / '가,확정예정지번' (원문 보존)
+  bld_nm          text,                 -- 상가건물블록주소 (= 건물 이름)
+  dong_nm         text,                 -- 상가건물동주소   (예: '1(단일)')
+  floor_no        smallint,             -- 지상 n / 지하 -n / 옥탑 99 / 불명 NULL
+  ho              text,                 -- 상가건물호주소 (22행은 비어 있다 → NULL)
+  area_m2         numeric(12,2),        -- 전용면적
+  common_area_m2  numeric(12,2),        -- 공유면적 (총액을 재려면 전용+공유가 필요하다)
+  price_per_m2    numeric(14,2),        -- 고시가격 = ㎡당
+  kind            text      not null,   -- 상가종류코드: '상가' / '오피스텔'
+  notice_date     date      not null,   -- 고시일자 (2026년 판은 전 행 2026-01-01)
+  created_at      timestamptz default now(),
+  constraint chk_nts_floor check (floor_no is null or floor_no <> 0)
+);
+
+-- ── ⓪ 실거래의 바른 층 (2026-12-31b · 2026-12-31c · 결정 0050) ────────────────────────────
 -- 신고된 실거래의 층 칸에 층이 아니라 **호 번호의 앞 숫자**가 든 거래가 있다(5층 건물의 「50층」 —
 -- 5001~5020호가 있는 층이 5층이다). 건축물대장과 맞대 **분명한 것만** 「거래 번호 → 바른 층」 으로 모아 둔다.
 -- `transaction.floor_no` 는 신고 원문 그대로 둔다(고치지 않는다 — 되돌릴 때 이 요약표만 지우면 된다).
--- 다섯 조건을 **모두** 채울 때만 든다. 하나라도 어긋나면 안 든다 = 적힌 층 그대로 보인다(애매하면 안 바꾸는 쪽).
+-- 갈래 셋(칸 rule) — 위 갈래가 먼저고, 앞 갈래에 든 거래는 뒤 갈래에 다시 안 든다.
+-- 【갈래 1 · lead = 호 번호】 아래 다섯 조건을 **모두** 채울 때만 든다. 하나라도 어긋나면 안 든다 = 적힌 층 그대로 보인다(애매하면 안 바꾸는 쪽).
 --   1) 땅이 붙은 집합 거래이고, 적힌 층이 그 땅의 최고층보다 높다. 최고층 = 층별개요·표제부 지상층수·호 셋 중
 --      최댓값(여러 동이면 땅 전체에서 가장 높은 값). ⛔ 층별개요·표제부 중 하나는 최고층을 알아야 한다 — 호가 전부
 --      1층으로 몰려 적힌 동이 실재해, 호의 층만 믿으면 멀쩡한 12층 거래가 1층이 된다.
@@ -2206,11 +2229,24 @@ comment on function api.search_stores(text, int, text, int) is
 --   3) 그 호들 가운데 전유면적이 거래 면적과 **정확히** 같은 호가 하나 이상 있다(꼬리 붙은 호는 여기서는 안 친다).
 --   4) 그 층은 지상이고, 적힌 수의 끝 숫자 하나를 뗀 수가 그 층이다(80 → 8 · 51 → 5 · 12 → 1).
 --   5) 그 밖은 전부 안 바꾼다(일반 거래 · 땅 없는 거래 · 층 미상 · 지하 · 옥탑 99).
+-- 【갈래 2 · area = 면적】(2026-12-31c) 최고층 안이라 갈래 1 이 못 보는 거래(「21층」 으로 적힌 1층 2151호)를 면적으로 가린다. 모두 채울 때만.
+--   6) 땅이 붙은 집합 거래 · 지분 아님(지분은 면적이 호 하나의 면적이 아니다) · 층이 적혀 있고 옥탑(99)이 아님.
+--   7) 거래 면적과 같은 호(±0.01㎡ — 자료끼리 반올림이 다르다)가 대장에서 한 층에만 있다. 층이 빈 호가 섞이면 탈락.
+--   8) 국세청 기준시가에서도 그 면적이 **같은 층에만** 있다. 줄이 없거나 다르면 탈락 — ⛔ 이 조건을 빼면 대장이 틀린 곳에서
+--      멀쩡한 거래가 바뀐다(대장은 지하 6층, 기준시가와 신고는 6층인 건물이 실재한다).
+--   9) 지상끼리 한 층 차이는 안 바꾼다(202호를 2층으로 신고하고 대장이 1층이라 하는 꼴 — 부르는 층이 다를 뿐일 수 있다).
+--  10) 적힌 층이 그 호 이름의 끝 번호에서 온 것이 보인다(2151 → 21 · 123A → 12 · B108 → 1).
+--  11) 그 층이 층별개요에 있는 층이다.
+--   ⓘ 지하로 바뀌는 것도 든다(「1층」 으로 적힌 지하 B108호) — 갈래 1 과 다르다.
+-- 【갈래 3 · manual = 손 목록】(2026-12-31c) 규칙으로는 못 가르지만 문서로 하나씩 확인한 거래. 신고 층·면적이 확인한 때와 같고
+--   대장에 그 면적 호가 그 층에 지금도 있을 때만 든다(자료가 바뀌면 저절로 빠지고 post_load.py 가 [주의]로 알린다).
+--   ⛔ 줄을 더하거나 빼면 post_load.py 의 TX_FLOOR_FIX_HAND_IDS 도 같이 고친다(시험이 대조한다). 글 안에 쌍반점(;)을 쓰지 않는다.
 -- ⛔ 아래 list_parcel_transactions 보다 **위**에 있어야 한다 — `language sql` 함수는 만들 때 본문의 표를 찾으므로,
 --    뒤에 두면 빈 창고에서 정본을 처음부터 돌릴 때 그 함수에서 깨진다.
 -- ⛔ mv_sigungu_tx_stats 가 이 표를 읽는다 — post_load.py 는 이 표를 **먼저** 굽는다(차례가 뒤집히면 구 단가만 옛
 --    바른 층으로 구워진다 · 에러 0).
 create materialized view if not exists mv_tx_floor_fix as
+with lead_fix as materialized (                -- 갈래 1 · 호 번호(12-31b 본문 글자 그대로)
 with t as materialized (
   select t.tx_id, t.pnu, t.floor_no as f, t.bld_area_m2 as a
   from transaction t
@@ -2260,14 +2296,96 @@ select t.tx_id,
 from t join m on m.pnu = t.pnu and m.f = t.f and m.a = t.a
 where m.lead_null = 0 and m.lead_min = m.lead_max          -- 조건 2
   and m.n_k >= 1                                            -- 조건 3
-  and m.lead_min >= 1 and t.f / 10 = m.lead_min;            -- 조건 4
+  and m.lead_min >= 1 and t.f / 10 = m.lead_min
+),
+at as materialized (                           -- 갈래 2 · 면적(조건 6) — 볼 거래
+  select t.tx_id, t.pnu, t.floor_no as f, t.bld_area_m2 as a
+  from transaction t
+  where t.tx_type = '집합' and t.pnu is not null
+    and t.is_share = false                     -- 지분은 면적이 호 하나의 면적이 아니다
+    and t.floor_no is not null and t.floor_no <> 99
+    and t.bld_area_m2 is not null
+),
+ak as materialized (select distinct pnu, a from at),
+uk as materialized (                           -- 조건 7 · 그 면적 호가 대장에서 한 층(l)에만
+  select k.pnu, k.a, min(u.floor_no) as l
+  from ak k join unit u on u.pnu = k.pnu and abs(u.excl_area_m2 - k.a) <= 0.01
+  group by k.pnu, k.a
+  having count(*) = count(u.floor_no)          -- 층이 빈 호가 섞이면 탈락
+    and min(u.floor_no) = max(u.floor_no) and min(u.floor_no) <> 99
+),
+nk as materialized (                           -- 조건 8 · 국세청 기준시가도 그 면적이 같은 층에만
+  select k.pnu, k.a, k.l
+  from uk k join nts_base_price n on n.pnu = k.pnu and abs(n.area_m2 - k.a) <= 0.01
+  group by k.pnu, k.a, k.l
+  having count(*) = count(n.floor_no)
+    and min(n.floor_no) = k.l and max(n.floor_no) = k.l
+),
+area_fix as materialized (
+  select t.tx_id, t.f, k.l
+  from at t join nk k on k.pnu = t.pnu and k.a = t.a
+  where t.f <> k.l
+    and not (t.f >= 1 and k.l >= 1 and abs(t.f - k.l) = 1)          -- 조건 9 · 지상 한 층 차이는 안 바꾼다
+    and exists (                               -- 조건 10 · 적힌 층이 그 호 이름의 번호에서 온 것임이 보인다
+      select 1 from unit u
+      where u.pnu = t.pnu and abs(u.excl_area_m2 - t.a) <= 0.01
+        and (regexp_match(regexp_replace(u.ho, '\s+|호\s*$', '', 'g'), '([0-9]{1,3})[0-9][0-9A-Za-z]$'))[1]::int = t.f)
+    and exists (                               -- 조건 11 · 층별개요에 있는 층
+      select 1 from building_floor x where x.pnu = t.pnu and x.floor_no = k.l)
+),
+hand (tx_id, reported_floor, area, floor_no, src, checked_on) as (values      -- 갈래 3 · 사람이 문서로 확인한 거래
+    -- 월곡두산위브아파트
+    ('ec9b99b242fb9b6e927a-0', 3, 7.84, 2, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    -- LG팰리스빌딩
+    ('9c1c3cea2135d758fd24-0', 5, 90.72, 4, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    ('9c1c3cea2135d758fd24-1', 5, 90.72, 4, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    ('e385dc48529eaa818215-0', 5, 123.81, 4, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    -- 한신인터밸리24
+    ('03f814c5c0e1c0f5e774-0', 2, 48.98, 1, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    ('63efdebfb3fc996d1ac9-0', 2, 59.4, 1, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    ('9e5a8ab734cfe45b8732-0', 2, 63.41, 1, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    ('b64e6555215ccc514160-0', 2, 79.27, 1, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    ('b290739874398180b8c4-0', 2, 82.69, 1, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    ('25cdced70dead134f346-0', 3, 32.86, 2, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    ('89b56f8fbab0bf68a4a5-0', 3, 74.55, 2, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    ('89b56f8fbab0bf68a4a5-1', 3, 74.55, 2, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    -- 장미아파트 비상가 1동 지층
+    ('217245ee8b4509ba7a70-0', 22, 11.11, -1, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
+    -- 마포월드컵제이스카이
+    ('34e4b06a78205546cb05-0', 1, 47.97, -1, '법원 경매 2025타경51252 물건 표시(제지1층 제103호·제105호)', date '2026-12-31'),
+    ('943dce89a121eaff17af-0', 1, 69.12, -1, '법원 경매 2025타경51252 물건 표시(제지1층 제103호·제105호)', date '2026-12-31')
+),
+hand_fix as materialized (                     -- 확인한 때와 자료가 달라졌으면 저절로 빠진다
+  select h.tx_id, t.floor_no as f, h.floor_no as l
+  from hand h join transaction t on t.tx_id = h.tx_id
+    and t.floor_no = h.reported_floor and t.bld_area_m2 = h.area
+  where exists (
+    select 1 from unit u
+    where u.pnu = t.pnu and u.floor_no = h.floor_no and abs(u.excl_area_m2 - h.area) <= 0.01)
+)
+select f.tx_id,
+       f.reported_floor,                       -- 신고 원문에 적힌 층(되짚기·점검용)
+       f.floor_no,                             -- 바른 층
+       'lead'::text as rule                    -- 어느 갈래로 들었나(점검용)
+from lead_fix f
+union all
+select a.tx_id, a.f, a.l::smallint, 'area'
+from area_fix a
+where not exists (select 1 from lead_fix f where f.tx_id = a.tx_id)
+union all
+select h.tx_id, h.f, h.l::smallint, 'manual'
+from hand_fix h
+where not exists (select 1 from lead_fix f where f.tx_id = h.tx_id)
+  and not exists (select 1 from area_fix a where a.tx_id = h.tx_id);
 
 comment on materialized view mv_tx_floor_fix is
-  '결정 0050 실거래의 바른 층 — 거래 번호(tx_id) → 층(floor_no). 신고된 층 칸에 호 번호 앞 숫자가 든 집합 거래 가운데 '
-  '건축물대장과 맞대 분명한 것만 든다: 그 땅 최고층보다 높게 적혔고 · 앞 숫자가 같은 호가(꼬리 붙은 호까지) 전부 같은 지상 한 층이고 · '
-  '그 가운데 전유면적이 같은 호가 있고 · 적힌 수의 끝 숫자를 뗀 수가 그 층이다. 애매하면 들지 않는다(적힌 층 그대로 보인다). '
+  '결정 0050 실거래의 바른 층 — 거래 번호(tx_id) → 층(floor_no). 신고된 층 칸에 층이 아니라 호 번호의 숫자가 든 집합 거래 가운데 '
+  '분명한 것만 든다. rule = 어느 갈래로 들었나: '
+  'lead = 그 땅 최고층보다 높게 적혔고 앞 숫자가 같은 호가 전부 같은 지상 한 층(전유면적 같은 호 있음 · 끝 숫자를 뗀 수가 그 층) · '
+  'area = 거래 면적과 같은 호가 건축물대장과 국세청 기준시가 둘 다에서 같은 한 층에만 있고, 적힌 층이 그 호 이름의 번호에서 온 것이 보임'
+  '(지상 한 층 차이는 뺀다) · manual = 사람이 문서로 하나씩 확인한 거래. 애매하면 들지 않는다(적힌 층 그대로 보인다). '
   'reported_floor 는 신고 원문에 적힌 층(되짚기·점검용) — transaction 은 고치지 않는다. '
-  '⚠️ 실거래나 건축물대장을 새로 넣으면 `python scripts/post_load.py` 로 갱신할 것(mv_sigungu_tx_stats 보다 먼저 굽는다). '
+  '⚠️ 실거래·건축물대장·기준시가를 새로 넣으면 `python scripts/post_load.py` 로 갱신할 것(mv_sigungu_tx_stats 보다 먼저 굽는다). '
   '⛔ anon 에게 열지 않는다 — 화면은 list_parcel_transactions()·get_sigungu_tx_stats() 의 층으로만 본다.';
 
 -- `concurrently` 갱신의 전제 조건(거래 하나에 바른 층은 하나뿐이다).
@@ -4591,26 +4709,8 @@ notify pgrst, 'reload schema';
 --    공용부만큼 조용히 적게 나온다.
 -- ⚠️ 층 구분은 실측 3종(지상층·지하층·**옥탑층 14행**)이다. 옥탑이 14행뿐이라 "둘뿐"으로
 --    넘겨짚기 딱 좋은 자리 — 적재기는 모르는 구분값에서 **통째로 멈춘다**.
-create table if not exists nts_base_price (
-  id              bigserial primary key,
-  -- 조립 실패('가,확정예정지번' 11,008행)를 **버리지 않고** 담기 위해 NULL 을 허용한다.
-  pnu             char(19),
-  -- 원본이 적어 준 법정동코드 그대로(광주 29·전남 46 포함). pnu 는 통합코드 12 로 재코딩된
-  -- 값이라, 원본을 잃으면 "우리가 바꾼 것"과 "원래 그랬던 것"을 다시 못 가린다.
-  bjd_code_orig   char(10)  not null,
-  special_cd      text      not null,   -- '일반지번' / '산' / '가,확정예정지번' (원문 보존)
-  bld_nm          text,                 -- 상가건물블록주소 (= 건물 이름)
-  dong_nm         text,                 -- 상가건물동주소   (예: '1(단일)')
-  floor_no        smallint,             -- 지상 n / 지하 -n / 옥탑 99 / 불명 NULL
-  ho              text,                 -- 상가건물호주소 (22행은 비어 있다 → NULL)
-  area_m2         numeric(12,2),        -- 전용면적
-  common_area_m2  numeric(12,2),        -- 공유면적 (총액을 재려면 전용+공유가 필요하다)
-  price_per_m2    numeric(14,2),        -- 고시가격 = ㎡당
-  kind            text      not null,   -- 상가종류코드: '상가' / '오피스텔'
-  notice_date     date      not null,   -- 고시일자 (2026년 판은 전 행 2026-01-01)
-  created_at      timestamptz default now(),
-  constraint chk_nts_floor check (floor_no is null or floor_no <> 0)
-);
+-- ⓘ 표 정의 문장은 위 「⓪ 실거래의 바른 층」 바로 앞에 있다(그 요약표가 이 표를 읽어 먼저 있어야 한다 · 2026-12-31c).
+--    설명·색인·잠금은 여기 그대로다.
 
 comment on table nts_base_price is
   '국세청 상업용건물·오피스텔 기준시가(호실 단위, 연 1회 고시). 고시가격은 **㎡당 단가**다 '
