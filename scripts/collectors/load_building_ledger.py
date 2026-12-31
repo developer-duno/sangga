@@ -41,6 +41,8 @@ building/building_floor/unit 테이블을 채우고, `docs/상세계획.md` §5.
     flrGbCd '30'(옥탑) -> ROOFTOP(99, normalize_floor 정본 재사용)
     flrGbCd '21'/'22'(복수층 하층/상층) -> flrNo 그대로 (부호까지 — floor_from_codes 참고)
     그 외 코드 / flrNo가 0·결측 -> None (경고 카운트)
+    (전유부만) 지상·지하인데 flrNo가 0·빈칸 -> 층 이름(flrNoNm)이 한 층이면 그 층
+                                            (floor_from_name 참고)
   0은 절대 만들지 않는다 — CLAUDE.md 절대 규칙 4, DB CHECK(chk_floor_not_zero).
 
 raw 중복 방어:
@@ -63,6 +65,7 @@ raw 중복 방어:
 
 import json
 import os
+import re
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -100,6 +103,11 @@ FLR_GB_ROOFTOP = "30"  # 옥탑
 # 복수층 — 한 호실이 아래위 두 층을 쓰는 경우. 하층/상층 행이 짝으로 온다.
 FLR_GB_MULTI = ("21", "22")  # 21=복수층(하층) / 22=복수층(상층)
 ROOFTOP_FLOOR = ROOFTOP  # normalize_floor.ROOFTOP(99) 재사용 — 이 파일에서 재정의하지 않는다
+
+# 층 이름(flrNoNm)이 **한 층**을 말하는 꼴만 — '9층'·'지하1층'·'지1'·'B01'·'16'.
+# '1~5층'·'지5~지3,지1' 같은 범위·여러 층은 일부러 안 맞는다(floor_from_name 참고).
+SINGLE_FLOOR_NAME = re.compile(r"(지상|지하|지|B|b)?\s*(\d{1,2})\s*층?")
+UNDER_NAME_MARKS = ("지하", "지", "B", "b")
 
 # 전유/공용 구분 (exposPubuseGbCd). 전용면적은 전유만 더한다.
 EXPOS_GB_PRIVATE = "1"
@@ -332,6 +340,38 @@ def floor_from_codes(flr_gb_cd, flr_no):
     if n is None or n == 0:
         return None
     n = abs(n)
+    return -n if code == FLR_GB_UNDER else n
+
+
+def floor_from_name(flr_gb_cd, flr_no, flr_no_nm):
+    """전유부 전용 — 층 번호(flrNo)가 0·빈칸일 때만 층 이름(flrNoNm)에서 층을 읽는다.
+
+    왜 필요한가(202611 판 · 서울+대전 30구 전유 2,998,980줄 실측): 3,146줄(269동)이
+    번호는 0 인데 이름에만 '9층'처럼 적혀 있어, 번호만 읽으면 그 호의 층이 빈다.
+
+    **번호가 있으면 이름을 보지 않는다.** 번호와 이름이 다른 줄 가운데 호 이름으로
+    보아 번호가 맞는 줄이 1,234, 이름이 맞는 줄이 670이라 이름으로 바꾸면 더 틀린다.
+
+    안 채우는 것(None): 옥탑·복수층·각층·미지정 코드 / 한 층이 아닌 이름 / 0 과
+    99(옥탑 표식) / 구분 코드와 이름의 지하 표시가 어긋난 줄(실측 10줄 — 어느 쪽이
+    맞는지 이 줄만으로는 모른다).
+
+    normalize_floor.py(상권정보용 문자열 파서)를 쓰지 않는 이유: 그 파서는 구분 코드를
+    모르고 범위 이름에서도 층을 만들어 낸다 — 여기서는 애매하면 비워 둔다.
+    """
+    code = "" if flr_gb_cd is None else str(flr_gb_cd).strip()
+    if code not in (FLR_GB_UNDER, FLR_GB_GROUND):
+        return None
+    if str("" if flr_no is None else flr_no).strip() and _to_int(flr_no) != 0:
+        return None
+    m = SINGLE_FLOOR_NAME.fullmatch(str(flr_no_nm or "").strip())
+    if not m:
+        return None
+    n = int(m.group(2))
+    if n == 0 or n >= ROOFTOP_FLOOR:
+        return None
+    if (m.group(1) in UNDER_NAME_MARKS) != (code == FLR_GB_UNDER):
+        return None
     return -n if code == FLR_GB_UNDER else n
 
 
@@ -782,39 +822,26 @@ def build_units(expos_rows, buildings, buildings_by_pnu, floor_use_lookup):
     unit_id가 항상 같은 표기를 쓰게 한다('101 호'와 '101호'가 다른 그룹으로
     갈라지면 같은 PK를 만들면서도 면적이 나뉘어 저장되는 조용한 버그가 된다,
     수정 4).
+
+    층은 번호(floor_from_codes)로 정하고, 못 정했을 때만 층 이름을 읽는다(floor_from_name).
+    단 같은 (건물, 층, 호)가 번호로 이미 정해져 있으면 이름 줄은 채우지 않고 층을 비워 둔다
+    (202611 판 30구 실측 31호·33줄). 채우면 한 호로 모여 면적이 더해지는데, 한 호의 두
+    부분인지 같은 줄이 두 번 적힌 것인지 적재기가 가리지 않으므로(면적까지 똑같은 짝이 2호)
+    두 배가 될 수 있다. 줄 차례에 기대지 않으려고 이름 줄은 번호 줄을 다 담은 뒤에 넣는다.
     """
     grouped = {}
+    named_rows = []     # 층 이름으로만 층을 아는 줄 — 번호 줄을 다 담은 뒤에 넣는다
+    named_keys = set()  # 층 이름으로 층을 채운 (건물, 층, 호)
     stats = Counter()
     floor_unmapped = Counter()
     resolve_reasons = Counter()
 
-    for row in expos_rows:
-        item = row["item"]
-        stats["rows"] += 1
+    def count_unmapped(item):
+        floor_unmapped["flrGbCd={!r} flrNo={!r}".format(
+            item.get("flrGbCd"), item.get("flrNo"))] += 1
 
-        if str(item.get("exposPubuseGbCd") or "").strip() != EXPOS_GB_PRIVATE:
-            stats["공용 등 제외"] += 1
-            continue
-
-        floor_no = floor_from_codes(item.get("flrGbCd"), item.get("flrNo"))
-        if floor_no is None:
-            floor_unmapped["flrGbCd={!r} flrNo={!r}".format(
-                item.get("flrGbCd"), item.get("flrNo"))] += 1
-        # 층 판정 불가여도 호실 자체는 살린다 (floor_no=NULL 허용 — 절대 규칙 4)
-
-        pnu = row["pnu"]
-        bld_id, reason = resolve_bld_id(
-            pnu, item.get("dongNm"), item.get("mgmBldrgstPk"),
-            item.get("bldNm"), _is_jiphap(item), buildings, buildings_by_pnu)
-        resolve_reasons[reason] += 1
-        if bld_id is None:
-            stats["건물 귀속 실패로 스킵"] += 1
-            continue
-
-        ho = "".join((item.get("hoNm") or "").split()) or None
+    def add_row(pnu, bld_id, floor_no, ho, area):
         key = (bld_id, floor_no, ho)
-        area = _to_float(item.get("area"))
-
         if key not in grouped:
             grouped[key] = {
                 "unit_id": make_unit_id(bld_id, floor_no, ho),
@@ -832,8 +859,53 @@ def build_units(expos_rows, buildings, buildings_by_pnu, floor_use_lookup):
         else:
             stats["area 결측"] += 1
 
+    for row in expos_rows:
+        item = row["item"]
+        stats["rows"] += 1
+
+        if str(item.get("exposPubuseGbCd") or "").strip() != EXPOS_GB_PRIVATE:
+            stats["공용 등 제외"] += 1
+            continue
+
+        floor_no = floor_from_codes(item.get("flrGbCd"), item.get("flrNo"))
+        from_name = False
+        if floor_no is None:
+            floor_no = floor_from_name(
+                item.get("flrGbCd"), item.get("flrNo"), item.get("flrNoNm"))
+            from_name = floor_no is not None
+        if floor_no is None:
+            count_unmapped(item)
+        # 층 판정 불가여도 호실 자체는 살린다 (floor_no=NULL 허용 — 절대 규칙 4)
+
+        pnu = row["pnu"]
+        bld_id, reason = resolve_bld_id(
+            pnu, item.get("dongNm"), item.get("mgmBldrgstPk"),
+            item.get("bldNm"), _is_jiphap(item), buildings, buildings_by_pnu)
+        resolve_reasons[reason] += 1
+        if bld_id is None:
+            stats["건물 귀속 실패로 스킵"] += 1
+            continue
+
+        ho = "".join((item.get("hoNm") or "").split()) or None
+        area = _to_float(item.get("area"))
+        if from_name:
+            named_rows.append((item, pnu, bld_id, floor_no, ho, area))
+        else:
+            add_row(pnu, bld_id, floor_no, ho, area)
+
+    numbered_keys = set(grouped)
+    for item, pnu, bld_id, floor_no, ho, area in named_rows:
+        key = (bld_id, floor_no, ho)
+        if key in numbered_keys:
+            floor_no = None
+            count_unmapped(item)
+        else:
+            named_keys.add(key)
+        add_row(pnu, bld_id, floor_no, ho, area)
+
     units = list(grouped.values())
     stats["전유 호실"] = len(units)
+    stats["층 이름으로 채운 호"] = len(named_keys)
     stats["floor_use 채움"] = sum(1 for u in units if u["floor_use"])
     return units, {
         "counts": stats,
@@ -1313,7 +1385,7 @@ def print_transform_report(raw_dir, broken_lines, bld_stats, flr_stats, floor_st
     print("[ unit ] {:,}행 (would-upsert)".format(unit_count))
     counts = unit_stats["counts"]
     for label in ("공용 등 제외", "건물 귀속 실패로 스킵", "면적 합산 행", "area 결측",
-                  "floor_use 채움"):
+                  "floor_use 채움", "층 이름으로 채운 호"):
         print("    {:<22} {:>10,}".format(label, counts[label]))
     print("    건물 귀속 사유:")
     for reason, cnt in unit_stats["resolve_reasons"].most_common():

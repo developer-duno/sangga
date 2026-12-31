@@ -6,6 +6,7 @@ scripts/collectors/load_building_ledger.py 단위 테스트
   1. make_bld_id / make_unit_id — 동명칭 빈값 -> MAIN, 층 불명 -> NA
   2. parse_use_apr_day          — YYYYMMDD 파싱 방어(빈값·0·달력에 없는 날짜)
   3. floor_from_codes           — 층 코드 매핑 (복수층 부호 보존·0이 절대 안 나옴)
+  3-1. floor_from_name          — 전유부에서 층 번호가 0일 때만 층 이름으로 채움
   4. sum_parking                — 주차 4종 합·전부 결측
   5. build_building_record      — 표제부 item -> building 행
   6. build_buildings            — 대장PK(mgmBldrgstPk) 기반 2패스 bld_id 확정
@@ -226,6 +227,73 @@ def test_floor_from_codes_never_yields_zero_over_wide_input():
     for gb in codes:
         for no in numbers:
             assert target.floor_from_codes(gb, no) != 0
+
+
+# ── 3-1. floor_from_name (전유부 — 번호가 0일 때만 층 이름을 읽는다) ─────────
+# 이름 꼴은 202611 판 전유부 원본에서 번호가 0인 3,146줄에 실제로 있는 것들이다.
+
+
+@pytest.mark.parametrize("gb,no,name,expected", [
+    ("20", "0", "9층", 9),
+    ("20", "0", "15층", 15),
+    ("20", "0", "16", 16),        # '층' 글자가 없는 꼴
+    ("20", "0", "10 층", 10),     # 사이가 벌어진 꼴
+    ("20", "0", "지상11층", 11),
+    ("20", 0, " 9층 ", 9),        # 숫자 0 · 앞뒤 빈칸
+    ("20", "", "9층", 9),         # 번호 칸이 빈칸
+    ("20", None, "9층", 9),
+    ("10", "0", "지하1층", -1),
+    ("10", "0", "지1층", -1),
+    ("10", "0", "지1", -1),
+    ("10", "0", "B01", -1),
+    ("10", "0", "b1", -1),
+])
+def test_floor_from_name_reads_single_floor_when_number_is_zero(gb, no, name, expected):
+    assert target.floor_from_name(gb, no, name) == expected
+
+
+@pytest.mark.parametrize("gb,name", [
+    ("20", "지하1층"),   # 코드는 지상인데 이름은 지하
+    ("20", "지1층"),
+    ("20", "B1"),
+    ("10", "1층"),       # 코드는 지하인데 이름에 지하 표시가 없다
+    ("10", "지상1층"),
+    ("10", "3"),
+])
+def test_floor_from_name_leaves_blank_when_code_and_name_disagree(gb, name):
+    assert target.floor_from_name(gb, "0", name) is None
+
+
+@pytest.mark.parametrize("gb,name", [
+    ("20", "1~5층"), ("20", "1-5층"), ("20", "1,2층"), ("20", "1층,2층"),
+    ("10", "지5~지3,지1"), ("10", "지하1~3층"),
+    ("20", ""), ("20", None), ("20", "   "), ("20", "층"), ("20", "각층"),
+    ("20", "옥탑1층"), ("20", "9층 일부"), ("20", "901호"), ("20", "901"),
+])
+def test_floor_from_name_leaves_blank_unless_name_is_one_floor(gb, name):
+    assert target.floor_from_name(gb, "0", name) is None
+
+
+@pytest.mark.parametrize("gb,name", [
+    ("20", "0층"), ("20", "00"), ("10", "지하0층"),   # 0 은 쓰지 않는다(절대 규칙 4)
+    ("20", "99층"), ("10", "지하99층"),                # 99 는 옥탑 표식이다
+])
+def test_floor_from_name_never_yields_zero_or_rooftop_mark(gb, name):
+    assert target.floor_from_name(gb, "0", name) is None
+
+
+@pytest.mark.parametrize("gb", ["30", "40", "21", "22", "00", "", None])
+def test_floor_from_name_only_for_ground_and_underground_codes(gb):
+    assert target.floor_from_name(gb, "0", "3층") is None
+    assert target.floor_from_name(gb, "0", "지하3층") is None
+
+
+@pytest.mark.parametrize("gb,no,name", [
+    ("20", "3", "4층"), ("20", 3, "4층"), ("20", "-1", "4층"), ("10", "1", "지하2층"),
+    ("20", "층", "4층"),   # 번호 칸에 숫자 아닌 글자 — 0·빈칸이 아니므로 손대지 않는다
+])
+def test_floor_from_name_ignores_name_when_number_is_present(gb, no, name):
+    assert target.floor_from_name(gb, no, name) is None
 
 
 # ── 4. sum_parking ───────────────────────────────────────────────────────────
@@ -975,6 +1043,108 @@ def test_build_units_keeps_unit_when_floor_unmapped():
     assert units[0]["floor_no"] is None          # 0이 아니라 NULL
     assert units[0]["unit_id"].endswith("_NA_101호")
     assert sum(stats["floor_unmapped"].values()) == 1
+
+
+def _named_floor_item(name, flr_no="0", **kw):
+    return dict(expos_item(flr_no=flr_no, **kw), flrNoNm=name)
+
+
+def test_build_units_fills_floor_from_name_when_number_is_zero():
+    """번호 0 · 이름 '9층' — 층·열쇠·그 층의 용도가 함께 채워지고 경고에서 빠진다."""
+    buildings, bstats = _buildings_for((PNU_A, ""))
+    lookup, _ = target.build_floor_use_lookup(
+        [raw_row(PNU_A, flr_item(flr_no="9", purpose="업무시설")),
+         raw_row(PNU_A, flr_item(flr_gb_cd="10", flr_no="1", purpose="소매점"))],
+        buildings, bstats["buildings_by_pnu"])
+    rows = [
+        raw_row(PNU_A, _named_floor_item("9층", ho_nm="901", area="30.0")),
+        raw_row(PNU_A, _named_floor_item("9층", ho_nm="901", area="5.0")),   # 같은 호 두 줄
+        raw_row(PNU_A, _named_floor_item("지하1층", ho_nm="B01", flr_gb_cd="10")),
+        raw_row(PNU_A, expos_item(ho_nm="301", flr_no="3")),                 # 번호로 정해진 호
+    ]
+    units, stats = target.build_units(rows, buildings, bstats["buildings_by_pnu"], lookup)
+
+    bld_id = _bld_id_for(PNU_A, "")
+    by_ho = {u["ho"]: u for u in units}
+    assert len(units) == 3
+    assert by_ho["901"]["floor_no"] == 9
+    assert by_ho["901"]["unit_id"] == bld_id + "_9_901"      # 예전엔 …_NA_901
+    assert by_ho["901"]["floor_use"] == "업무시설"
+    assert by_ho["901"]["excl_area_m2"] == pytest.approx(35.0)
+    assert by_ho["B01"]["floor_no"] == -1
+    assert by_ho["B01"]["unit_id"] == bld_id + "_-1_B01"
+    assert by_ho["B01"]["floor_use"] == "소매점"
+    assert stats["counts"]["층 이름으로 채운 호"] == 2       # 줄 3이 아니라 호 2
+    assert sum(stats["floor_unmapped"].values()) == 0
+    assert target.assert_no_zero_floor(units) == 3
+
+
+def test_build_units_keeps_number_when_name_says_another_floor():
+    buildings, bstats = _buildings_for((PNU_A, ""))
+    rows = [raw_row(PNU_A, _named_floor_item("5층", flr_no="3"))]
+    units, stats = target.build_units(rows, buildings, bstats["buildings_by_pnu"], {})
+
+    assert [u["floor_no"] for u in units] == [3]
+    assert stats["counts"]["층 이름으로 채운 호"] == 0
+
+
+@pytest.mark.parametrize("name_row_first", [False, True])
+def test_build_units_leaves_named_row_blank_when_numbered_row_exists(name_row_first):
+    """같은 건물·층·호가 번호로 이미 있으면 이름 줄은 비워 둔다 — 면적이 두 배가 되지 않는다."""
+    buildings, bstats = _buildings_for((PNU_A, ""))
+    numbered = raw_row(PNU_A, expos_item(ho_nm="509호", flr_no="5", area="18.24"))
+    named = raw_row(PNU_A, _named_floor_item("5층", ho_nm="509 호", area="18.24"))
+    rows = [named, numbered] if name_row_first else [numbered, named]
+    units, stats = target.build_units(rows, buildings, bstats["buildings_by_pnu"], {})
+
+    bld_id = _bld_id_for(PNU_A, "")
+    assert {u["unit_id"]: u["excl_area_m2"] for u in units} == {
+        bld_id + "_5_509호": 18.24, bld_id + "_NA_509호": 18.24}
+    assert {u["unit_id"]: u["floor_no"] for u in units} == {
+        bld_id + "_5_509호": 5, bld_id + "_NA_509호": None}
+    assert stats["counts"]["층 이름으로 채운 호"] == 0
+    assert sum(stats["floor_unmapped"].values()) == 1
+
+
+def test_build_units_fills_named_row_when_numbered_row_is_another_unit():
+    """층·호·건물 가운데 하나라도 다르면 다른 호다 — 이름 줄을 채운다."""
+    buildings, bstats = _buildings_for((PNU_A, "가동"), (PNU_A, "나동"))
+    rows = [
+        raw_row(PNU_A, expos_item(ho_nm="509호", flr_no="4", dong_nm="가동")),  # 다른 층
+        raw_row(PNU_A, expos_item(ho_nm="508호", flr_no="5", dong_nm="가동")),  # 다른 호
+        raw_row(PNU_A, expos_item(ho_nm="509호", flr_no="5", dong_nm="나동")),  # 다른 건물
+        raw_row(PNU_A, _named_floor_item("5층", ho_nm="509호", dong_nm="가동")),
+    ]
+    units, stats = target.build_units(rows, buildings, bstats["buildings_by_pnu"], {})
+
+    assert _bld_id_for(PNU_A, "가동") + "_5_509호" in {u["unit_id"] for u in units}
+    assert len(units) == 4
+    assert all(u["floor_no"] is not None for u in units)
+    assert stats["counts"]["층 이름으로 채운 호"] == 1
+
+
+@pytest.mark.parametrize("gb,name", [
+    ("20", "1~5층"), ("20", ""), ("20", "지하1층"), ("10", "1층"), ("40", "3층"),
+])
+def test_build_units_leaves_floor_blank_when_name_is_unclear(gb, name):
+    buildings, bstats = _buildings_for((PNU_A, ""))
+    rows = [raw_row(PNU_A, _named_floor_item(name, flr_gb_cd=gb))]
+    units, stats = target.build_units(rows, buildings, bstats["buildings_by_pnu"], {})
+
+    assert units[0]["floor_no"] is None
+    assert units[0]["unit_id"].endswith("_NA_101호")
+    assert stats["counts"]["층 이름으로 채운 호"] == 0
+    assert sum(stats["floor_unmapped"].values()) == 1
+
+
+def test_floor_rows_do_not_read_name():
+    """층별개요 갈래(building_floor·floor_use)는 번호만 본다 — 이름 읽기는 전유부 전용."""
+    rows = [raw_row(PNU_A, dict(flr_item(flr_no="0"), flrNoNm="9층"))]
+    floors, _ = _floors_for(rows, (PNU_A, ""))
+    lookup, _ = _floor_use_for(rows, (PNU_A, ""))
+
+    assert [f["floor_no"] for f in floors] == [None]
+    assert lookup == {}
 
 
 def test_build_units_skips_when_building_ambiguous():
@@ -1761,6 +1931,20 @@ def test_main_dry_run_does_not_touch_db(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "building" in out
     assert "DB 적재" in out
+
+
+def test_main_dry_run_prints_units_filled_from_floor_name(tmp_path, monkeypatch, capsys):
+    raw_dir = _write_raw(
+        tmp_path,
+        title=[raw_row(PNU_A, TITLE_ITEM)],
+        expos=[raw_row(PNU_A, _named_floor_item("9층", ho_nm="901")),
+               raw_row(PNU_A, _named_floor_item("8층", ho_nm="801"))],
+    )
+    monkeypatch.setattr(sys, "argv", ["prog", "--raw-dir", raw_dir, "--dry-run"])
+
+    assert target.main() == 0
+    lines = [ln.split() for ln in capsys.readouterr().out.splitlines()]
+    assert ["층", "이름으로", "채운", "호", "2"] in lines
 
 
 def test_main_returns_1_when_raw_dir_missing(monkeypatch):
