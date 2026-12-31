@@ -409,8 +409,8 @@ class TestPostLoadWiring:
         assert mvs.index(MV) > mvs.index(MIX), "재료(업종 표) 뒤라야 한다 — 앞이면 옛 업종 표로 굽는다"
         assert mvs.index(MV) == mvs.index("mv_industry_mix_median") + 1
         assert post_load.QUARTER_MVS[-1] == MV and len(post_load.QUARTER_MVS) == 6
-        # 결정 0041(2026-10-18a)로 mv_tx_parcel_geog 를 빼 분기와 무관한 묶음 5 → 4.
-        assert MV not in post_load.NON_QUARTER_MVS and len(post_load.NON_QUARTER_MVS) == 4
+        # 결정 0041(2026-10-18a)로 mv_tx_parcel_geog 를 빼 분기와 무관한 묶음 5 → 4 · 결정 0050(2026-12-31b)으로 4 → 5.
+        assert MV not in post_load.NON_QUARTER_MVS and len(post_load.NON_QUARTER_MVS) == 5
 
     def test_publish_do_compares_the_sixth(self):
         do = post_load.PUBLISH_DO_SQL

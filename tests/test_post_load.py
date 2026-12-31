@@ -105,6 +105,10 @@ def p7_alarms_quiet(monkeypatch):
     monkeypatch.setattr(post_load, "report_toast_evictions", lambda: [])
     # 실거래 용도 이름 7종 밖(2026-10-18a · 결정 0040)도 뺀다 — 판정은 tests/test_price_use_group_migration.py.
     monkeypatch.setattr(post_load, "report_tx_main_use_unknown", lambda: 0)
+    # 실거래의 바른 층 건수(2026-12-31b · 결정 0050)도 뺀다 — 판정·배선은 tests/test_tx_floor_fix_migration.py.
+    monkeypatch.setattr(post_load, "read_tx_floor_fix_ids", lambda: set())
+    monkeypatch.setattr(post_load, "report_tx_floor_fix", lambda before: (466, 32, 0, 0, 0))
+    monkeypatch.setattr(post_load, "report_tx_floor_fix_freshness", lambda: (466, 0, False))
     # 분기 표지(2026-10-07a · 결정 0035)도 뺀다 — 판정·배선은 아래 TestSnapshotRelease 가 본다.
     monkeypatch.setattr(post_load, "report_snapshot_release", lambda *a: (False, False))
     # 건축물대장 판 표지(2026-10-15a)도 뺀다 — 판정·진짜 배선은 tests/test_freshness_monthly_rules_migration.py.
@@ -1399,7 +1403,16 @@ class TestPublishTxSql:
             "mv_district_industry_floor", "mv_industry_mix_median", "mv_industry_mix_median_m")
         assert set(post_load.QUARTER_MVS) | set(post_load.NON_QUARTER_MVS) == set(post_load.REFRESH_MVS)
         assert not set(post_load.QUARTER_MVS) & set(post_load.NON_QUARTER_MVS)
-        assert len(post_load.NON_QUARTER_MVS) == 4   # 결정 0041 로 mv_tx_parcel_geog 를 빼 5 → 4
+        # 결정 0041 로 mv_tx_parcel_geog 를 빼 5 → 4 · 결정 0050(2026-12-31b)으로 mv_tx_floor_fix 를 더해 4 → 5.
+        assert len(post_load.NON_QUARTER_MVS) == 5
+
+    def test_tx_floor_fix_is_baked_before_the_stats_that_read_it(self):
+        """⛔ 구 단가 요약표가 바른 층 표를 읽는다 — 차례가 뒤집히면 구 단가만 옛 층으로 굳는다(에러 0 · 결정 0050)."""
+        mvs = post_load.REFRESH_MVS
+        assert mvs.index("mv_tx_floor_fix") < mvs.index("mv_sigungu_tx_stats")
+        batch = post_load.build_refresh_sql(post_load.NON_QUARTER_MVS)
+        assert (batch.index("refresh materialized view concurrently mv_tx_floor_fix;")
+                < batch.index("refresh materialized view concurrently mv_sigungu_tx_stats;"))
 
     def test_wrapped_in_one_transaction(self):
         sql = post_load.build_publish_tx_sql()
@@ -1828,6 +1841,49 @@ class TestApplyFlow:
         """F4 — 표지가 비었거나 보여 주는 분기가 0행이면 빈 요약표를 굽지 않는다(맹점 🟡2)."""
         code, ran = _apply_flow(monkeypatch, pre=(True, "", ""))
         assert code == 1 and ran == []
+
+    def test_tx_floor_fix_count_comes_right_after_the_refresh(self, monkeypatch):
+        """바른 층 건수(결정 0050)는 요약표 갱신 바로 뒤 — 판정에 걸려 멈추는 날에도 찍히고, 종료 코드에는 안 든다."""
+        seen = []
+        monkeypatch.setattr(post_load, "report_tx_floor_fix", lambda before: seen.append(1) or (0, 0, 3, 2, 1))
+        code, ran = _apply_flow(monkeypatch)
+        assert code == 0 and seen == [1]                       # 0건·낡은 번호·짝 빠짐·잃은 거래여도 exit 0
+        code, ran = _apply_flow(monkeypatch, non_quarter_stale=True)
+        assert code == 1 and len(ran) == 2 and seen == [1, 1]   # 분기 묶음 앞에서 멈춰도 이미 찍었다
+        _apply_flow(monkeypatch, pre=(True, "", ""))
+        assert seen == [1, 1]                                  # 굽지 않은 날은 안 찍는다
+
+    def test_tx_floor_fix_ids_are_read_before_the_refresh(self, monkeypatch):
+        """잃은 거래는 굽기 **앞** 목록과 견줘야 보인다 — 굽고 나서 읽으면 늘 0 이다(에러 0)."""
+        order, refresh = [], "refresh materialized view concurrently mv_tx_floor_fix;"
+        monkeypatch.setattr(post_load, "read_tx_floor_fix_ids", lambda: order.append("read") or {"a"})
+        monkeypatch.setattr(post_load, "report_tx_floor_fix", lambda before: order.append(before))
+        real = post_load.build_refresh_sql
+        monkeypatch.setattr(post_load, "build_refresh_sql",
+                            lambda mvs: (order.append("bake") if refresh in real(mvs) else None) or real(mvs))
+        assert _apply_flow(monkeypatch)[0] == 0
+        assert order == ["read", "bake", {"a"}]
+
+    def test_check_exits_1_when_the_floor_fix_is_stale(self, monkeypatch):
+        """--check 의 바른 층 낡음은 형제 "낡았나" 점검과 같은 규약이다(결정 0050) — 낡으면 1, 아니면 0. DB 쓰기는 0."""
+        for name in ("report_freshness", "report_tx_window_freshness", "report_coverage_freshness",
+                     "report_industry_mix_freshness", "report_store_names_freshness", "report_industry_floor_freshness",
+                     "report_industry_median_freshness", "report_industry_median_m_freshness"):
+            monkeypatch.setattr(post_load, name, lambda: ("", "", False))
+        for name in ("report_industry_floor_consistency", "report_industry_median_consistency",
+                     "report_industry_median_m_consistency"):
+            monkeypatch.setattr(post_load, name, lambda: ("0", False))
+        for name, val in (("report_map_freshness", ({}, False)), ("report_anon_exposure", ([], [])),
+                          ("report_write_exposure", []), ("report_ledger_release", False),
+                          ("report_store_history_release", None), ("report_rone_type_lag", None)):
+            monkeypatch.setattr(post_load, name, lambda v=val: v)
+
+        def no_write(*a, **k):
+            raise AssertionError("--check 가 DB 에 쓰려 했다")
+        monkeypatch.setattr(post_load.dbx, "run_sql", no_write)
+        assert post_load.main(["--check"]) == 0
+        monkeypatch.setattr(post_load, "report_tx_floor_fix_freshness", lambda: (466, 2, True))
+        assert post_load.main(["--check"]) == 1
 
     def test_precheck_reads_the_flag_before_refresh(self, monkeypatch):
         """선점검의 표지 읽기 문장이 vacuum·refresh 보다 먼저 돈다(진짜 함수로)."""

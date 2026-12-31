@@ -729,6 +729,8 @@ test.describe('층별 스택뷰 — 검색부터 렌더까지', () => {
     await expect(stack.getByText(/국토교통부 상업업무용 부동산 매매 실거래가/)).toBeVisible();
     // 같은 배지가 층별 공표값 카드(물결 1-C2) 칸 머리에도 선다 — 실거래 카드 안으로 좁힌다.
     await expect(stack.locator('section.tx').getByText(/A등급 · 실거래 집계/)).toBeVisible();
+    // 결정 22 — 층대는 바른 층으로 나눠 세므로 「그대로 센 값」이라 말하지 않는다.
+    await expect(stack.locator('section.tx').getByText('신고된 거래를 센 값', { exact: true })).toBeVisible();
     // 절대 규칙 2 — 금칙어 5종은 화면 어디에도 없다.
     // ⚠️ '시세'는 다른 카드(층별 공표값의 「시세가 아닙니다」 등)가 정당하게 쓴다.
     //    그래서 '시세' 금지는 화면 전체가 아니라 **Stage A 블록 안**으로 좁힌다 —

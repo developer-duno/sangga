@@ -262,6 +262,7 @@ class TestSlowReport:
             ("report_industry_median_m_consistency", lambda: ("0", False)),
             ("report_toast_evictions", lambda: []),
             ("report_tx_main_use_unknown", lambda: 0),
+            ("report_tx_floor_fix_freshness", lambda: (466, 0, False)),
         ):
             monkeypatch.setattr(post_load, name, val)
         assert post_load.main(["--check"]) == 0
@@ -322,6 +323,7 @@ class TestSlowReport:
             ("report_industry_median_m_consistency", lambda: ("0", False)),
             ("report_toast_evictions", lambda: []),
             ("report_tx_main_use_unknown", lambda: 0),
+            ("report_tx_floor_fix_freshness", lambda: (466, 0, False)),
         ):
             monkeypatch.setattr(post_load, name, val)
         assert post_load.main(["--check"]) == 0
@@ -810,6 +812,7 @@ class TestCheckExitCodeForIndexes:
             ("report_industry_median_m_consistency", lambda: ("0", False)),
             ("report_toast_evictions", lambda: []),
             ("report_tx_main_use_unknown", lambda: 0),
+            ("report_tx_floor_fix_freshness", lambda: (466, 0, False)),
         ):
             monkeypatch.setattr(post_load, name, val)
         monkeypatch.setattr(post_load, "query_one", lambda sql: "\n".join(lines))
@@ -985,6 +988,7 @@ def test_median_consistency_with_two_quarters_in_mix_stays_green(monkeypatch, ca
         ("report_industry_median_m_consistency", lambda: ("0", False)),
         ("report_toast_evictions", lambda: []),
         ("report_tx_main_use_unknown", lambda: 0),
+        ("report_tx_floor_fix_freshness", lambda: (466, 0, False)),
     ):
         monkeypatch.setattr(post_load, name, val)
     assert post_load.main(["--check"]) == 0

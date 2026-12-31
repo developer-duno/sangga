@@ -40,6 +40,9 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = os.path.join(ROOT, "supabase", "schema.sql")
 MIG = os.path.join(ROOT, "supabase", "migrations", "2026-10-08a_transaction_share_flag.sql")
+# 목록 함수를 다시 만든 가장 최근 판(바른 층 — 2026-12-31b · 결정 0050). 정본과 글자가 같아야 하는 쪽은 이제 이 파일이다
+# (10-08a 는 원장 · 바뀐 것이 층 칸뿐인지는 tests/test_tx_floor_fix_migration.py 가 본다).
+MIG_FLOOR = os.path.join(ROOT, "supabase", "migrations", "2026-12-31b_tx_floor_fix.sql")
 # 실제 실행 흉내가 쓰는 층대 도우미(price_floor_band) — 결정 0041 로 정본에서 지워 그 원장 파일에서 꺼낸다.
 MIG_STAGE_B = os.path.join(ROOT, "supabase", "migrations", "2026-08-16a_stage_b_price_band.sql")
 SCRIPTS_DIR = os.path.join(ROOT, "scripts")
@@ -364,11 +367,13 @@ def test_마이그_목록_함수는_api_먼저_지우고_다시_만든다():
 # ⓘ 2026-10-18a(결정 0040 — 같은 용도 묶음)가 list_price_bands·요약표 둘·그 comment 를 다시 만들었다.
 #   그 셋을 정본과 글자 대조하는 일은 이제 tests/test_price_use_group_migration.py 가 맡는다. 이 파일은
 #   적용된 원장(10-08a)의 **그 파일 안 불변식**(지분 네 갈래·건수 filter — 아래 test_마이그_정적_가드도_통과한다)만
-#   본다. 목록 함수 둘·지분 칸 comment·색인은 10-18a 가 안 건드려 지금도 정본과 같다.
+#   본다. api 쌍둥이·지분 칸 comment·색인은 뒤 마이그가 안 건드려 지금도 정본과 같다. public 목록 함수와 그 comment 는
+#   2026-12-31b(결정 0050 바른 층)가 다시 만들어 그 판(MIG_FLOOR)과 대조한다.
 @pytest.mark.parametrize("name", ["list_parcel_transactions", "api.list_parcel_transactions"])
 def test_마이그_다시_만든_함수가_정본과_글자_일치(name):
     """머리(security definer·search_path·stable)까지 — create or replace 는 머리를 덮어쓴다."""
-    assert fn_block(name, read(MIG)) == fn_block(name, read(SCHEMA))
+    src = MIG_FLOOR if name == "list_parcel_transactions" else MIG
+    assert fn_block(name, read(src)) == fn_block(name, read(SCHEMA))
 
 
 @pytest.mark.parametrize("pattern", [
@@ -378,7 +383,8 @@ def test_마이그_다시_만든_함수가_정본과_글자_일치(name):
     r"^create unique index if not exists idx_msty_key",
 ])
 def test_마이그_comment_와_색인이_정본과_글자_일치(pattern):
-    assert stmt_at(pattern, read(MIG)) == stmt_at(pattern, read(SCHEMA))
+    src = MIG_FLOOR if "list_parcel_transactions" in pattern else MIG
+    assert stmt_at(pattern, read(src)) == stmt_at(pattern, read(SCHEMA))
 
 
 @pytest.mark.parametrize("mv", ["mv_sigungu_tx_stats", "mv_sigungu_tx_yearly"])
@@ -450,24 +456,24 @@ def _old_state(schema_sql):
     old.append(table)
     old.append("create or replace view api.transaction as select * from public.transaction;")
     for mv in ("mv_sigungu_tx_stats", "mv_sigungu_tx_yearly"):
-        body = mv_select(mv, schema_sql)
+        # 요약표·목록 함수는 정본이 아니라 **이 원장(10-08a)** 의 글자에서 걷는다 — 정본에는 그 뒤에 더한 것(10-18a 상가 조건 ·
+        # 12-31b 바른 층)이 있어 적용 전 모양이 아니다.
+        body = mv_select(mv, read(MIG))
         body = body.replace("\n  and not t.is_share", "").replace(" and not t.is_share", "")
-        # 2026-10-18a 의 상가 조건도 걷는다 — 10-08a 적용 전에는 묶음 함수가 없었다.
-        body = body.replace("\n  and price_use_group_nm(t.main_use) = 'shop'", "")
         old.append("create materialized view {} as\n{}".format(mv, body))
     old.append(stmt_at(r"^create unique index if not exists idx_msts_key", schema_sql))
     old.append(stmt_at(r"^create unique index if not exists idx_msty_key", schema_sql))
     old.append(pfb)
     old.append(fn_block("get_sigungu_tx_stats", schema_sql))
     old.append(fn_block("get_sigungu_tx_yearly", schema_sql))
-    ptx = fn_block("list_parcel_transactions", schema_sql)
+    ptx = fn_block("list_parcel_transactions", read(MIG))
     ptx = ptx.replace(",\n  is_share     boolean", "").replace(",\n         t.is_share", "")
     old.append(ptx)
     api = fn_block("api.list_parcel_transactions", schema_sql).replace(",\n  is_share     boolean", "")
     old.append(api)
     joined = "\n".join(old)
     assert "is_share" not in joined
-    assert "price_use_group" not in joined
+    assert "price_use_group" not in joined and "mv_tx_floor_fix" not in joined
     return joined
 
 

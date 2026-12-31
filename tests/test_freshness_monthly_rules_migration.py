@@ -962,6 +962,8 @@ class TestPostLoadLedgerCheck:
         "report_slow_functions": lambda: [],
         "report_toast_evictions": lambda: [],
         "report_tx_main_use_unknown": lambda: 0,
+        # 실거래의 바른 층(2026-12-31b · 결정 0050) — 낡으면 exit 1 · 판정은 tests/test_tx_floor_fix_migration.py.
+        "report_tx_floor_fix_freshness": lambda: (466, 0, False),
         "report_canonical_indexes": lambda: [],
         "report_function_drift": lambda: [],
         "report_snapshot_release": lambda *a: (False, False),

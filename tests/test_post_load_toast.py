@@ -322,6 +322,9 @@ QUIET = (
     ("report_industry_median_m_freshness", lambda: ("", "", False)),
     ("report_industry_median_m_consistency", lambda: ("0", False)),
     ("report_tx_main_use_unknown", lambda: 0),
+    ("read_tx_floor_fix_ids", lambda: set()),
+    ("report_tx_floor_fix", lambda before: (466, 32, 0, 0, 0)),
+    ("report_tx_floor_fix_freshness", lambda: (466, 0, False)),
     ("precheck_snapshot_release", lambda: (False, "202606", "")),
 )
 
