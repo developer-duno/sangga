@@ -904,6 +904,10 @@ def build_units(expos_rows, buildings, buildings_by_pnu, floor_use_lookup):
         add_row(pnu, bld_id, floor_no, ho, area)
 
     units = list(grouped.values())
+    unit_ids = {u["unit_id"] for u in units}
+    # 예전 적재가 같은 호를 층 없이 담아 둔 열쇠 — 이번 결과에도 있는 열쇠는 뺀다
+    replaced_unit_ids = sorted(
+        {make_unit_id(bld_id, None, ho) for bld_id, _, ho in named_keys} - unit_ids)
     stats["전유 호실"] = len(units)
     stats["층 이름으로 채운 호"] = len(named_keys)
     stats["floor_use 채움"] = sum(1 for u in units if u["floor_use"])
@@ -911,7 +915,29 @@ def build_units(expos_rows, buildings, buildings_by_pnu, floor_use_lookup):
         "counts": stats,
         "floor_unmapped": floor_unmapped,
         "resolve_reasons": resolve_reasons,
+        "replaced_unit_ids": replaced_unit_ids,
     }
+
+
+def assert_replaced_unit_ids(replaced_unit_ids, units, named_count):
+    """이름으로 층을 채워 자리를 옮긴 호의 옛 열쇠가 지워도 되는 것뿐인지 확인한다.
+
+    delete_replaced_units 는 진행표를 안 보고 이 목록을 그대로 지운다 — 그래서 쓰기 전에
+    멈춘다: 이번에 계산한 건물의 '층 없음'(_NA_) 열쇠일 것 / 이번 결과에 없는 열쇠일 것 /
+    이름으로 채운 호 수보다 많지 않을 것.
+    """
+    bld_ids = {u["bld_id"] for u in units}
+    unit_ids = {u["unit_id"] for u in units}
+    bad = [uid for uid in replaced_unit_ids
+           if uid in unit_ids or "_NA_" not in uid or uid.split("_NA_", 1)[0] not in bld_ids]
+    if bad:
+        raise RuntimeError(
+            "지울 옛 호 열쇠 {}건이 '층 없음' 옛 줄이 아닙니다 — 아무것도 쓰지 않고 멈춥니다 "
+            "(예: {}).".format(len(bad), bad[0]))
+    if len(replaced_unit_ids) > named_count:
+        raise RuntimeError(
+            "지울 옛 호 {}건이 이름으로 채운 호 {}건보다 많습니다 — 아무것도 쓰지 않고 "
+            "멈춥니다.".format(len(replaced_unit_ids), named_count))
 
 
 def assert_no_zero_floor(records, field="floor_no"):
@@ -1092,6 +1118,36 @@ def _pgrst_in_list(values):
     quoted = ['"{}"'.format(str(v).replace("\\", "\\\\").replace('"', '\\"'))
               for v in values]
     return "in.({})".format(",".join(quoted))
+
+
+def delete_replaced_units(base_url, headers, unit_ids, delete_chunk=STALE_DELETE_CHUNK):
+    """층 이름으로 층을 채운 호의 옛 줄('..._NA_901')을 지운다. 실제로 지워진 줄 수를 돌려준다.
+
+    왜 delete_stale_units 로 안 되나: 그 함수는 collect_progress 가 done 인 PNU 만 지우는데
+    일괄 변환본 적재는 그 기록을 만들지 않는다(202611 판 적재 로그 30구 중 29구가 「정리
+    가능한 PNU 없음」). 남으면 한 호가 두 줄이 된다. 여기서는 지울 열쇠를 이번 실행이 스스로
+    만들었으므로(build_units · assert_replaced_unit_ids) 진행표·절단 판정이 필요 없다 —
+    대신 정확한 열쇠 목록으로만 지운다. upsert 뒤에 부른다(delete_stale_units 와 같은 까닭).
+    """
+    delete_headers = dict(headers, Prefer="return=representation")
+    deleted = 0
+    for i in range(0, len(unit_ids), delete_chunk):
+        part = unit_ids[i:i + delete_chunk]
+        try:
+            r = requests.delete(
+                "{}/rest/v1/unit".format(base_url),
+                params={"unit_id": _pgrst_in_list(part), "select": "unit_id"},
+                headers=delete_headers, timeout=TIMEOUT_SEC,
+            )
+            if r.status_code >= 300:
+                raise RuntimeError("HTTP {}: {}".format(r.status_code, r.text[:300]))
+            deleted += len(r.json())
+        except (requests.RequestException, RuntimeError) as e:
+            raise RuntimeError(
+                "이름으로 층을 채운 호의 옛 줄 지우기 실패({}). 적재 자체는 끝났고 옛 줄 {:,}개가 "
+                "남았습니다 — 같은 명령을 다시 돌리면 지워집니다.".format(e, len(unit_ids) - i)
+            )
+    return deleted
 
 
 def delete_stale_units(base_url, headers, unit_records, period_key, raw_row_counts,
@@ -1604,6 +1660,8 @@ def transform(raw_dir, done_counts=None):
     assert_no_zero_floor(floors)
     assert_unique(building_records, "bld_id")
     assert_unique(units, "unit_id")
+    assert_replaced_unit_ids(unit_stats["replaced_unit_ids"], units,
+                             unit_stats["counts"]["층 이름으로 채운 호"])
     assert_unique(floors, "floor_id")
 
     return building_records, units, floors, {
@@ -1702,6 +1760,8 @@ def main():
 
     if opts["dry_run"]:
         print("")
+        print("이름으로 층을 채워 지울 옛 줄 {:,}개 (DB 에 있으면)".format(
+            len(stats["unit_stats"]["replaced_unit_ids"])))
         print("--dry-run 지정 — DB 적재·조인률 실측을 건너뜁니다.")
         return 0
 
@@ -1763,6 +1823,8 @@ def main():
         bld_sent = upsert_batch(base_url, headers, "building", building_records)
         floor_sent = upsert_batch(base_url, headers, "building_floor", floor_records)
         unit_sent = upsert_batch(base_url, headers, "unit", unit_records)
+        replaced_deleted = delete_replaced_units(
+            base_url, headers, stats["unit_stats"]["replaced_unit_ids"])
         # 적재 뒤에 정리한다 — 층·용도 판정이 바뀌면 PK가 바뀌어 옛 행이 남는다.
         floor_deleted = delete_stale_floors(
             base_url, headers, floor_records,
@@ -1780,6 +1842,7 @@ def main():
         bld_sent, floor_sent, unit_sent))
     print("           (옛 행 정리: building_floor {:,}행 / unit {:,}행)".format(
         floor_deleted, unit_deleted))
+    print("           이름으로 채워 옛 줄을 지운 호 {:,}".format(replaced_deleted))
     print("=" * 78)
 
     print("")
