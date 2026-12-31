@@ -2188,6 +2188,80 @@ comment on function api.search_stores(text, int, text, int) is
 -- 왜 구인가: 실거래의 동은 **문자**(emd_nm), 건물의 법정동은 **코드**라 이름 대조가 조용히
 -- 어긋난다. 구는 pnu 앞 5자리로 확정된다. 법정동은 매핑 검증 후의 경로다(결정 0012 §4).
 
+-- ── ⓪ 실거래의 바른 층 (2026-12-31b · 결정 0050) ────────────────────────────
+-- 신고된 실거래의 층 칸에 층이 아니라 **호 번호의 앞 숫자**가 든 거래가 있다(5층 건물의 「50층」 —
+-- 5001~5020호가 있는 층이 5층이다). 건축물대장과 맞대 **분명한 것만** 「거래 번호 → 바른 층」 으로 모아 둔다.
+-- `transaction.floor_no` 는 신고 원문 그대로 둔다(고치지 않는다 — 되돌릴 때 이 요약표만 지우면 된다).
+-- 다섯 조건을 **모두** 채울 때만 든다. 하나라도 어긋나면 안 든다 = 적힌 층 그대로 보인다(애매하면 안 바꾸는 쪽).
+--   1) 땅이 붙은 집합 거래이고, 적힌 층이 그 땅의 최고층보다 높다. 최고층 = 층별개요·표제부 지상층수·호 셋 중
+--      최댓값(여러 동이면 땅 전체에서 가장 높은 값). ⛔ 층별개요·표제부 중 하나는 최고층을 알아야 한다 — 호가 전부
+--      1층으로 몰려 적힌 동이 실재해, 호의 층만 믿으면 멀쩡한 12층 거래가 1층이 된다.
+--   2) 호 이름의 앞 숫자가 적힌 층과 같은 호가 **전부** 한 층에 있다(층이 빈 호가 섞이거나 지하·지상에 나뉘면 탈락).
+--   3) 그 호들 가운데 전유면적이 거래 면적과 **정확히** 같은 호가 하나 이상 있다.
+--   4) 그 층은 지상이고, 적힌 수의 끝 숫자 하나를 뗀 수가 그 층이다(80 → 8 · 51 → 5 · 12 → 1).
+--   5) 그 밖은 전부 안 바꾼다(일반 거래 · 땅 없는 거래 · 층 미상 · 지하 · 옥탑 99).
+-- ⛔ 아래 list_parcel_transactions 보다 **위**에 있어야 한다 — `language sql` 함수는 만들 때 본문의 표를 찾으므로,
+--    뒤에 두면 빈 창고에서 정본을 처음부터 돌릴 때 그 함수에서 깨진다.
+-- ⛔ mv_sigungu_tx_stats 가 이 표를 읽는다 — post_load.py 는 이 표를 **먼저** 굽는다(차례가 뒤집히면 구 단가만 옛
+--    바른 층으로 구워진다 · 에러 0).
+create materialized view if not exists mv_tx_floor_fix as
+with t as materialized (
+  select t.tx_id, t.pnu, t.floor_no as f, t.bld_area_m2 as a
+  from transaction t
+  where t.tx_type = '집합' and t.pnu is not null
+    and t.floor_no between 10 and 98          -- 99 = 옥탑(절대 규칙 4)은 건드리지 않는다
+    and t.bld_area_m2 is not null
+),
+p as materialized (select distinct pnu from t),
+tp as materialized (
+  select p.pnu,
+         greatest(                             -- 문서(층별개요·표제부)가 아는 최고층
+           (select max(x.floor_no) from building_floor x where x.pnu = p.pnu and x.floor_no between 1 and 98),
+           (select max(b.ground_floors) from building b where b.pnu = p.pnu)) as top_doc,
+         (select max(u.floor_no) from unit u where u.pnu = p.pnu and u.floor_no between 1 and 98) as top_unit
+  from p
+),
+g as materialized (                            -- 조건 1
+  select distinct t.pnu, t.f, t.a from t join tp using (pnu)
+  where tp.top_doc >= 1 and t.f > greatest(tp.top_doc, tp.top_unit)
+),
+u as materialized (
+  select u.pnu, u.floor_no as lf, u.excl_area_m2 as a,
+         (regexp_match(regexp_replace(u.ho, '\s+|호\s*$', '', 'g'), '(\d{1,3})\d{2}$'))[1]::int as lead
+  from (select distinct pnu from g) q join unit u on u.pnu = q.pnu
+),
+m as materialized (                            -- 앞 숫자가 f 인 호만 모은다
+  select g.pnu, g.f, g.a,
+         count(*) filter (where u.a = g.a)    as n_k,        -- 그중 면적이 같은 호
+         count(*) filter (where u.lf is null) as lead_null,  -- 그중 층이 빈 호
+         min(u.lf) as lead_min, max(u.lf) as lead_max
+  from g join u on u.pnu = g.pnu and u.lead = g.f
+  group by 1, 2, 3
+)
+select t.tx_id,
+       t.f                   as reported_floor,   -- 신고 원문에 적힌 층(되짚기·점검용)
+       m.lead_min::smallint  as floor_no          -- 바른 층
+from t join m on m.pnu = t.pnu and m.f = t.f and m.a = t.a
+where m.lead_null = 0 and m.lead_min = m.lead_max          -- 조건 2
+  and m.n_k >= 1                                            -- 조건 3
+  and m.lead_min >= 1 and t.f / 10 = m.lead_min;            -- 조건 4
+
+comment on materialized view mv_tx_floor_fix is
+  '결정 0050 실거래의 바른 층 — 거래 번호(tx_id) → 층(floor_no). 신고된 층 칸에 호 번호 앞 숫자가 든 집합 거래 가운데 '
+  '건축물대장과 맞대 분명한 것만 든다: 그 땅 최고층보다 높게 적혔고 · 앞 숫자가 같은 호가 전부 같은 지상 한 층이고 · '
+  '그 가운데 전유면적이 같은 호가 있고 · 적힌 수의 끝 숫자를 뗀 수가 그 층이다. 애매하면 들지 않는다(적힌 층 그대로 보인다). '
+  'reported_floor 는 신고 원문에 적힌 층(되짚기·점검용) — transaction 은 고치지 않는다. '
+  '⚠️ 실거래나 건축물대장을 새로 넣으면 `python scripts/post_load.py` 로 갱신할 것(mv_sigungu_tx_stats 보다 먼저 굽는다). '
+  '⛔ anon 에게 열지 않는다 — 화면은 list_parcel_transactions()·get_sigungu_tx_stats() 의 층으로만 본다.';
+
+-- `concurrently` 갱신의 전제 조건(거래 하나에 바른 층은 하나뿐이다).
+create unique index if not exists idx_mtff_tx on mv_tx_floor_fix (tx_id);
+
+analyze mv_tx_floor_fix;
+
+-- ⛔ 요약표는 공개키에게 열지 않는다(아래 「닫힌 요약표 전부」 묶음에도 같은 줄이 있다).
+revoke all on mv_tx_floor_fix from public, anon, authenticated;
+
 -- ── ① 이 필지의 실거래 이력 ─────────────────────────────────────────────────
 -- 202401 부터인 이유: 실거래 지번은 **2024-01 부터만 공개**된다(그 전은 100% 마스킹 —
 --   알려진한계). 구간을 명시해 "이 목록이 무엇의 전부인지"를 함수가 스스로 말하게 한다.
@@ -2212,7 +2286,8 @@ stable
 security definer
 set search_path = public
 as $$
-  select t.floor_no,
+  -- 층 = 바른 층(분명한 것만 · 위 ⓪)이 있으면 그것, 없으면 신고된 층 그대로(2026-12-31b · 결정 0050).
+  select coalesce(fx.floor_no, t.floor_no) as floor_no,
          t.contract_ym::text,
          t.contract_day,
          t.bld_area_m2,
@@ -2221,6 +2296,7 @@ as $$
          t.tx_type,
          t.is_share
   from transaction t
+  left join mv_tx_floor_fix fx on fx.tx_id = t.tx_id
   -- ⛔ `::char(19)` 캐스트를 지우지 말 것(2026-09-27c). pnu 칸이 char(19) 인데 text 와 견주면
   --    **칸 쪽**이 text 로 캐스트돼 idx_tx_pnu 를 못 탄다 — 라이브 실측으로 거래 0건 필지가
   --    idx_tx_pnu10_ym 으로 2024년 이후 거래 2.8만 행을 훑어 1,876쪽을 만졌다(찬 캐시면
@@ -2240,7 +2316,8 @@ comment on function list_parcel_transactions(text) is
   '최신순 100행 상한(한 필지 852건인 곳이 실재한다). 없는 pnu 는 빈 결과(에러가 아니다). '
   'security definer — transaction 이 anon 에게 닫혀 있어 소유자 권한으로 대신 읽는다. '
   '나가는 것은 층·계약시점·면적·금액·단가·거래유형·지분 여부뿐(상호명·개인정보 없음). '
-  '2026-10-08a: is_share = 지분 거래(건물 일부 몫) — 목록에서 지우지 않고 그대로 낸다(단가 계산에서만 뺀다)';
+  '2026-10-08a: is_share = 지분 거래(건물 일부 몫) — 목록에서 지우지 않고 그대로 낸다(단가 계산에서만 뺀다). '
+  '2026-12-31b: 층 칸에 호 번호 앞 숫자가 든 분명한 거래는 건축물대장과 맞댄 바른 층으로 낸다(mv_tx_floor_fix · 근거 = 결정 0050) — 나머지는 신고된 층 그대로';
 
 -- ── ①-1 용도 묶음 (2026-10-18a · 결정 0040) ─────────────────────────────────
 -- 참고 시세·구 층대 단가·동네 단가 흐름이 **같은 용도끼리** 세게 하는 자. 묶음은 넷 + 둘:
@@ -2314,6 +2391,8 @@ revoke all on function price_use_group_nm(text) from public, anon, authenticated
 --    빈 값으로 준다(알려진한계). 지하는 '층미상'에 흡수돼 있다. 칸을 남겨 두는 이유는
 --    자료가 돌아오는 날 화면이 저절로 따라오게 하기 위해서다.
 -- ⚠️ 옥탑(99)은 '3층이상'에 들어간다(결정 0012 의 층대 정의가 ">=3").
+-- ⓘ 층대는 **바른 층** 기준이다(2026-12-31b · 결정 0050) — 「10층」으로 적힌 1층 거래가 '3층이상' 값을 끌어올리지
+--    않게 위 ⓪ 의 mv_tx_floor_fix 를 먼저 본다. 목록(①)과 같은 표를 읽어 둘이 다른 층을 말하지 않는다.
 -- ⛔ 지분 거래는 뺀다(2026-10-08a) — 건물 일부 몫만 사고판 거래라 ㎡당 단가가 약 0.39배로 낮게
 --    나와 분포를 끌어내린다. n(표본 수)도 지분을 뺀 수다(단가의 근거 수이므로).
 -- ⛔ 상가(근생·판매) 거래만 센다(2026-10-18a · 결정 0040 D3) — 업무·숙박이 섞이면 구 안에서 비중이
@@ -2326,11 +2405,11 @@ with win as (
 select
   t.sigungu_code,
   case
-    when t.floor_no is null then '층미상'
-    when t.floor_no < 0    then '지하'
-    when t.floor_no = 1    then '1층'
-    when t.floor_no = 2    then '2층'
-    else                        '3층이상'
+    when coalesce(fx.floor_no, t.floor_no) is null then '층미상'
+    when coalesce(fx.floor_no, t.floor_no) < 0     then '지하'
+    when coalesce(fx.floor_no, t.floor_no) = 1     then '1층'
+    when coalesce(fx.floor_no, t.floor_no) = 2     then '2층'
+    else                                                '3층이상'
   end                                                              as floor_band,
   min(w.from_ym)                                                   as window_from,
   count(*)::int                                                    as n,
@@ -2339,6 +2418,7 @@ select
   percentile_cont(0.75) within group (order by t.unit_price)       as p75_unit_price
 from transaction t
 cross join win w
+left join mv_tx_floor_fix fx on fx.tx_id = t.tx_id
 where t.tx_type = '집합'
   and t.unit_price is not null
   and not t.is_share
@@ -2350,6 +2430,7 @@ comment on materialized view mv_sigungu_tx_stats is
   'Stage A(결정 0012) 구×층대 실거래 단가 분포 — 집합(구분소유) 거래만, 갱신 시점 기준 24개월. '
   '2026-10-08a: 지분 거래(is_share)는 뺀다 — 건물 일부 몫이라 ㎡당 단가가 낮게 나온다. '
   '2026-10-18a: 상가(근생·판매) 거래만 — 결정 0040 D3(price_use_group_nm(main_use) = shop · 업무·숙박·기타는 안 센다). '
+  '2026-12-31b: 층대는 바른 층(mv_tx_floor_fix · 결정 0050) 기준 — 층 칸에 호 번호 앞 숫자가 든 분명한 거래만 옮겨 센다. '
   'window_from 은 그 창의 시작 달을 굳혀 둔 것이다(화면이 "최근 24개월"만 적으면 갱신을 미룬 날 '
   '그 문구가 조용히 거짓말이 된다). n 은 단가를 낼 수 있었던 행 수 = 중앙값의 실제 근거 수다. '
   '⚠️ 자료를 새로 넣으면 `python scripts/post_load.py` 로 갱신할 것. '
@@ -3366,6 +3447,8 @@ revoke all on function list_industry_median_m(text, text) from public, anon, aut
 revoke all on mv_search_parcel from public, anon, authenticated;
 revoke all on mv_open_sigungu  from public, anon, authenticated;
 revoke all on mv_sigungu_tx_stats from public, anon, authenticated;
+-- 실거래의 바른 층(2026-12-31b · 결정 0050). 새 표 블록에도 같은 줄이 있다(이 묶음이 "닫힌 요약표 전부"의 목록).
+revoke all on mv_tx_floor_fix from public, anon, authenticated;
 -- 각주 집계를 미리 계산해 둔 표(2026-08-22d). 값은 집계 4개뿐이라 새어도 큰일은
 -- 아니지만, "새 요약표는 닫는다"에 예외를 만들면 다음번엔 위험한 표가 같은 논리로 열린다.
 -- 화면은 v_coverage_stats 뷰로만 읽는다.

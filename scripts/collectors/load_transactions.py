@@ -308,6 +308,7 @@ def build_transaction(item, emd_lookup, seq):
         "sigungu_code": sigungu,
         "emd_nm": emd_nm,
         "bld_nm": None,          # API가 건물명을 주지 않는다 (실측 확인)
+        # ⓘ 층은 신고 원문 그대로 넣는다(호 번호 앞 숫자가 든 거래도 고치지 않는다) — 바른 층은 mv_tx_floor_fix(결정 0050).
         "floor_no": normalize_floor(item.get("floor")),
         "bld_area_m2": to_float(item.get("buildingAr")),
         "land_area_m2": to_float(item.get("plottageAr")),

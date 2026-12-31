@@ -322,10 +322,10 @@ def test_replay_actually_sees_the_2026_08_11e_swap():
     views, _ = replay(RE_CREATE_VIEW, RE_DROP_VIEW)
     assert "v_coverage_stats" in views, "재생이 뷰(v_coverage_stats)를 못 봤습니다"
 
-    # 물질화뷰 정규식도 헛돌면 안 된다 — 지금까지 만든 4개가 전부 잡혀야 한다.
+    # 물질화뷰 정규식도 헛돌면 안 된다 — 아래 다섯이 전부 잡혀야 한다(2026-12-31b 의 mv_tx_floor_fix 포함).
     mvs, _ = replay(RE_CREATE_MATVIEW, RE_DROP_MATVIEW, RE_RENAME_MATVIEW)
     for name in ("mv_search_parcel", "mv_open_sigungu", "mv_sigungu_tx_stats",
-                 "mv_coverage_stats"):
+                 "mv_coverage_stats", "mv_tx_floor_fix"):
         assert name in mvs, "재생이 물질화뷰 {} 를 못 봤습니다".format(name)
 
 
