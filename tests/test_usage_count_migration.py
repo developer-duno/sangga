@@ -399,6 +399,11 @@ class TestCaps:
         db.at("2027-01-06 12:01:00+09")
         assert db.count("search") is True
 
+    def test_minute_cap_engaged(self, db):
+        assert [db.count("page_engaged", *PAGE) for _ in range(61)] == [True] * 60 + [False]
+        assert db.daily()[("2027-01-06", "_rate_limited", "detail", "engaged")] == 1
+        assert db.daily()[("2027-01-06", "page_engaged", "entry", PAGE[0])] == 60
+
     def test_auto_cap_does_not_starve_human(self, db):
         self.fill(db, "auto", 119, 119)
         assert [db.count("page_open", *PAGE) for _ in range(2)] == [True, False]
@@ -407,10 +412,12 @@ class TestCaps:
         assert ("2027-01-06", "_rate_limited", "detail", "human") not in db.daily()
 
     def test_each_bucket_counts_only_its_own(self, db):
-        for args in (("search",), ("page_open",) + PAGE, ("page_engaged",) + PAGE, ("print",), ("search",)):
-            assert db.count(*args) is True
-        assert sorted(db.run("select bucket, n, day_n from usage_count_gate")) == [
-            ("auto", 1, 1), ("engaged", 1, 1), ("human", 3, 3)]
+        """사건마다 어느 통에 드는지 전부 — 누른 것 하나라도 engaged 에 섞이면 그것을 쏟아 신호를 거짓으로 만들 수 있다."""
+        for event, args, bucket in ([("page_open", PAGE, "auto"), ("page_engaged", PAGE, "engaged")]
+                                    + [(e, d[:1], "human") for e, d in DETAILS.items()]):
+            db.run("delete from usage_count_gate")
+            assert db.count(event, *args) is True, event
+            assert db.run("select bucket, n, day_n from usage_count_gate") == [(bucket, 1, 1)], event
 
     def test_human_cap_does_not_starve_engaged(self, db):
         self.fill(db, "human", 60, 3000)
