@@ -241,6 +241,9 @@ export const ENTRY_SECTION_PLAN = {
   txFlow: { title: '동네 매매 단가 흐름 (실거래 · 상가 거래 기준)', role: '투자자', defaultOpen: false, sources: ['tx'] },
 } as const satisfies Record<string, SectionPlan>;
 
+/** 카드 하나를 가리키는 열쇠 — 층별 화면과 입구 화면의 카드 전부(방문 세는 장치가 어느 카드를 펼쳤는지 적는 이름). */
+export type CardKey = SectionKey | keyof typeof ENTRY_SECTION_PLAN;
+
 /** 첫 화면에 펼쳐지는 카드 수. 상한을 지키는지 세는 데 쓴다. */
 export function countDefaultOpen(
   plan: Readonly<Record<string, SectionPlan>> = SECTION_PLAN,

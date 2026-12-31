@@ -82,7 +82,7 @@ export function SalesSection({ pnu, prefetch, plan = SECTION_PLAN.sales, chip = 
   // ⛔ 서울 밖·상권 밖·좌표 없음에서도 카드는 선다 — 왜 숫자가 없는지가 곧 이 자리의 답이다.
   if (head) {
     return (
-      <SectionCard plan={plan} className="sales sales--none" summary={summary}>
+      <SectionCard cardKey="sales" plan={plan} className="sales sales--none" summary={summary}>
         <p className="sales__lead">{headBody(head.status, pnu)}</p>
         <p className="sales__src">{SALES_NOTES.source}</p>
       </SectionCard>
@@ -90,7 +90,7 @@ export function SalesSection({ pnu, prefetch, plan = SECTION_PLAN.sales, chip = 
   }
 
   return (
-    <SectionCard plan={plan} className="sales" summary={summary}>
+    <SectionCard cardKey="sales" plan={plan} className="sales" summary={summary}>
       <p className="sales__lead">
         <strong>{SALES_LEAD_STRONG}</strong>
         {SALES_LEAD_REST[0]}

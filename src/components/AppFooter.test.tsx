@@ -106,15 +106,28 @@ describe('AppFooter — 사업자 정보 한 줄 (👤 2026-12-25)', () => {
   });
 });
 
+describe('AppFooter — 방문 세기 안내 (👤 2026-12-31 「가」)', () => {
+  it('고르신 세 문장 그대로 한 번만 나오고, 의견함 바로 앞에 선다 · 누를 것은 없다', () => {
+    const { container } = render(<AppFooter />);
+    const lines = container.querySelectorAll('.foot__count');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].textContent).toBe(
+      "방문 횟수를 익명 숫자로만 셉니다. 누가, 어느 건물을 봤는지는 세지 않습니다. 다시 오셨는지 알려고 이 기기에 '처음 온 날' 표시 하나를 남깁니다.",
+    );
+    expect(lines[0].querySelector('a, button, details')).toBeNull();
+    expect(lines[0].nextElementSibling?.classList.contains('fb')).toBe(true);
+  });
+});
+
 describe('AppFooter — 주소·이메일 한 줄 (👤 2026-12-31)', () => {
-  it('승인받은 글자 그대로 한 번만 나오고, 의견함 바로 앞에 선다', () => {
+  it('승인받은 글자 그대로 한 번만 나오고, 방문 세기 안내 바로 앞에 선다', () => {
     const { container } = render(<AppFooter />);
     const lines = container.querySelectorAll('.foot__addr');
     expect(lines).toHaveLength(1);
     expect(lines[0].textContent).toBe(
       '대전광역시 유성구 계룡로38번길 92, 201호(구암동, 황제빌라) | 이메일 kyh11kyh@gmail.com',
     );
-    expect(lines[0].nextElementSibling?.classList.contains('fb')).toBe(true);
+    expect(lines[0].nextElementSibling?.classList.contains('foot__count')).toBe(true);
   });
 
   it('이메일만 링크다 — 글자도 주소도 그 메일', () => {

@@ -4421,23 +4421,27 @@ body {
   color: var(--accent);
 }
 
-/* 사업자 정보 두 줄(사업자 · 주소와 이메일) — 안내 글과 같은 옅은 글자색. 종이에서는 빠진다. */
+/* 사업자 정보 두 줄(사업자 · 주소와 이메일)과 방문 세기 안내 — 안내 글과 같은 옅은 글자색. 종이에서는 빠진다. */
 .foot__biz,
-.foot__addr {
+.foot__addr,
+.foot__count {
   margin: 12px 0 0;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.6;
 }
 
-/* 좁은 화면에서 등록번호가 하이픈에서 끊기지 않게 통째로 다음 줄로. */
-.foot__biz-no {
+/* 좁은 화면에서 등록번호가 하이픈에서 끊기지 않게 통째로 다음 줄로 · 아이폰은 여는 따옴표만 줄 끝에 남긴다. */
+.foot__biz-no,
+.foot__count-mark {
   white-space: nowrap;
 }
 
-/* 주소 줄은 사업자 줄에 바로 붙는다(한 덩어리). */
-.foot__addr {
+/* 주소 줄과 방문 세기 안내는 윗줄에 바로 붙는다(한 덩어리) · 좁은 화면에서 「황제빌/라」처럼 낱말 가운데서 안 끊기게. */
+.foot__addr,
+.foot__count {
   margin-top: 0;
+  word-break: keep-all;
 }
 
 /* 메일 링크는 색만으로 가리지 않게 밑줄을 늘 둔다. */
@@ -6480,6 +6484,7 @@ body {
   .family,
   .foot__biz,
   .foot__addr,
+  .foot__count,
   .card__caret,
   .floor__caret,
   /* ⛔ 접기 버튼만 뺀다 — 그 **안의 공고 줄들은 아래에서 되살린다**(내용이지 장치가 아니다). */

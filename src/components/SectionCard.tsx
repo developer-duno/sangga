@@ -1,7 +1,8 @@
 import { Children, useEffect, useId, useState, type ReactNode } from 'react';
 import { cardSourceLine, type CardSourceKey } from '../lib/dataFreshness';
 import { loadDataFreshness } from '../lib/loadDataFreshness';
-import type { SectionPlan } from '../lib/sectionCards';
+import type { CardKey, SectionPlan } from '../lib/sectionCards';
+import { countOnce } from '../lib/usageCount';
 import type { DataFreshnessRow } from '../types';
 
 /**
@@ -24,6 +25,8 @@ import type { DataFreshnessRow } from '../types';
  *    다섯 장이 한 덩어리가 되고, 카드를 하나 더 붙일 때마다 부모를 고쳐야 한다.
  */
 type Props = {
+  /** 이 카드의 열쇠 — 펼친 것을 셀 때 쓴다(제목이 달라지는 갈래 카드도 제 자리의 열쇠를 준다). */
+  cardKey: CardKey;
   /** `SECTION_PLAN` 의 한 칸. 제목·역할·기본 펼침이 전부 거기서 온다(정본 한 곳). */
   plan: SectionPlan;
   /** 겉 `<section>` 에 함께 붙일 class. 기존 스타일·시험이 이 이름으로 카드를 찾는다. */
@@ -60,6 +63,7 @@ type Props = {
 };
 
 export function SectionCard({
+  cardKey,
   plan,
   className,
   summary,
@@ -114,7 +118,10 @@ export function SectionCard({
             // 본문은 접혀 있어도 자리에 있으므로(아래 주석) 늘 그것을 가리킨다 — WAI-ARIA
             // 아코디언 표준형이다. 버튼 자체가 `hasBody` 일 때만 생기니 가리킬 곳은 항상 있다.
             aria-controls={bodyId}
-            onClick={() => setOpen((v) => !v)}
+            onClick={() => {
+              if (!open) countOnce('card_open', cardKey);
+              setOpen((v) => !v);
+            }}
           >
             <span className="card__title">{plan.title}</span>
             <span className="card__role">{plan.role}</span>

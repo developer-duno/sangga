@@ -24,7 +24,7 @@ export function EmptySection({ kind, pnu, plan = SECTION_PLAN[kind] }: Props) {
   //    서울 밖 건물의 빈 카드에 서울시 자료 날짜가 새지 않게 여기서 뺀다.
   const emptyPlan: SectionPlan = { ...plan, sources: undefined };
   return (
-    <SectionCard plan={emptyPlan} className={`card--empty card--${kind}`} summary={summary}>
+    <SectionCard cardKey={kind} plan={emptyPlan} className={`card--empty card--${kind}`} summary={summary}>
       <p className="empty__body">{body}</p>
     </SectionCard>
   );

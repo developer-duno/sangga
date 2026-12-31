@@ -875,6 +875,7 @@ export function FloorStack({
     district: <DistrictCard info={districts} plan={plans.district} />,
     floors: (
       <SectionCard
+        cardKey="floors"
         plan={plans.floors}
         className="card--floors"
         summary={`층 ${floors.length}개 · 점포 ${totalStores.toLocaleString('ko-KR')}곳`}
@@ -1424,6 +1425,7 @@ function DistrictCard({
 
   return (
     <SectionCard
+      cardKey="district"
       plan={plan}
       className="card--district"
       summary={<DistrictAnswer info={info} />}
@@ -1570,7 +1572,7 @@ function TransactionSection({
     .join(' · ');
 
   return (
-    <SectionCard plan={plan} className="tx" summary={summary}>
+    <SectionCard cardKey="tx" plan={plan} className="tx" summary={summary}>
       {hasHistory && <ParcelTxList key={bldId} txs={txs!} />}
       {hasStats && <SigunguTxBands stats={stats!} />}
     </SectionCard>

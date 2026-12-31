@@ -20,6 +20,7 @@ import {
   type StoreState,
 } from '../lib/storeSearch';
 import { shortAddr, type AddrArea } from '../lib/shortAddr';
+import { countOnce } from '../lib/usageCount';
 import type { BuildingHit, StoreHit } from '../types';
 
 /**
@@ -275,6 +276,7 @@ export function BuildingSearch({
     */
     setMoreLoading(false);
     onSearchStart(); // 새 검색 = 이전 선택 해제(아래 스택뷰가 옛 건물을 계속 그리지 않게)
+    countOnce('search');
     try {
       /*
         검색어는 파라미터로 넘어간다 — % _ \ 를 서버가 리터럴로 이스케이프하므로
