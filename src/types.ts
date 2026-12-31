@@ -247,8 +247,8 @@ export type SigunguTxYearly = {
    */
   median_area_m2?: number | null;
   /**
-   * 층이 빈 거래 수. `TX_BASEMENT_MISSING_SINCE` 부터는 지하층이 자료에 아예 없어
-   * 이 칸에 흡수돼 있다 — 그래서 이 비율은 "조사가 덜 됐다"가 아니라 "지하가 섞여 있다"에
+   * 층이 빈 거래 수. `TX_BASEMENT_MISSING_SINCE` 부터는 지하층 거래가 층이 빈 채로 들어와
+   * 이 칸에 섞여 있다 — 그래서 이 비율은 "조사가 덜 됐다"가 아니라 "지하가 섞여 있다"에
    * 가깝다(화면이 그 사실을 각주로 적는다).
    */
   floor_missing: number;

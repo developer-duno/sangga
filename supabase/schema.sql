@@ -2235,9 +2235,13 @@ create table if not exists nts_base_price (
 --   8) 국세청 기준시가에서도 그 면적이 **같은 층에만** 있다. 줄이 없거나 다르면 탈락 — ⛔ 이 조건을 빼면 대장이 틀린 곳에서
 --      멀쩡한 거래가 바뀐다(대장은 지하 6층, 기준시가와 신고는 6층인 건물이 실재한다).
 --   9) 지상끼리 한 층 차이는 안 바꾼다(202호를 2층으로 신고하고 대장이 1층이라 하는 꼴 — 부르는 층이 다를 뿐일 수 있다).
---  10) 적힌 층이 그 호 이름의 끝 번호에서 온 것이 보인다(2151 → 21 · 123A → 12 · B108 → 1).
+--  10) 적힌 층이 그 호 이름의 끝 번호에서 온 것이 보인다(2151 → 21 · 123A → 12 · 108 → 1).
+--      ⛔ 이런 이름은 읽지 않는다 — 지하 글자가 붙은 호(「B108」·「비101」·「지하101」 · 층을 말하는 이름이라 「1층」으로 잘못
+--      적힌 것인지 1층의 다른 호가 장부에서 빠진 것인지 못 가른다) · 가운데가 띄어진 이름(「101 203호」는 붙이면 12 가 된다) ·
+--      숫자 둘 + 글자(「12B호」). **지하의 호는 이름이 숫자(+호)뿐일 때만 읽는다**(「108호」 는 읽고 「티-엘125」·「BF108」·「S103」 은
+--      안 읽는다 — 지하를 말하는 앞 글자가 여럿이라 하나씩 막지 않는다). 그 이름만 근거인 거래는 적힌 층 그대로다.
 --  11) 그 층이 층별개요에 있는 층이다.
---   ⓘ 지하로 바뀌는 것도 든다(「1층」 으로 적힌 지하 B108호) — 갈래 1 과 다르다.
+--   ⓘ 지하로 바뀌는 것도 든다(「1층」 으로 적힌 지하 108호) — 갈래 1 과 다르다.
 -- 【갈래 3 · manual = 손 목록】(2026-12-31c) 규칙으로는 못 가르지만 문서로 하나씩 확인한 거래. 신고 층·면적이 확인한 때와 같고
 --   대장에 그 면적 호가 그 층에 지금도 있을 때만 든다(자료가 바뀌면 저절로 빠지고 post_load.py 가 [주의]로 알린다).
 --   ⛔ 줄을 더하거나 빼면 post_load.py 의 TX_FLOOR_FIX_HAND_IDS 도 같이 고친다(시험이 대조한다). 글 안에 쌍반점(;)을 쓰지 않는다.
@@ -2306,32 +2310,47 @@ at as materialized (                           -- 갈래 2 · 면적(조건 6) �
     and t.floor_no is not null and t.floor_no <> 99
     and t.bld_area_m2 is not null
 ),
-ak as materialized (select distinct pnu, a from at),
-uk as materialized (                           -- 조건 7 · 그 면적 호가 대장에서 한 층(l)에만
-  select k.pnu, k.a, min(u.floor_no) as l
-  from ak k join unit u on u.pnu = k.pnu and abs(u.excl_area_m2 - k.a) <= 0.01
-  group by k.pnu, k.a
-  having count(*) = count(u.floor_no)          -- 층이 빈 호가 섞이면 탈락
-    and min(u.floor_no) = max(u.floor_no) and min(u.floor_no) <> 99
+ak as materialized (                           -- (땅, 면적)마다 맞댈 면적 셋 — 세 표의 면적 칸이 모두 소수 둘째 자리라 「±0.01 안」이 곧 이 셋이다
+  select k.pnu, k.a, k.a + d.x as ea
+  from (select distinct pnu, a from at) k cross join (values (-0.01), (0), (0.01)) d(x)
 ),
-nk as materialized (                           -- 조건 8 · 국세청 기준시가도 그 면적이 같은 층에만
-  select k.pnu, k.a, k.l
-  from uk k join nts_base_price n on n.pnu = k.pnu and abs(n.area_m2 - k.a) <= 0.01
-  group by k.pnu, k.a, k.l
-  having count(*) = count(n.floor_no)
-    and min(n.floor_no) = k.l and max(n.floor_no) = k.l
+-- ⛔ 아래 둘은 큰 표를 처음부터 끝까지 **한 번만** 읽게 쓴 것이다 — 뜻은 그냥 (땅, 면적) 이음과 같다. pnu::text 를 떼면 땅마다 색인으로
+--    들락거려 5분을 넘기고(운영 실측), 「(… in …) is true」 줄을 빼거나 풀면 볼 땅이 아닌 줄까지 전부 정렬한다.
+uh as materialized (                           -- 그 면적의 호(대장)
+  select k.pnu, k.a, u.floor_no, u.ho
+  from ak k join unit u on u.pnu::text = k.pnu::text and u.excl_area_m2 = k.ea
+  where (u.pnu in (select pnu from at)) is true
+),
+nk as materialized (                           -- 조건 8 · 국세청 기준시가에서 그 면적의 층(쌓인 모든 해) — ok = 전부 한 층
+  select k.pnu, k.a, min(n.floor_no) as l,
+         count(*) = count(n.floor_no) and min(n.floor_no) = max(n.floor_no) as ok
+  from ak k join nts_base_price n on n.pnu::text = k.pnu::text and n.area_m2 = k.ea
+  where (n.pnu in (select pnu from at)) is true
+  group by k.pnu, k.a
+),
+uk as materialized (                           -- 조건 7 · 대장에서 그 면적의 층 — ok = 전부 한 층(층이 빈 호가 섞이면 탈락)
+  select pnu, a, min(floor_no) as l,
+         count(*) = count(floor_no) and min(floor_no) = max(floor_no) and min(floor_no) <> 99 as ok
+  from uh
+  group by pnu, a
+),
+hn as materialized (                           -- 조건 10 · 그 면적의 호 이름에서 읽은 번호(끝 두 글자를 뗀 수 · 끝이 글자면 숫자 셋 이상일 때만)
+  select distinct pnu, a, (regexp_match(regexp_replace(ho, '\s+|호\s*$', '', 'g'),
+                                        '[0-9]{1,3}(?=[0-9]{2}$)|[0-9]{2,3}(?=[0-9][A-Za-z]$)'))[1]::int as f
+  from uh
+  where ho !~ '지하|지층|[Bb비지]-?[0-9]|\S\s+[^호\s]'                 -- 지하 글자 호 · 가운데가 띄어진 이름은 읽지 않는다
+    and (floor_no >= 1 or ho ~ '^\s*[0-9]+\s*호?\s*$')             -- 지하의 호는 이름이 숫자(+호)뿐일 때만 — 지하를 말하는 앞 글자가 「B」·「비」 말고도 「엘」·「BF」·「S」 등 여럿이라 하나씩 막지 않는다
 ),
 area_fix as materialized (
-  select t.tx_id, t.f, k.l
-  from at t join nk k on k.pnu = t.pnu and k.a = t.a
-  where t.f <> k.l
-    and not (t.f >= 1 and k.l >= 1 and abs(t.f - k.l) = 1)          -- 조건 9 · 지상 한 층 차이는 안 바꾼다
+  select t.tx_id, t.f, u.l
+  from at t join uk u on u.pnu = t.pnu and u.a = t.a and u.ok
+            join nk n on n.pnu = t.pnu and n.a = t.a and n.ok and n.l = u.l
+  where t.f <> u.l
+    and not (t.f >= 1 and u.l >= 1 and abs(t.f - u.l) = 1)          -- 조건 9 · 지상 한 층 차이는 안 바꾼다
     and exists (                               -- 조건 10 · 적힌 층이 그 호 이름의 번호에서 온 것임이 보인다
-      select 1 from unit u
-      where u.pnu = t.pnu and abs(u.excl_area_m2 - t.a) <= 0.01
-        and (regexp_match(regexp_replace(u.ho, '\s+|호\s*$', '', 'g'), '([0-9]{1,3})[0-9][0-9A-Za-z]$'))[1]::int = t.f)
+      select 1 from hn h where h.pnu = t.pnu and h.a = t.a and h.f = t.f)
     and exists (                               -- 조건 11 · 층별개요에 있는 층
-      select 1 from building_floor x where x.pnu = t.pnu and x.floor_no = k.l)
+      select 1 from building_floor x where x.pnu = t.pnu and x.floor_no = u.l)
 ),
 hand (tx_id, reported_floor, area, floor_no, src, checked_on) as (values      -- 갈래 3 · 사람이 문서로 확인한 거래
     -- 월곡두산위브아파트
@@ -2351,9 +2370,11 @@ hand (tx_id, reported_floor, area, floor_no, src, checked_on) as (values      --
     ('89b56f8fbab0bf68a4a5-1', 3, 74.55, 2, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
     -- 장미아파트 비상가 1동 지층
     ('217245ee8b4509ba7a70-0', 22, 11.11, -1, '대장 원본 202611 + 국세청 기준시가', date '2026-12-31'),
-    -- 마포월드컵제이스카이
-    ('34e4b06a78205546cb05-0', 1, 47.97, -1, '법원 경매 2025타경51252 물건 표시(제지1층 제103호·제105호)', date '2026-12-31'),
-    ('943dce89a121eaff17af-0', 1, 69.12, -1, '법원 경매 2025타경51252 물건 표시(제지1층 제103호·제105호)', date '2026-12-31')
+    -- 마포월드컵제이스카이(망원동 523) — 서울서부지방법원 2025타경51252 경매 물건 글의 문장 그대로:
+    -- 「지하1층 지상15층 건 중 제지1층 제103호, 제104호, 제105호로서」 https://m.richgo.ai/auctionMobile/C91HUONM
+    -- 47.97㎡ = 105호 · 69.12㎡ = 103호(건축물대장에 그 면적은 그 호 하나뿐) · 층별개요의 1층은 주차장뿐
+    ('34e4b06a78205546cb05-0', 1, 47.97, -1, '대장 105호 + 서울서부지방법원 2025타경51252 물건 글(제지1층 제105호)', date '2026-12-31'),
+    ('943dce89a121eaff17af-0', 1, 69.12, -1, '대장 103호 + 서울서부지방법원 2025타경51252 물건 글(제지1층 제103호)', date '2026-12-31')
 ),
 hand_fix as materialized (                     -- 확인한 때와 자료가 달라졌으면 저절로 빠진다
   select h.tx_id, t.floor_no as f, h.floor_no as l
