@@ -2414,30 +2414,69 @@ def report_tx_main_use_unknown():
 
 
 # ── 실거래의 바른 층 건수 (2026-12-31b · 결정 0050) ──────────────────────────
-# mv_tx_floor_fix 는 "거래 번호 → 바른 층" 이다. 에러 없이 틀어지는 꼴이 둘이라 건수를 늘 찍는다:
+# mv_tx_floor_fix 는 "거래 번호 → 바른 층" 이다. 에러 없이 틀어지는 꼴이 셋이라 건수를 늘 찍는다:
 #   · 0건 — 대장(층별개요·표제부·호)이 비었거나 조건이 아무것도 못 잡는다 = 화면이 다시 「50층」을 말한다.
 #   · 표에는 있는데 transaction 에 없는 거래 번호 — 실거래가 바뀐 뒤 이 표를 안 구웠다(낡음).
-# 갱신 흐름(report_tx_floor_fix)은 [주의]까지만 — 방금 구웠으니 낡은 번호는 늘 0 이어야 한다. 낡음은 --check
-# (report_tx_floor_fix_freshness)가 형제 "낡았나" 점검과 같은 규약([낡음] → exit 1)으로 잡는다.
-# ⓘ 한계 둘: ① 건수가 준 것은 못 본다(지난번 건수를 적어 두지 않는다 — 사람이 줄을 보고 안다) ② 새로 들어온 거래를
-#    아직 안 구운 것은 못 본다(그것까지 보려면 40초짜리 셈을 다시 해야 한다 · 결정 0050). 적재 뒤 post_load 는 그대로 필수다.
+#   · 짝이 빠진 거래 — 이미 바른 층이 있는 거래와 땅·적힌 층·면적이 같은데 표에 없다. 판정은 (땅·층·면적) 묶음마다
+#     하나라, 구운 뒤라면 늘 0 이어야 한다 = 새로 넣은 거래를 안 구웠다는 싼 신호다.
+# 갱신 흐름(report_tx_floor_fix)은 [주의]까지만. 낡은 번호는 --check(report_tx_floor_fix_freshness)가 형제
+# "낡았나" 점검과 같은 규약([낡음] → exit 1)으로 잡고, 짝이 빠진 거래는 --check 에서도 [주의]까지만이다.
+# ⓘ 한계: 짝이 하나도 없는 **처음 보는** 새 거래와 **바뀐 대장**은 못 본다(그것까지 보려면 40초짜리 셈을 다시 해야 한다 · 결정 0050).
+#    적재 뒤 post_load 는 그대로 필수다.
 TX_FLOOR_FIX_SQL = (
     "select count(*)::text || '|' || count(distinct t.pnu)::text || '|' || "
-    "count(*) filter (where t.tx_id is null)::text "
+    "count(*) filter (where t.tx_id is null)::text || '|' || "
+    "(select count(*) from (select distinct a.pnu, a.tx_type, f.reported_floor, a.bld_area_m2 "
+    "from mv_tx_floor_fix f join transaction a on a.tx_id = f.tx_id) k "
+    "join transaction b on b.pnu = k.pnu and b.tx_type = k.tx_type and b.floor_no = k.reported_floor "
+    "and b.bld_area_m2 = k.bld_area_m2 "
+    "where not exists (select 1 from mv_tx_floor_fix x where x.tx_id = b.tx_id))::text "
     "from mv_tx_floor_fix fx left join transaction t on t.tx_id = fx.tx_id;"
 )
+# 굽기 앞뒤 대조 — 표에 든 거래 번호 전부(해시 22~23글자 · 466건이면 약 11KB).
+TX_FLOOR_FIX_IDS_SQL = "select coalesce(string_agg(tx_id, ','), '') from mv_tx_floor_fix;"
 
 
 def judge_tx_floor_fix(raw):
-    """psql 답('건수|땅 수|낡은 번호 수') → (n, 땅 수, 낡은 수). 꼴이 다르면 예외(조용히 0 으로 읽지 않는다)."""
-    n, pnus, orphans = [int(x) for x in str(raw).strip().split("|")]
-    return n, pnus, orphans
+    """psql 답('건수|땅 수|낡은 번호 수|짝이 빠진 거래 수') → 수 넷. 꼴이 다르면 예외(조용히 0 으로 읽지 않는다)."""
+    n, pnus, orphans, missed = [int(x) for x in str(raw).strip().split("|")]
+    return n, pnus, orphans, missed
 
 
-def report_tx_floor_fix():
-    """바른 층 건수 한 줄 + 0건·낡은 거래 번호면 [주의]. 조회가 실패해도 갱신 흐름을 죽이지 않는다."""
+def read_tx_floor_fix_ids():
+    """표에 든 거래 번호 집합. 못 읽으면 None(갱신 흐름을 죽이지 않는다 — 뒤 줄이 못 셌다고 말한다)."""
     try:
-        n, pnus, orphans = judge_tx_floor_fix(query_one(TX_FLOOR_FIX_SQL))
+        return {x for x in query_one(TX_FLOOR_FIX_IDS_SQL).split(",") if x}
+    except Exception as exc:
+        print("[주의] 바른 층 표의 거래 번호를 읽지 못했습니다: {}".format(_psql_failure_reason(exc)))
+        return None
+
+
+def count_tx_floor_fix_lost(before):
+    """굽기 전에는 바른 층이 있었는데 지금 표에 없는 거래 수 — 실거래 표에 아직 있는 것만. 못 세면 None."""
+    after = None if before is None else read_tx_floor_fix_ids()
+    if after is None:
+        return None
+    gone = sorted(before - after)
+    lost = 0
+    for i in range(0, len(gone), 1000):      # psql -c 인자가 윈도우 명령줄 상한(32KB)을 안 넘게 나눈다
+        ids = ", ".join("'{}'".format(x.replace("'", "''")) for x in gone[i:i + 1000])
+        lost += int(query_one("select count(*) from transaction where tx_id in ({});".format(ids)))
+    return lost
+
+
+def warn_tx_floor_fix_missed(missed):
+    """짝이 빠진 거래가 있으면 [주의] 한 줄(두 흐름이 같은 글을 쓴다)."""
+    if missed:
+        print("[주의] 바른 층이 있는 거래와 땅·적힌 층·면적이 같은데 표에 없는 거래 {:,}건 — 실거래를 넣은 뒤 "
+              "다시 굽지 않았습니다. python scripts/post_load.py 를 돌리세요.".format(missed))
+
+
+def report_tx_floor_fix(before):
+    """바른 층 건수 한 줄 + 굽기 전(before = 거래 번호 집합)에 견줘 잃은 거래 + [주의]들. 조회가 실패해도 안 죽는다."""
+    try:
+        n, pnus, orphans, missed = judge_tx_floor_fix(query_one(TX_FLOOR_FIX_SQL))
+        lost = count_tx_floor_fix_lost(before)
     except Exception as exc:
         print("[주의] 실거래의 바른 층 점검을 하지 못했습니다: {}".format(_psql_failure_reason(exc)))
         return None
@@ -2445,17 +2484,23 @@ def report_tx_floor_fix():
         print("[주의] 실거래의 바른 층 0건 — 층 칸에 호 번호가 든 거래가 하나도 안 잡혔습니다"
               "(2026-12-31 설계 때 466건). 건축물대장(building_floor·building·unit)이 들어 있는지 보세요.")
     else:
-        print("[정보] 실거래의 바른 층 {:,}건(땅 {:,}곳) — 지난번보다 크게 줄었으면 건축물대장이 바뀐 것입니다(결정 0050)."
-              .format(n, pnus))
+        print("[정보] 실거래의 바른 층 {:,}건(땅 {:,}곳).".format(n, pnus))
+    if lost is None:
+        print("[주의] 바른 층을 잃은 거래를 세지 못했습니다(굽기 앞이나 뒤의 목록을 못 읽음).")
+    else:
+        print("{} 이번에 구우며 바른 층을 잃은 거래 {:,}건{}".format(
+            "[주의]" if lost else "[정보]", lost,
+            " — 신고된 층이 다시 보입니다. 건축물대장이 바뀐 까닭을 보세요(결정 0050)." if lost else "."))
     if orphans:
         print("[주의] 바른 층 표에 있는데 실거래 표에 없는 거래 번호 {:,}개 — 실거래가 바뀐 뒤 "
               "다시 굽지 않았습니다. python scripts/post_load.py 를 다시 돌리세요.".format(orphans))
-    return n, pnus, orphans
+    warn_tx_floor_fix_missed(missed)
+    return n, pnus, orphans, missed, lost
 
 
 def report_tx_floor_fix_freshness():
     """--check 용(읽기만) — 바른 층 표에 실거래에 없는 거래 번호가 남았는가. (건수, 낡은 번호 수, 낡음여부)."""
-    n, _, orphans = judge_tx_floor_fix(query_one(TX_FLOOR_FIX_SQL))
+    n, _, orphans, missed = judge_tx_floor_fix(query_one(TX_FLOOR_FIX_SQL))
     stale = orphans > 0
     if stale:
         print("[낡음] 바른 층 표 {:,}건 중 {:,}건이 실거래 표에 없는 거래 번호입니다 — 실거래가 바뀐 뒤 다시 굽지 않았습니다."
@@ -2464,8 +2509,9 @@ def report_tx_floor_fix_freshness():
         print("       python scripts/post_load.py 를 실행하면 다시 잡힙니다.")
     elif n == 0:
         print("[주의] 실거래의 바른 층 0건 — 건축물대장이 들어 있는지 보세요(결정 0050).")
-    else:
-        print("[신선] 실거래의 바른 층 {:,}건 — 실거래 표에 없는 거래 번호 0.".format(n))
+    elif not missed:
+        print("[신선] 실거래의 바른 층 {:,}건 — 없어진 번호 0(처음 보는 새 거래와 바뀐 대장은 굽기 전엔 못 봅니다).".format(n))
+    warn_tx_floor_fix_missed(missed)
     return n, orphans, stale
 
 
@@ -2552,6 +2598,7 @@ def main(argv=None):
         return rc
 
     # ② 분기와 무관한 요약표 다섯 — 지금처럼 문장마다 자동커밋(적힌 차례대로 · 바른 층이 구 단가보다 먼저).
+    fix_before = read_tx_floor_fix_ids()      # 굽기 전 바른 층 — 아래 report_tx_floor_fix 가 잃은 거래를 센다
     print("검색 요약표를 갱신합니다 (분기와 무관한 {}개)…".format(len(NON_QUARTER_MVS)))
     rc = dbx.run_sql("set statement_timeout = '600s';\n" + build_refresh_sql(NON_QUARTER_MVS), quiet=True)
     if rc != 0:
@@ -2559,7 +2606,7 @@ def main(argv=None):
         return rc
 
     # 실거래의 바른 층 건수(2026-12-31b · 결정 0050) — [주의]까지만, 종료 코드에 안 넣는다.
-    report_tx_floor_fix()
+    report_tx_floor_fix(fix_before)
 
     # 했다고 믿지 않고 다시 잰다.
     _, _, stale = report_freshness()

@@ -205,46 +205,104 @@ def test_건수_SQL_은_ASCII_다():
     assert post_load.TX_FLOOR_FIX_SQL.isascii()
 
 
-@pytest.mark.parametrize("raw,want", [("466|32|0", (466, 32, 0)), (" 0|0|0\n", (0, 0, 0)), ("5|2|1", (5, 2, 1))])
+@pytest.mark.parametrize("raw,want", [
+    ("466|32|0|0", (466, 32, 0, 0)), (" 0|0|0|0\n", (0, 0, 0, 0)), ("5|2|1|3", (5, 2, 1, 3))])
 def test_건수_판정(raw, want):
     assert post_load.judge_tx_floor_fix(raw) == want
 
 
-@pytest.mark.parametrize("raw", ["", "466", "466|32", "a|b|c", "ERROR: x"])
+@pytest.mark.parametrize("raw", ["", "466", "466|32|0", "a|b|c|d", "ERROR: x"])
 def test_건수_꼴이_다르면_0_으로_읽지_않는다(raw):
     with pytest.raises(ValueError):
         post_load.judge_tx_floor_fix(raw)
 
 
-def test_건수_줄_정상_0건_낡음_못_읽음(monkeypatch, capsys):
-    monkeypatch.setattr(post_load, "query_one", lambda sql: "466|32|0")
-    assert post_load.report_tx_floor_fix() == (466, 32, 0)
-    out = capsys.readouterr().out
-    assert "바른 층 466건(땅 32곳)" in out and "[주의]" not in out
+def fake_db(monkeypatch, counts, ids="a,b", still="0"):
+    """query_one 흉내 — 건수 줄 · 거래 번호 목록 · 잃은 거래 세기(psql -tA 가 내는 글자 그대로)."""
+    asked = []
 
-    monkeypatch.setattr(post_load, "query_one", lambda sql: "0|0|0")
-    post_load.report_tx_floor_fix()
+    def query(sql):
+        asked.append(sql)
+        if sql == post_load.TX_FLOOR_FIX_SQL:
+            return counts
+        return ids if sql == post_load.TX_FLOOR_FIX_IDS_SQL else still
+    monkeypatch.setattr(post_load, "query_one", query)
+    return asked
+
+
+def test_건수_줄_정상_0건_낡음_짝_빠짐_못_읽음(monkeypatch, capsys):
+    fake_db(monkeypatch, "466|32|0|0")
+    assert post_load.report_tx_floor_fix({"a", "b"}) == (466, 32, 0, 0, 0)
+    out = capsys.readouterr().out
+    assert "바른 층 466건(땅 32곳)" in out and "바른 층을 잃은 거래 0건" in out and "[주의]" not in out
+
+    fake_db(monkeypatch, "0|0|0|0", ids="")
+    post_load.report_tx_floor_fix(set())
     out = capsys.readouterr().out
     assert out.startswith("[주의]") and "0건" in out
 
-    monkeypatch.setattr(post_load, "query_one", lambda sql: "466|32|2")
-    post_load.report_tx_floor_fix()
+    fake_db(monkeypatch, "466|32|2|0")
+    post_load.report_tx_floor_fix({"a", "b"})
     out = capsys.readouterr().out
     assert "바른 층 466건(땅 32곳)" in out and "[주의] 바른 층 표에 있는데 실거래 표에 없는 거래 번호 2개" in out
+
+    fake_db(monkeypatch, "466|32|0|5")
+    post_load.report_tx_floor_fix({"a", "b"})
+    assert "[주의] 바른 층이 있는 거래와 땅·적힌 층·면적이 같은데 표에 없는 거래 5건" in capsys.readouterr().out
 
     def boom(sql):
         raise RuntimeError("no such relation")
     monkeypatch.setattr(post_load, "query_one", boom)
-    assert post_load.report_tx_floor_fix() is None
+    assert post_load.report_tx_floor_fix({"a"}) is None
     assert "[주의]" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("raw,stale,mark", [
-    ("466|32|0", False, "[신선]"), ("466|32|1", True, "[낡음]"), ("0|0|0", False, "[주의]")])
-def test_check_판정(monkeypatch, capsys, raw, stale, mark):
-    monkeypatch.setattr(post_load, "query_one", lambda sql: raw)
+def test_굽기_앞뒤로_바른_층을_잃은_거래를_센다(monkeypatch, capsys):
+    asked = fake_db(monkeypatch, "2|1|0|0", ids="a,b", still="1")
+    assert post_load.read_tx_floor_fix_ids() == {"a", "b"}
+    asked.clear()
+    # c·d 가 표에서 사라졌고 그 가운데 실거래에 아직 있는 것은 1건(나머지는 거래 자체가 없어졌다 = 잃은 것이 아니다).
+    assert post_load.report_tx_floor_fix({"a", "b", "c", "d"})[4] == 1
+    assert "[주의] 이번에 구우며 바른 층을 잃은 거래 1건" in capsys.readouterr().out
+    assert asked[-1] == "select count(*) from transaction where tx_id in ('c', 'd');"
+
+
+def test_굽기_앞_목록을_못_읽었으면_0건이라고_하지_않는다(monkeypatch, capsys):
+    fake_db(monkeypatch, "466|32|0|0")
+    assert post_load.report_tx_floor_fix(None)[4] is None
+    out = capsys.readouterr().out
+    assert "세지 못했습니다" in out and "잃은 거래 0건" not in out
+
+    def boom(sql):
+        raise RuntimeError("no such relation")
+    monkeypatch.setattr(post_load, "query_one", boom)
+    assert post_load.read_tx_floor_fix_ids() is None
+
+
+def test_잃은_거래가_많으면_나눠_묻는다(monkeypatch):
+    """윈도우 명령줄은 32KB 가 상한이다 — 거래 번호 2,500개를 한 문장에 넣으면 psql 이 뜨지 못한다."""
+    asked = fake_db(monkeypatch, "0|0|0|0", ids="", still="7")
+    before = {"{:023d}".format(i) for i in range(2500)}
+    assert post_load.count_tx_floor_fix_lost(before) == 21
+    counts = [q for q in asked if q != post_load.TX_FLOOR_FIX_IDS_SQL]
+    assert len(counts) == 3 and max(map(len, counts)) < 30000
+
+
+@pytest.mark.parametrize("raw,stale,marks", [
+    ("466|32|0|0", False, ["[신선]"]), ("466|32|1|0", True, ["[낡음]"]), ("0|0|0|0", False, ["[주의]"]),
+    ("466|32|0|3", False, ["[주의]"]), ("466|32|1|3", True, ["[낡음]", "[주의]"])])
+def test_check_판정(monkeypatch, capsys, raw, stale, marks):
+    fake_db(monkeypatch, raw)
     assert post_load.report_tx_floor_fix_freshness()[2] is stale
-    assert capsys.readouterr().out.startswith(mark)
+    out = capsys.readouterr().out
+    assert re.findall(r"(?m)^\[..\]", out) == marks
+
+
+def test_check_의_신선_줄은_못_보는_것을_함께_말한다(monkeypatch, capsys):
+    fake_db(monkeypatch, "466|32|0|0")
+    post_load.report_tx_floor_fix_freshness()
+    out = capsys.readouterr().out
+    assert "없어진 번호 0" in out and "처음 보는 새 거래와 바뀐 대장은 굽기 전엔 못 봅니다" in out
 
 
 def test_check_못_읽으면_신선하다고_하지_않는다(monkeypatch):
@@ -289,6 +347,26 @@ CHANGED = [
     # 지분 거래 · 업무 거래 — 목록의 층은 바뀌고 구 단가에는 원래처럼 안 든다.
     Sample("share", 10, "11.00", 1, bf=[1], units=[("1001호", 1, "11.00")], share=True),
     Sample("office", 10, "11.50", 1, bf=[1], units=[("1001호", 1, "11.50")], main_use="업무"),
+    # 옥탑 99 는 최고층이 아니다 — 층별개요에 옥탑 줄이 있거나 옥탑 호가 있어도 5층 건물의 「50층」은 최고층 위다.
+    Sample("rooftop_floor_row", 50, "13.00", 5, bf=[1, 2, 3, 4, 5, 99], units=[("5001호", 5, "13.00")]),
+    Sample("rooftop_unit", 50, "13.50", 5, bf=UP5, units=[("5001호", 5, "13.50"), ("옥탑", 99, "9.00")]),
+    # 80층대(8층 건물의 8001호) — 이 땅에는 같은 꼴 거래가 하나 더 있다(SIDES 의 side_twin).
+    Sample("eighty", 80, "16.00", 8, bf=range(1, 9), units=[("8001호", 8, "16.00")]),
+    # 꼬리 붙은 호가 있어도 **같은 층**이면 그대로 분명하다(운영 자료의 「2274-1호」 꼴 — 466건 중 6건이 이런 땅이다).
+    Sample("tail_same_floor", 22, "17.00", 2, bf=[1, 2], units=[("2201호", 2, "17.00"), ("2274-1호", 2, "9.00")]),
+    # 번호가 10 인 지하 호 — 끝 숫자 둘을 떼면 남는 것이 없어 「앞 숫자 10」 이 아니다.
+    Sample("short_number", 10, "18.00", 1, bf=[1], units=[("1001호", 1, "18.00"), ("지하10호", -1, "18.00")]),
+    # 다섯 자리 호(앞 숫자 110·100)와 「110-01호」 는 앞 숫자가 10 이 아니다 — 지하에 있고 면적이 같아도 상관없다.
+    Sample("longer_numbers", 10, "18.30", 1, bf=[1], units=[("1001호", 1, "18.30")] + [
+        (ho, -1, "18.30") for ho in ("11001-1호", "10011-1호", "110-01호", "10-0101호")]),
+    # 줄표 꼴 「10-01호」 가 지하에 있어도 면적이 다르면 그대로 분명하다(받아 둔 자료의 466건 중 26건이 이런 땅이다).
+    Sample("dash_other_area", 10, "18.10", 1, bf=[1], units=[("1001호", 1, "18.10"), ("B10-01호", -1, "99.00")]),
+    # 줄표 호는 **그 면적의 거래만** 애매하게 만든다 — 지하 「10-01호」 는 10㎡ 뿐이라 11㎡ 거래는 1층으로 바뀌고,
+    # 같은 땅·같은 「10층」 의 10㎡ 거래(SIDES 의 side_dash)는 그대로다.
+    Sample("dash_two_areas", 10, "11.00", 1, bf=[1],
+           units=[("1001호", 1, "11.00"), ("1002호", 1, "10.00"), ("10-01호", -1, "10.00")]),
+    # 면적까지 같은 줄표 호라도 **같은 층**이면 그대로 분명하다.
+    Sample("dash_same_floor", 10, "18.20", 1, bf=[1], units=[("1001호", 1, "18.20"), ("A10-01호", 1, "18.20")]),
 ]
 
 # 바뀌면 안 되는 것 — 하나가 조건 하나를 지킨다. 나머지 조건은 모두 맞게 두어 그 조건이 빠지면 바뀌어 버린다.
@@ -320,6 +398,36 @@ KEPT = [
     Sample("lowest_looks_right", 10, "10.00", 10, bf=[1, 2], units=FIT + [("1002호", 2, "20.00")]),
     Sample("blank_floor_pair", 10, "10.00", 10, bf=[1], units=FIT + [("1002호", None, "10.00")]),
     Sample("blank_floor_other_area", 10, "10.00", 10, bf=[1], units=FIT + [("1002호", None, "99.00")]),
+    # 조건 2 — 꼬리가 붙어 끝 숫자로는 못 읽는 호가 다른 층에 있음(「1001-101호」 는 1 로 잘못 읽힌다) · 그 층이 빔
+    Sample("tail_dash", 10, "10.00", 10, bf=[1], units=FIT + [("지하1001-1호", -1, "10.00")]),
+    Sample("tail_paren", 10, "10.00", 10, bf=[1], units=FIT + [("1001호(지하)", -1, "10.00")]),
+    Sample("tail_second_number", 10, "10.00", 10, bf=[1], units=FIT + [("1동1001-1호", -1, "10.00")]),
+    Sample("tail_letter", 10, "10.00", 10, bf=[1], units=FIT + [("B1002A", -1, "20.00")]),
+    Sample("tail_two_digits", 10, "10.00", 10, bf=[1], units=FIT + [("1001-01호", -1, "10.00")]),
+    Sample("tail_three_digits", 10, "10.00", 10, bf=[1], units=FIT + [("1001-101호", -1, "10.00")]),
+    Sample("tail_blank_floor", 10, "10.00", 10, bf=[1], units=FIT + [("1002-1호", None, "20.00")]),
+    # 조건 2 — 꼬리 붙은 호의 둘째 번호가 걸림(첫 번호 1101 만 읽으면 놓친다)
+    Sample("tail_range", 10, "10.00", 10, bf=[1], units=FIT + [("1101~1001-1호", -1, "20.00")]),
+    # 조건 2 — 줄표 꼴로 적힌 호가 다른 층에 있고 면적까지 같음(그 층이 빈 것도)
+    Sample("dash_basement", 10, "10.00", 10, bf=[1], units=FIT + [("10-01호", -1, "10.00")]),
+    Sample("dash_one_digit", 10, "10.00", 10, bf=[1], units=FIT + [("10-1호", -1, "10.00")]),
+    Sample("dash_letter", 10, "10.00", 10, bf=[1], units=FIT + [("지하B10－01호", -1, "10.00")]),
+    Sample("dash_blank_floor", 10, "10.00", 10, bf=[1], units=FIT + [("B10-01호", None, "10.00")]),
+    # 조건 2 — 띄어 쓴 이름은 빈칸을 지우면 숫자가 붙는다(11001 · 10011002 · 1011001)
+    Sample("space_basement", 10, "10.00", 10, bf=[1], units=FIT + [("지하1 1001호", -1, "10.00")]),
+    Sample("space_two_numbers", 10, "10.00", 10, bf=[1], units=FIT + [("1001 1002호", -1, "20.00")]),
+    Sample("space_dong", 10, "10.00", 10, bf=[1], units=FIT + [("101 1001호", -1, "10.00")]),
+    # 빈칸을 지워야 읽히는 꼴(번호 가운데가 띄어짐) — 원래 이름만 보면 놓친다
+    Sample("space_inside", 10, "10.00", 10, bf=[1], units=FIT + [("10 01-1호", -1, "20.00")]),
+    # 조건 2 — 앞에 0 이 붙은 번호 · 전각 숫자
+    Sample("zero_padded", 10, "10.00", 10, bf=[1], units=FIT + [("01001-1호", -1, "10.00")]),
+    Sample("wide_digits", 10, "10.00", 10, bf=[1], units=FIT + [("１００１호", -1, "10.00")]),
+    # 조건 3 — 면적이 같은 호가 줄표 호뿐이면 안 친다
+    Sample("area_only_on_dash", 10, "10.00", 10, bf=[1], units=[("1001호", 1, "99.00"), ("10-01호", 1, "10.00")]),
+    # 조건 2 — 다섯 자리 호의 앞 숫자는 셋이다(11001호 → 110). 둘만 읽으면 10 이 돼 1층으로 바뀐다.
+    Sample("five_digits", 10, "10.00", 10, bf=[1], units=[("11001호", 1, "10.00")]),
+    # 조건 3 — 면적이 같은 호가 꼬리 붙은 호뿐이면 안 친다(번호가 딱 맞는 호만 근거로 쓴다)
+    Sample("area_only_on_tail", 10, "10.00", 10, bf=[1], units=[("1001호", 1, "99.00"), ("1002-1호", 1, "10.00")]),
     # 조건 3 — 면적 0.01 다름 · 같은 면적이 아예 없음 · 같은 면적 호는 있지만 앞 숫자가 다름
     Sample("area_off", 10, "10.01", 10, bf=[1], units=FIT),
     Sample("area_absent", 10, "77.00", 10, bf=[1], units=FIT),
@@ -330,6 +438,16 @@ KEPT = [
     Sample("twelve_to_two", 12, "10.00", 12, bf=UP5, units=[("1201호", 2, "10.00")]),
 ]
 SAMPLES = CHANGED + KEPT
+# 같은 땅의 다른 거래(거래 번호 · 땅 · 적힌 층 · 면적 · 계약일 · 보여야 할 층) — 바뀌는 거래 옆에서 제 층을 지켜야 한다.
+SIDES = [
+    ("side_3", "lead_only", 3, "33.05", 28, 3),
+    ("side_null", "lead_only", None, "33.05", None, None),
+    ("side_area", "messy_ho", 18, "77.00", 1, 18),        # 적힌 층은 같고 면적이 다르다
+    ("side_floor", "messy_ho", 15, "15.00", 1, 15),       # 면적은 같고 적힌 층이 다르다(15 → 1 로도 떨어지는 수)
+    ("side_dash", "dash_two_areas", 10, "10.00", 1, 10),  # 줄표 호와 면적이 같은 쪽만 안 바뀐다
+    ("side_twin", "eighty", 80, "16.00", 1, 8),           # 둘 다 같다 → 함께 바뀐다(땅 수 < 거래 수)
+]
+MOVED = sorted([s.sid for s in CHANGED] + ["side_twin"])
 PNU = {s.sid: "11680101001{:04d}0000".format(i + 1) for i, s in enumerate(SAMPLES)}
 
 
@@ -395,11 +513,10 @@ def load_samples(cur):
             cur.execute("insert into building (pnu, ground_floors) values (%s, %s)", (pnu, g))
         for ho, f, a in s.units:
             cur.execute("insert into unit (pnu, ho, floor_no, excl_area_m2) values (%s, %s, %s, %s)", (pnu, ho, f, a))
-    # 같은 땅의 멀쩡한 거래 둘(3층 · 층 미상) — 바뀌는 거래 옆에서 그대로여야 하고 차례도 지켜야 한다.
-    for tid, f, day in (("side_3", 3, 28), ("side_null", None, None)):
+    for tid, sid, f, area, day, _ in SIDES:
         cur.execute("insert into transaction (tx_id, pnu, sigungu_code, floor_no, bld_area_m2, price_won, contract_ym,"
-                    " contract_day, tx_type, main_use) values (%s, %s, '11680', %s, 33.05, 5000000,"
-                    " to_char(now(), 'YYYYMM'), %s, '집합', '판매')", (tid, PNU["lead_only"], f, day))
+                    " contract_day, tx_type, main_use) values (%s, %s, '11680', %s, %s, 5000000,"
+                    " to_char(now(), 'YYYYMM'), %s, '집합', '판매')", (tid, PNU[sid], f, area, day))
     cur.execute("refresh materialized view {}; refresh materialized view mv_sigungu_tx_yearly;".format(STATS))
 
 
@@ -468,8 +585,9 @@ def new_db(pg_port):
 
     root = connect("postgres").cursor()
 
-    def make(name, samples=True):
-        root.execute("create database {}".format(name))
+    def make(name, samples=True, icu=False):
+        root.execute("create database {}{}".format(name, (
+            " template template0 encoding 'UTF8' locale_provider icu icu_locale 'en-US' locale 'C'" if icu else "")))
         cur = connect(name).cursor()
         cur.execute(shim())
         if samples:
@@ -510,7 +628,13 @@ class TestRealRun:
     def test_표에는_바뀌는_거래만_한_줄씩_있다(self, applied):
         cur, _ = applied
         cur.execute("select tx_id from {} order by 1".format(FIX))
-        assert [r[0] for r in cur.fetchall()] == sorted(s.sid for s in CHANGED)
+        assert [r[0] for r in cur.fetchall()] == MOVED
+
+    def test_같은_땅의_다른_거래는_제_층을_지킨다(self, applied):
+        cur, _ = applied
+        cur.execute("select t.tx_id, coalesce(fx.floor_no, t.floor_no) from transaction t left join {} fx using (tx_id)"
+                    " where t.tx_id like 'side%'".format(FIX))
+        assert dict(cur.fetchall()) == {tid: want for tid, _, _, _, _, want in SIDES}
 
     def test_신고_원문은_그대로다(self, applied):
         cur, _ = applied
@@ -527,12 +651,12 @@ class TestRealRun:
         assert [r[0] for r in after["lead_only"]] == [3, 5, None]
 
     def test_구_단가는_옮겨_갈_뿐_늘거나_줄지_않는다(self, applied):
-        """옮겨 가는 것: ten_to_one·messy_ho → 1층, twenty_to_two → 2층. 지분·업무 거래는 원래처럼 안 든다."""
+        """1층으로 = ten_to_one·messy_ho·short_number·longer_numbers·dash 셋, 2층으로 = twenty_to_two·tail_same_floor. 지분·업무는 원래처럼 안 든다."""
         cur, (_, before, _) = applied
         after = bands(cur)
         assert before["1층"] == 0 and before["2층"] == 0      # 적용 전에는 전부 '3층이상' 에 섞여 있다
-        assert after["1층"] == 2 and after["2층"] == 1
-        assert after["3층이상"] == before["3층이상"] - 3
+        assert after["1층"] == 7 and after["2층"] == 2
+        assert after["3층이상"] == before["3층이상"] - 9
         assert after["층미상"] == before["층미상"] == 2
         assert sum(after.values()) == sum(before.values())
 
@@ -570,28 +694,66 @@ class TestRealRun:
         cur = new_db("count_run")
         cur.execute(read(MIG))
         cur.execute(post_load.TX_FLOOR_FIX_SQL)
-        assert post_load.judge_tx_floor_fix(cur.fetchone()[0]) == (8, 8, 0)
+        assert post_load.judge_tx_floor_fix(cur.fetchone()[0]) == (18, 17, 0, 0)     # 거래 18 · 땅 17
         # 실거래에서 사라진 거래 번호 하나 — 다시 굽기 전에는 낡은 번호로 잡히고, 다시 구우면 없어진다.
         cur.execute("delete from transaction where tx_id = 'ten_to_one'")
         cur.execute(post_load.TX_FLOOR_FIX_SQL)
-        assert post_load.judge_tx_floor_fix(cur.fetchone()[0]) == (8, 7, 1)
+        assert post_load.judge_tx_floor_fix(cur.fetchone()[0]) == (18, 16, 1, 0)
         cur.execute("refresh materialized view concurrently {}".format(FIX))
         cur.execute(post_load.TX_FLOOR_FIX_SQL)
-        assert post_load.judge_tx_floor_fix(cur.fetchone()[0]) == (7, 7, 0)
+        assert post_load.judge_tx_floor_fix(cur.fetchone()[0]) == (17, 16, 0, 0)
+        # 새로 들어온 거래: 이미 바른 층이 있는 짝이 있으면(땅·층·면적 같음) 굽기 전에 1건으로 보이고, 면적이나 거래 종류가 다르면 안 센다.
+        for tid, area, kind in (("late_twin", "16.00", "집합"), ("late_other", "16.01", "집합"), ("late_kind", "16.00", "일반")):
+            cur.execute("insert into transaction (tx_id, pnu, sigungu_code, floor_no, bld_area_m2, price_won, contract_ym,"
+                        " tx_type, main_use) values (%s, %s, '11680', 80, %s, 1000000, to_char(now(), 'YYYYMM'),"
+                        " %s, '판매')", (tid, PNU["eighty"], area, kind))
+        cur.execute(post_load.TX_FLOOR_FIX_SQL)
+        assert post_load.judge_tx_floor_fix(cur.fetchone()[0]) == (17, 16, 0, 1)
+        cur.execute("refresh materialized view concurrently {}".format(FIX))
+        cur.execute(post_load.TX_FLOOR_FIX_SQL)
+        assert post_load.judge_tx_floor_fix(cur.fetchone()[0]) == (18, 16, 0, 0)
+
+    def test_잃은_거래를_진짜_창고에서_센다(self, new_db, monkeypatch):
+        """대장이 바뀌어 근거가 사라진 거래 둘은 잃은 것, 실거래에서 지워진 거래 하나는 잃은 것이 아니다."""
+        cur = new_db("lost_run")
+        cur.execute(read(MIG))
+
+        def query(sql):
+            cur.execute(sql)
+            return str(cur.fetchone()[0])
+        monkeypatch.setattr(post_load, "query_one", query)
+        before = post_load.read_tx_floor_fix_ids()
+        assert sorted(before) == MOVED
+        cur.execute("delete from unit where pnu = %s", (PNU["eighty"],))
+        cur.execute("delete from transaction where tx_id = 'ten_to_one'")
+        cur.execute("refresh materialized view concurrently {}".format(FIX))
+        assert post_load.report_tx_floor_fix(before) == (15, 15, 0, 0, 2)
+
+    def test_전각_숫자_호_하나로_굽기가_멈추지_않는다(self, new_db):
+        """정렬 규칙이 ICU 인 창고에서는 `\\d` 가 전각 숫자도 잡아 ::int 에서 굽기 전체가 멈췄다(검사 실측)."""
+        cur = new_db("icu_run", icu=True)
+        wide = "\uff15\uff10\uff10\uff11\ud638"      # 전각 5001 + 「호」
+        cur.execute("select %s ~ '^\\d'", (wide,))
+        assert cur.fetchone() == (True,)                  # 양성 대조 — 이 창고에서는 정말 전각도 숫자로 잡힌다
+        cur.execute("insert into unit (pnu, ho, floor_no, excl_area_m2) values (%s, %s, 5, 33.05)",
+                    (PNU["lead_only"], wide))
+        cur.execute(read(MIG))
+        cur.execute("select tx_id from {} order by 1".format(FIX))
+        assert [r[0] for r in cur.fetchall()] == MOVED
 
     def test_굽는_차례에_뜻이_있다(self, new_db):
         """대장이 바뀌면 구 단가만 갱신해서는 옛 층대로 남고, post_load 의 차례대로 갱신하면 따라온다."""
         cur = new_db("order_run")
         cur.execute(read(MIG))
-        assert bands(cur)["1층"] == 2
+        assert bands(cur)["1층"] == 7
         cur.execute("delete from unit where pnu = %s", (PNU["ten_to_one"],))
         cur.execute("refresh materialized view concurrently {}".format(STATS))
-        assert bands(cur)["1층"] == 2                          # 바른 층 표가 옛것이라 그대로
+        assert bands(cur)["1층"] == 7                          # 바른 층 표가 옛것이라 그대로
         both = [mv for mv in post_load.REFRESH_MVS if mv in (FIX, STATS)]
         assert len(both) == 2
         for stmt in post_load.build_refresh_sql(both).splitlines():
             cur.execute(stmt)
-        assert bands(cur)["1층"] == 1
+        assert bands(cur)["1층"] == 6
 
     def test_빈_창고에서도_선다(self, new_db):
         cur = new_db("empty_run", samples=False)

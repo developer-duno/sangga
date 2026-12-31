@@ -1263,10 +1263,14 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
 
   it('구 단가는 표본이 충분한 층대만 수치를 적는다', async () => {
     responses.txStats = { data: bands({ '1층': 213 }), error: null };
-    render(<FloorStack building={building()} />);
+    const { container } = render(<FloorStack building={building()} />);
     await waitFor(() => expect(screen.getByText(/중앙값 ㎡당 2,250만/)).toBeTruthy());
     expect(screen.getByText(/가운데 절반 1,380만~3,730만/)).toBeTruthy();
     expect(screen.getByText('표본 213건')).toBeTruthy();
+    // 결정 22 — 층대는 바른 층으로 나눠 세므로 「그대로 센 값」이라 말하지 않는다.
+    expect(container.querySelector('section.tx .grade')?.textContent).toContain(
+      '추정한 값이 아니라 신고된 거래를 센 값입니다. 표본이 5건 미만인 층대는',
+    );
   });
 
   it('표본 5건 미만인 층대는 수치를 감추고 "표본 부족"만 적는다', async () => {

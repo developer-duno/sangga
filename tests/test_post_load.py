@@ -106,7 +106,8 @@ def p7_alarms_quiet(monkeypatch):
     # 실거래 용도 이름 7종 밖(2026-10-18a · 결정 0040)도 뺀다 — 판정은 tests/test_price_use_group_migration.py.
     monkeypatch.setattr(post_load, "report_tx_main_use_unknown", lambda: 0)
     # 실거래의 바른 층 건수(2026-12-31b · 결정 0050)도 뺀다 — 판정·배선은 tests/test_tx_floor_fix_migration.py.
-    monkeypatch.setattr(post_load, "report_tx_floor_fix", lambda: (466, 32, 0))
+    monkeypatch.setattr(post_load, "read_tx_floor_fix_ids", lambda: set())
+    monkeypatch.setattr(post_load, "report_tx_floor_fix", lambda before: (466, 32, 0, 0, 0))
     monkeypatch.setattr(post_load, "report_tx_floor_fix_freshness", lambda: (466, 0, False))
     # 분기 표지(2026-10-07a · 결정 0035)도 뺀다 — 판정·배선은 아래 TestSnapshotRelease 가 본다.
     monkeypatch.setattr(post_load, "report_snapshot_release", lambda *a: (False, False))
@@ -1840,13 +1841,24 @@ class TestApplyFlow:
     def test_tx_floor_fix_count_comes_right_after_the_refresh(self, monkeypatch):
         """바른 층 건수(결정 0050)는 요약표 갱신 바로 뒤 — 판정에 걸려 멈추는 날에도 찍히고, 종료 코드에는 안 든다."""
         seen = []
-        monkeypatch.setattr(post_load, "report_tx_floor_fix", lambda: seen.append(1) or (0, 0, 3))
+        monkeypatch.setattr(post_load, "report_tx_floor_fix", lambda before: seen.append(1) or (0, 0, 3, 2, 1))
         code, ran = _apply_flow(monkeypatch)
-        assert code == 0 and seen == [1]                       # 0건·낡은 번호여도 exit 0
+        assert code == 0 and seen == [1]                       # 0건·낡은 번호·짝 빠짐·잃은 거래여도 exit 0
         code, ran = _apply_flow(monkeypatch, non_quarter_stale=True)
         assert code == 1 and len(ran) == 2 and seen == [1, 1]   # 분기 묶음 앞에서 멈춰도 이미 찍었다
         _apply_flow(monkeypatch, pre=(True, "", ""))
         assert seen == [1, 1]                                  # 굽지 않은 날은 안 찍는다
+
+    def test_tx_floor_fix_ids_are_read_before_the_refresh(self, monkeypatch):
+        """잃은 거래는 굽기 **앞** 목록과 견줘야 보인다 — 굽고 나서 읽으면 늘 0 이다(에러 0)."""
+        order, refresh = [], "refresh materialized view concurrently mv_tx_floor_fix;"
+        monkeypatch.setattr(post_load, "read_tx_floor_fix_ids", lambda: order.append("read") or {"a"})
+        monkeypatch.setattr(post_load, "report_tx_floor_fix", lambda before: order.append(before))
+        real = post_load.build_refresh_sql
+        monkeypatch.setattr(post_load, "build_refresh_sql",
+                            lambda mvs: (order.append("bake") if refresh in real(mvs) else None) or real(mvs))
+        assert _apply_flow(monkeypatch)[0] == 0
+        assert order == ["read", "bake", {"a"}]
 
     def test_check_exits_1_when_the_floor_fix_is_stale(self, monkeypatch):
         """--check 의 바른 층 낡음은 형제 "낡았나" 점검과 같은 규약이다(결정 0050) — 낡으면 1, 아니면 0. DB 쓰기는 0."""

@@ -89,15 +89,25 @@ g as materialized (                            -- 조건 1
 ),
 u as materialized (
   select u.pnu, u.floor_no as lf, u.excl_area_m2 as a,
-         (regexp_match(regexp_replace(u.ho, '\s+|호\s*$', '', 'g'), '(\d{1,3})\d{2}$'))[1]::int as lead
+         (regexp_match(h.nm, '([0-9]{1,3})[0-9]{2}$'))[1]::int as lead,
+         array(                                -- 이름 안 네 자리 번호 전부의 앞 숫자(앞에 붙은 0 은 뗌) — 꼬리가 붙은 호용
+           select n.g[1]::int
+           from regexp_matches(r.txt, '(?<![0-9])0*([0-9]{2})[0-9]{2}(?![0-9])', 'g') n(g)) as leads,
+         array(                                -- 줄표 꼴(「B10-01호」·「10-1호」)의 앞 숫자
+           select n.g[1]::int
+           from regexp_matches(r.txt, '(?<![0-9])0*([0-9]{2})(?=-[0-9]{1,3}(?![0-9]))', 'g') n(g)) as dashes
   from (select distinct pnu from g) q join unit u on u.pnu = q.pnu
+  cross join lateral (select regexp_replace(u.ho, '\s+|호\s*$', '', 'g') as nm) h
+  cross join lateral (                         -- 빈칸을 지운 이름 + 원래 이름(지우면 「지하1 1001호」 가 11001 로 붙는다)
+    select translate(h.nm || ' ' || u.ho, '０１２３４５６７８９－–—−', '0123456789----') as txt) r
 ),
 m as materialized (                            -- 앞 숫자가 f 인 호만 모은다
   select g.pnu, g.f, g.a,
-         count(*) filter (where u.a = g.a)    as n_k,        -- 그중 면적이 같은 호
+         count(*) filter (where u.lead = g.f and u.a = g.a) as n_k,  -- 그중 면적이 같은 호(꼬리 붙은 호는 안 침)
          count(*) filter (where u.lf is null) as lead_null,  -- 그중 층이 빈 호
          min(u.lf) as lead_min, max(u.lf) as lead_max
-  from g join u on u.pnu = g.pnu and u.lead = g.f
+  from g join u on u.pnu = g.pnu
+    and (u.lead = g.f or g.f = any(u.leads) or (g.f = any(u.dashes) and u.a = g.a))
   group by 1, 2, 3
 )
 select t.tx_id,
@@ -110,7 +120,7 @@ where m.lead_null = 0 and m.lead_min = m.lead_max          -- 조건 2
 
 comment on materialized view mv_tx_floor_fix is
   '결정 0050 실거래의 바른 층 — 거래 번호(tx_id) → 층(floor_no). 신고된 층 칸에 호 번호 앞 숫자가 든 집합 거래 가운데 '
-  '건축물대장과 맞대 분명한 것만 든다: 그 땅 최고층보다 높게 적혔고 · 앞 숫자가 같은 호가 전부 같은 지상 한 층이고 · '
+  '건축물대장과 맞대 분명한 것만 든다: 그 땅 최고층보다 높게 적혔고 · 앞 숫자가 같은 호가(꼬리 붙은 호까지) 전부 같은 지상 한 층이고 · '
   '그 가운데 전유면적이 같은 호가 있고 · 적힌 수의 끝 숫자를 뗀 수가 그 층이다. 애매하면 들지 않는다(적힌 층 그대로 보인다). '
   'reported_floor 는 신고 원문에 적힌 층(되짚기·점검용) — transaction 은 고치지 않는다. '
   '⚠️ 실거래나 건축물대장을 새로 넣으면 `python scripts/post_load.py` 로 갱신할 것(mv_sigungu_tx_stats 보다 먼저 굽는다). '
@@ -166,13 +176,13 @@ as $$
 $$;
 
 comment on function list_parcel_transactions(text) is
-  'Stage A(결정 0012) 이 필지의 실거래 이력 — 추정이 아니라 신고된 거래 그대로. '
+  'Stage A(결정 0012) 이 필지의 실거래 이력 — 신고된 거래의 목록이다(추정 없음). '
   '지번이 공개된 구간(202401 이후)만 나온다: 그 전은 지번이 100% 마스킹돼 필지에 붙지 않는다. '
   '최신순 100행 상한(한 필지 852건인 곳이 실재한다). 없는 pnu 는 빈 결과(에러가 아니다). '
   'security definer — transaction 이 anon 에게 닫혀 있어 소유자 권한으로 대신 읽는다. '
   '나가는 것은 층·계약시점·면적·금액·단가·거래유형·지분 여부뿐(상호명·개인정보 없음). '
   '2026-10-08a: is_share = 지분 거래(건물 일부 몫) — 목록에서 지우지 않고 그대로 낸다(단가 계산에서만 뺀다). '
-  '2026-12-31b: 층 칸에 호 번호 앞 숫자가 든 분명한 거래는 건축물대장과 맞댄 바른 층으로 낸다(mv_tx_floor_fix · 근거 = 결정 0050) — 나머지는 신고된 층 그대로';
+  '2026-12-31b: 층 칸에 호 번호 앞 숫자가 든 분명한 거래는 건축물대장과 맞댄 바른 층으로 낸다(mv_tx_floor_fix · 근거 = 결정 0050) — 나머지 거래의 층과 다른 칸은 신고된 그대로';
 
 -- ⛔ public 원본은 닫는다 — 화면은 api 쌍둥이로만 들어온다(2026-09-01b).
 revoke all on function list_parcel_transactions(text) from public, anon, authenticated;
