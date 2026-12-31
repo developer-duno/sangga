@@ -111,6 +111,7 @@ import { CensusPopSection } from './CensusPopSection';
 import { HistorySection } from './HistorySection';
 import { isSeoulPnu } from '../lib/openClose';
 import { isDaejeonPnu } from '../lib/daejeonClosure';
+import { splitShares } from '../lib/txViz';
 import { FloorGapSection } from './FloorGapSection';
 import { SectionCard } from './SectionCard';
 import { RoleSummary } from './RoleSummary';
@@ -1075,7 +1076,7 @@ export function FloorStack({
         chip={founderChip}
       />
     ),
-    tx: <TransactionSection txs={txs} stats={txStats} basement={basementTx} plan={plans.tx} bldId={building.bld_id} />,
+    tx: <TransactionSection txs={txs} stats={txStats} basement={basementTx} plan={plans.tx} bldId={building.bld_id} bldCnt={head.bld_cnt_in_pnu} />,
     /*
       층별 공표값 나란히(결정 0036 결정 15 · 물결 1-C2 → 결정 0041 — 내린 참고 매매 시세 카드의 자리). 이미 받은
       기준시가·구 단가를 그대로 넘기고, 부동산원 조사값은 임대 카드와 같은 미리 보낸 답을 카드가 스스로 받는다. ⛔ 비율 계산 0.
@@ -1528,7 +1529,7 @@ function BizSummary({ floors }: { floors: FloorRow[] }) {
  *
  * 두 블록이 하는 말이 다르다:
  *  ① 이 땅의 이력 — 있는 건물에만 나온다(자기 거래가 있는 필지는 서울 1.8% 뿐이다).
- *  ② 구의 단가 분포 — 항상 나온다. ①이 비어 있어도 "이 동네가 어디쯤인지"는 말할 수 있다.
+ *  ② 구의 단가 분포 — 항상 나온다. ①이 비어 있어도 "이 동네가 어디쯤인지"는 말할 수 있다. ①에 보통 거래가 있으면 그 안에 접혀 든다(결정 0051).
  */
 function TransactionSection({
   txs,
@@ -1536,18 +1537,23 @@ function TransactionSection({
   basement,
   plan = SECTION_PLAN.tx,
   bldId,
+  bldCnt,
 }: {
   txs: ParcelTransaction[] | null;
   stats: SigunguTxStat[] | null;
   basement: SigunguBasementTx[] | null;
   plan?: SectionPlan;
-  /** 거래 칸의 펼침·누른 점을 건물마다 새로 세우는 열쇠(S2) — 같은 땅의 다른 동으로 넘어가도 처음 모습부터. */
+  /** 거래 칸의 펼침·고른 층을 건물마다 새로 세우는 열쇠(S2) — 같은 땅의 다른 동으로 넘어가도 처음 모습부터. */
   bldId: string;
+  /** 이 땅의 건물 수 — 한 채일 때만 거래를 「이 건물」의 것이라 부른다. */
+  bldCnt: number | null;
 }) {
   // 둘 다 아직 안 왔거나 못 읽었으면 섹션 자체를 그리지 않는다(빈 제목만 남기지 않는다).
   const hasHistory = txs !== null && txs.length > 0;
   const hasStats = stats !== null && stats.length > 0;
   if (!hasHistory && !hasStats) return null;
+  // 보통 거래가 있으면 구 단가 칸은 그 칸 안에 접혀 든다 — 없으면(지분뿐이어도) 볼 것이 없는 화면이 되지 않게 펼친 채로 둔다.
+  const hasDeals = hasHistory && splitShares(txs!).deals.length > 0;
 
   // 접혀 있어도 보이는 한 줄 — **몇 건인지**와 **무엇이 들어 있는지**만 말한다.
   // ⚠️ 아래 두 칸의 제목(「거래 N건」 · 「○○구 상가는 층마다 얼마였나요?」)과 **같은
@@ -1563,8 +1569,8 @@ function TransactionSection({
 
   return (
     <SectionCard cardKey="tx" plan={plan} className="tx" summary={summary}>
-      {hasHistory && <ParcelDeals key={bldId} txs={txs!} />}
-      {hasStats && <SigunguFloorPrices stats={stats!} basement={basement} />}
+      {hasHistory && <ParcelDeals key={bldId} txs={txs!} stats={stats} basement={basement} bldCnt={bldCnt} />}
+      {hasStats && !hasDeals && <SigunguFloorPrices stats={stats!} basement={basement} />}
     </SectionCard>
   );
 }

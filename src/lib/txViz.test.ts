@@ -3,10 +3,12 @@ import type { ParcelTransaction, SigunguBasementTx, SigunguTxStat } from '../typ
 import {
   TX_DENSE_ROWS,
   TX_DOT_LAYERS,
+  basementComplete,
   basementView,
   dealAreaText,
   dealFloorText,
   dealPlot,
+  dealSay,
   groupByYear,
   packDots,
   splitShares,
@@ -191,11 +193,11 @@ describe('packDots — 겹치는 점은 위아래로 비킨다', () => {
     expect(packDots([50, 50, 50, 50], 170)).toEqual([0, -13, 13, -26]);
   });
 
-  it('★ 7겹까지만 쌓는다 — 여덟째부터는 겹치게 두고 높이는 그대로', () => {
-    const ys = packDots(Array.from({ length: 30 }, () => 40), 170);
-    expect(TX_DOT_LAYERS).toBe(7);
-    expect([...new Set(ys)].sort((a, b) => a - b)).toEqual([-39, -26, -13, 0, 13, 26, 39]);
-    expect(ys).toHaveLength(30);
+  it('★ 15겹까지만 쌓는다 — 열여섯째부터는 겹치게 두고 높이는 그대로', () => {
+    const ys = packDots(Array.from({ length: 40 }, () => 40), 150);
+    expect(TX_DOT_LAYERS).toBe(15);
+    expect([...new Set(ys)].sort((a, b) => a - b)).toEqual([-91, -78, -65, -52, -39, -26, -13, 0, 13, 26, 39, 52, 65, 78, 91]);
+    expect(ys).toHaveLength(40);
   });
 
   it('큰 점(가장 최근 거래) 옆은 조금 더 비킨다', () => {
@@ -298,8 +300,8 @@ describe('dealPlot — 층마다 한 줄', () => {
   });
 
   it('큰 점은 가장 최근 거래다 — 13px 떨어진 옆 점은 그것만 비킨다', () => {
-    // 축 750만 · 그림 칸 기준 170px — 57.75만 차이가 13.09px. 큰 점이 첫째면 둘째만, 셋째면 셋째가 비킨다.
-    const p = dealPlot([5_000_000, 5_577_500, 6_155_000].map((unit_price) => tx({ unit_price })));
+    // 축 750만 · 그림 칸 기준 150px — 65만 차이가 13px. 큰 점이 첫째면 둘째만, 셋째면 셋째가 비킨다.
+    const p = dealPlot([5_000_000, 5_651_000, 6_302_000].map((unit_price) => tx({ unit_price })));
     expect(p?.rows[0].dots.map((d) => d.y)).toEqual([0, -13, 0]);
   });
 
@@ -311,11 +313,127 @@ describe('dealPlot — 층마다 한 줄', () => {
     expect(dealPlot([])).toBeNull();
   });
 
-  it('줄 높이 — 보통 46 · 층이 11줄 이상이면 30 · 겹친 만큼 커진다', () => {
-    const floors = (n: number) => dealPlot(Array.from({ length: n }, (_, i) => tx({ floor_no: i + 1 })))?.rows.map((r) => r.height);
-    expect(new Set(floors(TX_DENSE_ROWS - 1))).toEqual(new Set([46]));
-    expect(new Set(floors(TX_DENSE_ROWS))).toEqual(new Set([30]));
-    expect(dealPlot(Array.from({ length: 20 }, () => tx()))?.rows[0].height).toBe(39 * 2 + 34);
+  it('층이 11줄 이상이면 줄을 낮춘다 · 줄 높이는 겹친 만큼', () => {
+    const floors = (n: number) => dealPlot(Array.from({ length: n }, (_, i) => tx({ floor_no: i + 1 })));
+    expect(floors(TX_DENSE_ROWS - 1)?.dense).toBe(false);
+    expect(floors(TX_DENSE_ROWS)?.dense).toBe(true);
+    expect(new Set(floors(3)?.rows.map((r) => r.height))).toEqual(new Set([34]));
+    // 첫 거래(큰 점)는 다른 층에 두어 작은 점 셋만 본다.
+    expect(dealPlot([tx({ floor_no: 9 }), tx(), tx(), tx()])?.rows[1].height).toBe(13 * 2 + 34);
+  });
+
+  it('★ 황학동 1층 12건(운영 값) — 390 휴대폰의 그림 칸(150px)에서 가려지는 점이 없고 줄 안에 다 든다', () => {
+    const units = [1037, 596, 336, 959, 838, 568, 581, 561, 564, 782, 452, 709];
+    const row = dealPlot([tx({ floor_no: 2 }), ...units.map((u) => tx({ floor_no: 1, unit_price: u * 10_000 }))], GU)!.rows[1];
+    const gaps = row.dots.flatMap((a, i) => row.dots.slice(i + 1).map((b) => Math.hypot(((a.x - b.x) / 100) * 150, a.y - b.y)));
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(12.99);
+    expect(row.height).toBeGreaterThanOrEqual(2 * Math.max(...row.dots.map((d) => Math.abs(d.y))) + 14);
+  });
+});
+
+/** 중구(운영 값) — [건수, p25, 가운데, p75] 만 원. 층 모름 줄에도 값이 있다(견주는 데 쓰면 안 되는 값). */
+const GU: SigunguTxStat[] = (
+  [
+    ['지하', 9, 975, 1100, 1111],
+    ['1층', 73, 1141, 1754, 1754],
+    ['2층', 44, 567, 698, 1300],
+    ['3층이상', 161, 477, 629, 1044],
+    ['층미상', 1214, 458, 662, 913],
+  ] as const
+).map(([floor_band, n, a, b, c]) => ({
+  floor_band,
+  n,
+  p25_unit_price: a * 10_000,
+  median_unit_price: b * 10_000,
+  p75_unit_price: c * 10_000,
+  window_from: '202412',
+  sigungu_nm: '중구',
+}));
+const guWith = (band: string, over: Partial<SigunguTxStat>) => GU.map((s) => (s.floor_band === band ? { ...s, ...over } : s));
+
+describe('dealPlot — 구 같은 층대의 절반 범위 막대(👤 48)', () => {
+  const bars = (stats: SigunguTxStat[]) =>
+    Object.fromEntries(
+      dealPlot([99, 12, 3, 2, 1, -1, null].map((floor_no) => tx({ floor_no, unit_price: 5_000_000 })), stats)!.rows.map((r) => [
+        String(r.floor),
+        r.bar && [r.bar.left, r.bar.left + r.bar.width].map((x) => Math.round(x * 20)),
+      ]),
+    );
+
+  it('★ 1층 · 2층 · 3층 이상(옥탑 포함)에만 서고 지하 · 층 모름에는 값이 있어도 없다', () => {
+    // 눈금 끝 2,000만 → 1% = 20만 원.
+    expect(bars(GU)).toEqual({ 99: [477, 1044], 12: [477, 1044], 3: [477, 1044], 2: [567, 1300], 1: [1141, 1754], '-1': null, null: null });
+  });
+
+  it('★ 표본 5건 미만이면 막대가 없다 · 5건이면 선다 · 사분위가 없거나 폭이 0 이어도 없다', () => {
+    expect(bars(guWith('1층', { n: 4 }))['1']).toBeNull();
+    expect(bars(guWith('1층', { n: 5 }))['1']).not.toBeNull();
+    expect(bars(guWith('1층', { p25_unit_price: null }))['1']).toBeNull();
+    expect(bars(guWith('1층', { p25_unit_price: 17_540_000 }))['1']).toBeNull();
+    expect(bars([])['1']).toBeNull();
+  });
+
+  it('★ 눈금은 점과 막대를 함께 담는다 — 거래가 없는 층의 막대는 셈에 안 넣는다', () => {
+    const at = (floor_no: number, stats: SigunguTxStat[]) => dealPlot([tx({ floor_no, unit_price: 5_000_000 })], stats)!.axis.max / 10_000;
+    expect(at(1, [])).toBe(600);
+    expect(at(1, GU)).toBe(2000);
+    expect(at(2, GU)).toBe(1500);
+    expect(at(-1, GU)).toBe(600);
+  });
+});
+
+describe('dealSay — 층 하나의 두 문장', () => {
+  const row = (floor: number | null, units: number[], n = units.length) => ({ floor, n, units: units.map((u) => u * 10_000) });
+  const say = (r: ReturnType<typeof row>, stats = GU, rows: SigunguBasementTx[] = [], cap: number | null = null) => {
+    const s = dealSay(r, stats, rows, cap);
+    return `이 땅${s.floor} ${s.own} ${s.gu}`.replace(/^이 땅 /, '').trim();
+  };
+
+  it('★ 여섯 꼴 — 여러 값 · 값 하나 · 3층 이상 · 지하(낱건 있음/없음) · 층 모름 · 1㎡ 값 없음', () => {
+    expect(say(row(1, [1037, 336, 596]))).toBe('1층 거래는 3건이고, 1㎡에 336만원에서 1,037만원 사이였습니다. 중구의 1층 상가 거래 73건은 절반이 1㎡에 1,141만원에서 1,754만원 사이였습니다.');
+    expect(say(row(12, [950]))).toBe('12층 거래는 1건이고, 1㎡에 950만원이었습니다. 중구의 3층 이상 상가 거래 161건은 절반이 1㎡에 477만원에서 1,044만원 사이였습니다.');
+    const nine = Array.from({ length: 9 }, (_, i) => under({ building_no: 1 + (i % 3) }));
+    expect(say(row(-1, [962]), GU, nine)).toBe('지하 1층 거래는 1건이고, 1㎡에 962만원이었습니다. 중구 지하 거래 9건은 건물 3곳에서만 나와 견줄 값을 적지 않습니다.');
+    expect(say(row(-1, [962]))).toBe('지하 1층 거래는 1건이고, 1㎡에 962만원이었습니다. 중구에서 층이 적힌 지하 거래는 9건입니다. 지하는 층이 빈 채 신고되는 일이 많아 견줄 값을 적지 않습니다.');
+    expect(say(row(null, [604, 685]))).toBe('이 땅에서 층이 안 적힌 거래는 2건이고, 1㎡에 604만원에서 685만원 사이였습니다. 신고 자료에 층이 비어 있어 견줄 층이 없습니다.');
+    expect(say(row(2, [], 2))).toBe('2층 거래는 2건입니다. 중구의 2층 상가 거래 44건은 절반이 1㎡에 567만원에서 1,300만원 사이였습니다.');
+  });
+
+  it('구에 표본이 모자라거나 없으면 값을 적지 않는다 · 구 값을 못 받았으면 이 건물 문장만', () => {
+    expect(say(row(2, [500]), guWith('2층', { n: 3 }))).toBe('2층 거래는 1건이고, 1㎡에 500만원이었습니다. 중구의 2층 상가 거래는 3건뿐이라 견줄 값을 적지 않습니다.');
+    expect(say(row(2, [500]), guWith('2층', { n: 0 }))).toContain('중구에는 견줄 2층 상가 거래가 없습니다.');
+    expect(say(row(-1, [500]), guWith('지하', { n: 0 }))).toContain('중구에는 견줄 지하 거래가 없습니다.');
+    expect(say(row(2, [500]), [])).toBe('2층 거래는 1건이고, 1㎡에 500만원이었습니다.');
+    // 사분위에 폭이 없으면 막대가 없으니 「절반」 대신 가운데값을 말한다.
+    expect(say(row(1, [500]), guWith('1층', { p25_unit_price: 17_540_000 }))).toContain('중구의 1층 상가 거래 73건의 가운데값은 1㎡에 1,754만원이었습니다.');
+  });
+
+  it('★ 지하 「뿐이라」는 5건 미만일 때만 — 5건부터는 건물 수(알 때) 또는 층이 비는 사정(모를 때)을 까닭으로 적는다', () => {
+    const of = (n: number, rows: number, building_no: number | null = 1) =>
+      say(row(-1, [500]), guWith('지하', { n }), Array.from({ length: rows }, () => under({ building_no }))).split('이었습니다. ')[1];
+    expect(of(4, 4)).toBe('중구 지하 거래는 건물 1곳의 4건뿐이라 견줄 값을 적지 않습니다.');
+    expect(of(4, 0)).toBe('중구 지하 거래는 4건뿐이라 견줄 값을 적지 않습니다.');
+    expect(of(5, 5)).toBe('중구 지하 거래 5건은 건물 1곳에서만 나와 견줄 값을 적지 않습니다.');
+    expect(of(5, 5, null)).toBe('중구에서 층이 적힌 지하 거래는 5건입니다. 지하는 층이 빈 채 신고되는 일이 많아 견줄 값을 적지 않습니다.');
+  });
+
+  it('서버가 끊은 목록이면 「최근 100건 안에」 · 적는 값이 같아지는 두 값은 하나로', () => {
+    expect(say(row(1, [500]), [], [], 100)).toBe('1층 거래는 최근 100건 안에 1건이고, 1㎡에 500만원이었습니다.');
+    expect(say(row(1, [500, 500.2]), [])).toBe('1층 거래는 2건이고, 1㎡에 500만원이었습니다.');
+  });
+
+  it('★ 견준 판정이나 비율을 만들지 않는다', () => {
+    const all = [1, 2, 12, -1, null].map((f) => say(row(f, [100, 9000]))).join(' ');
+    expect(all).not.toMatch(/싸|비싸|높|낮|배 |%|차이/);
+  });
+});
+
+describe('basementComplete — 지하 낱건이 다 왔을 때만', () => {
+  it('요약표 건수보다 적게 오거나 못 받으면 빈 목록', () => {
+    const nine = Array.from({ length: 9 }, () => under());
+    expect(basementComplete(GU, nine)).toHaveLength(9);
+    expect(basementComplete(GU, nine.slice(1))).toEqual([]);
+    expect(basementComplete(GU, null)).toEqual([]);
   });
 });
 

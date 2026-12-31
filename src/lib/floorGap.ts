@@ -1,6 +1,6 @@
 import type { BasePrice, FloorRow, RentStat, SigunguTxStat } from '../types';
 import { pairBasePrices } from './basePrice';
-import { TX_NO_MEDIAN, txNoValueText, txStatShowsValue } from './txViz';
+import { TX_NO_MEDIAN, txBandOf, txNoValueText, txStatShowsValue } from './txViz';
 import { formatDayKo, formatFloor, formatManWon, formatMonthKo } from './format';
 import { defaultBldType, floorRentLines, quarterLabel, rentSummary } from './rentStats';
 
@@ -41,18 +41,6 @@ export type GapHeads = {
 };
 
 const NONE: GapCell = { value: GAP_NONE, sub: null };
-
-/**
- * 층 → 구 실거래 층대 이름(Stage A · `mv_sigungu_tx_stats` 의 정의 그대로 — 옥탑 99 는 '3층이상').
- * ⓘ 층 번호 0 은 없다(절대 규칙 4) — 들어오면 '3층이상' 으로 가지 않게 null.
- */
-export function txBandOf(floorNo: number): string | null {
-  if (floorNo < 0) return '지하';
-  if (floorNo === 1) return '1층';
-  if (floorNo === 2) return '2층';
-  if (floorNo >= 3) return '3층이상';
-  return null;
-}
 
 /**
  * 층 → 부동산원 층 구간 열쇠 후보(앞이 먼저). 옥탑·지하 2층 이하는 부동산원이 구간을 발표하지

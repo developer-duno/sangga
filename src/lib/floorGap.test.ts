@@ -11,8 +11,8 @@ import {
   floorGapShowable,
   pickRentRow,
   rentKeysOf,
-  txBandOf,
 } from './floorGap';
+import { txBandOf } from './txViz';
 
 /**
  * 「층별 공표값 나란히」 짝짓기(결정 0036 결정 15 · 물결 1-C2 · 결정 0041).

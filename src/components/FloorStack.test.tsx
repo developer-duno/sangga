@@ -1165,7 +1165,7 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
     await waitFor(() => expect(screen.getByText('얼마에 팔렸나요?')).toBeTruthy());
     expect(container.querySelector('.deal__lead')?.textContent).toBe('가장 최근 거래, 2026년 5월');
     expect(container.querySelector('.deal__big')?.textContent).toBe('3억 2,000만원');
-    expect(container.querySelector('.deal__li')?.textContent).toBe('5월3층3억 2,000만84.3㎡(26평)㎡당 380만');
+    expect(container.querySelector('.deal__li')?.textContent).toBe('5월3층3억 2,000만84.3㎡(26평)1㎡에 380만');
   });
 
   it('서버 상한만큼 왔으면 "잘렸다"고 고지하고, 언제부터 보이는지도 함께 적는다', async () => {
@@ -1173,7 +1173,7 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
     responses.txs = { data: Array.from({ length: 100 }, () => tx()), error: null };
     const { container } = render(<FloorStack building={building()} />);
     await waitFor(() => expect(container.querySelector('.deal__cap')?.textContent).toBe(' (최근 100건까지)'));
-    expect(screen.getByText('2024년 1월 이후 계약분만 보입니다.')).toBeTruthy();
+    expect(screen.getByText(/2024년 1월 계약분부터 보입니다/)).toBeTruthy();
   });
 
   it('거래가 있는 층에만 "거래 N건" 뱃지를 단다 (없는 층에 0건이라 적지 않는다)', async () => {
@@ -1200,7 +1200,7 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
       [...container.querySelectorAll('.floor__tx')].every((el) => el.textContent === ''),
     ).toBe(true);
     // 그래도 건수는 줄지 않는다 — 못 센 것을 목록에서까지 지우지 않는다.
-    expect(container.querySelector('.deal__two > div:last-child .deal__sub')?.textContent).toBe('거래 1건');
+    expect(container.querySelector('.deal__two > div:last-child .deal__sub')?.textContent).toBe('거래 1건, 최근 것부터');
   });
 
   it('이 땅의 거래가 없으면 그 블록을 아예 그리지 않는다 (구 단가는 그대로 나온다)', async () => {
@@ -1208,6 +1208,21 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
     render(<FloorStack building={building()} />);
     await waitFor(() => expect(screen.getByText('강남구 상가는 층마다 얼마였나요?')).toBeTruthy());
     expect(screen.queryByText('얼마에 팔렸나요?')).toBeNull();
+  });
+
+  it('★ 구 단가 칸 — 보통 거래가 있으면 접힌 채 하나만, 거래가 없거나 지분뿐이면 펼친 채 하나(결정 0051 · 👤 48)', async () => {
+    for (const [txs, folded] of [
+      [[tx()], true],
+      [[], false],
+      [[tx({ is_share: true })], false],
+    ] as const) {
+      responses.txs = { data: [...txs], error: null };
+      const { container, unmount } = render(<FloorStack building={building()} />);
+      await waitFor(() => expect(screen.getAllByText('강남구 상가는 층마다 얼마였나요?')).toHaveLength(1));
+      await waitFor(() => expect(container.querySelectorAll('.deal__li')).toHaveLength(txs.length));
+      expect(screen.getByText('강남구 상가는 층마다 얼마였나요?').closest('.list__folded') !== null).toBe(folded);
+      unmount();
+    }
   });
 
   it('구 이름과 집계 시작 달은 화면이 지어내지 않고 서버가 준 값을 쓴다', async () => {
@@ -1280,7 +1295,17 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
     const { container } = render(<FloorStack building={building()} />);
     // 같은 배지가 층별 공표값 카드(물결 1-C2) 칸 머리에도 선다 — 실거래 카드 안으로 좁혀 본다.
     await waitFor(() => expect(container.querySelector('section.tx')?.textContent).toMatch(/A등급 · 실거래 집계/));
-    expect(screen.getByText(/국토교통부 실거래가, 강남구 상가 거래 213건\(2024년 8월 계약분부터, 일부 몫만 판 거래는 뺌\)/)).toBeTruthy();
+    expect(container.querySelector('section.tx')?.textContent).toContain('국토교통부 실거래가, 강남구 상가 거래 213건(2024년 8월 계약분부터, 일부 몫만 판 거래는 뺌)');
+  });
+
+  it('★ 거래 칸은 층 자료의 건물 수로 「이 건물」·「이 땅」을 가른다 — 검색 결과의 수가 아니다', async () => {
+    for (const [cnt, place] of [[1, '이 건물'], [3, '이 땅']] as const) {
+      responses.floors = { data: [floor({ bld_cnt_in_pnu: cnt })], error: null };
+      responses.txs = { data: [tx()], error: null };
+      const { container, unmount } = render(<FloorStack building={building({ bld_cnt_in_pnu: 1 })} />);
+      await waitFor(() => expect(container.querySelector('section.tx .deal__key li')?.textContent).toBe(`${place}의 거래 한 건`));
+      unmount();
+    }
   });
 
   it('조회에 실패하면 실거래 섹션을 아예 그리지 않는다 (본체는 정상)', async () => {
@@ -3200,7 +3225,7 @@ describe('FloorStack — 긴 카드 창 (S2)', () => {
     return { data: Array.from({ length: n }, (_, i) => floor({ floor_no: n - i })), error: null };
   }
   const floorFold = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('.card--floors .list__fold');
-  const txFold = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('.deal__more');
+  const txFold = (c: HTMLElement) => [...c.querySelectorAll<HTMLButtonElement>('.deal__more')].find((b) => b.textContent!.startsWith('나머지')) ?? null;
   /** 화면에 보이는(숨김 이름표가 없는) 층 줄의 id. */
   const shownFloors = (c: HTMLElement) =>
     [...c.querySelectorAll('.floors > li:not(.list__folded)')].map((li) => li.id);

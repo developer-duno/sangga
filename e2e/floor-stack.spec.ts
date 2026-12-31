@@ -726,13 +726,19 @@ test.describe('층별 스택뷰 — 검색부터 렌더까지', () => {
     // 층 스택의 그 층에도 건수 뱃지가 붙는다(픽스처의 층·거래 층이 모두 1층).
     await expect(stack.locator('.floor__tx')).toHaveText('거래 1건');
     // ② 구 단가 — 표본이 충분한 층대만 수치가 나오고, 모자란 층대는 그렇다고 말한다.
+    // 보통 거래가 있는 건물이라 그 칸은 접혀 있다(결정 0051 · 👤 48).
+    await expect(stack.getByText('강남구 상가는 층마다 얼마였나요?')).toBeHidden();
+    // 막대의 근거와 등급은 접힘을 펴지 않아도 보인다(절대 규칙 3 — 이 카드에서 보이는 「실거래 집계」는 이때 한 줄).
+    const grade = stack.locator('section.tx .deal__src:visible', { hasText: 'A등급 · 실거래 집계' });
+    await expect(grade).toHaveText(['막대는 강남구 상가 거래입니다(2024년 8월 계약분부터). A등급 · 실거래 집계']);
+    await stack.getByRole('button', { name: '강남구 상가 전체의 층별 값' }).click();
     await expect(stack.getByText('강남구 상가는 층마다 얼마였나요?')).toBeVisible();
-    await expect(stack.getByText('㎡당 2,250만원', { exact: true })).toBeVisible();
+    await expect(stack.getByText('1㎡에 2,250만원', { exact: true })).toBeVisible();
     await expect(stack.getByText('표본 부족').first()).toBeVisible();
     // 출처표시 의무 + 절대 규칙 3(근거 레벨·표본 수 병기).
     await expect(stack.getByText(/국토교통부 실거래가, 강남구 상가 거래 213건/)).toBeVisible();
-    // 같은 배지가 층별 공표값 카드(물결 1-C2) 칸 머리에도 선다 — 실거래 카드 안으로 좁힌다.
-    await expect(stack.locator('section.tx').getByText(/A등급 · 실거래 집계/)).toBeVisible();
+    // 구 칸을 펴면 그 칸의 출처 줄에도 같은 등급이 선다.
+    await expect(grade).toHaveCount(2);
     // 절대 규칙 2 — 금칙어 5종은 화면 어디에도 없다.
     // ⚠️ '시세'는 다른 카드(층별 공표값의 「시세가 아닙니다」 등)가 정당하게 쓴다.
     //    그래서 '시세' 금지는 화면 전체가 아니라 **Stage A 블록 안**으로 좁힌다 —
@@ -761,12 +767,12 @@ test.describe('층별 스택뷰 — 검색부터 렌더까지', () => {
     const card = page.locator('section.stack section.tx');
     // 가장 최근 줄이 지분이어도 큰 값은 보통 거래다.
     await expect(card.locator('.deal__big').first()).toHaveText('3억 2,000만원');
-    await expect(card.getByText('거래 1건', { exact: true })).toBeVisible();
+    await expect(card.getByText('거래 1건, 최근 것부터', { exact: true })).toBeVisible();
     await expect(card.locator('.deal__li:visible')).toHaveCount(1);
     await expect(card.locator('.deal__li', { hasText: '5,000만' })).toBeHidden();
     await card.getByRole('button', { name: '일부 몫만 판 거래 1건' }).click();
     await expect(card.locator('.deal__li', { hasText: '5,000만' })).toBeVisible();
-    await expect(card.getByText('한 가게를 여럿이 나눠 가진 몫만 팔린 거래입니다. ㎡당 값이 낮게 나와 층 그림에서는 뺐습니다.')).toBeVisible();
+    await expect(card.getByText('한 가게를 여럿이 나눠 가진 몫만 판 거래입니다. 값이 낮게 나와 층 그림에서는 뺐습니다.')).toBeVisible();
     // G 의 규칙(Stage A 블록 안에는 '시세'라는 말조차 없다)을 묶음을 편 상태에서도 본다 —
     // G 는 지분 없는 거래뿐이라 이 줄이 그려지는 경우를 못 본다.
     await expect(page.locator('section.stack section.tx')).not.toContainText('시세');
@@ -4192,9 +4198,8 @@ const MEASURE_TARGETS_JS = `(() => {
     return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
   };
   const name = (el) => el.tagName.toLowerCase() + '.' + [...el.classList].join('.');
-  // 거래 점(.fstack__dot)은 뺀다 — 옆 점과 붙어 44px 이 설 자리가 없고, 같은 내용이 옆 목록에 글로 있다(그림은 낭독기에서도 뺀다 · 결정 0051).
   const sel =
-    'button:not(.fstack__dot), summary, select, input:not([type=hidden]):not([type=radio]):not([type=checkbox]), ' +
+    'button, summary, select, input:not([type=hidden]):not([type=radio]):not([type=checkbox]), ' +
     'label:has(input[type=radio]), label:has(input[type=checkbox]), a.links__a, a.family__a, ' +
     // 결정 0042 — 구 칩은 단추에서 진짜 링크로(역할은 단추) · 층별 머리의 내부 링크 줄도 누르는 것이다.
     'a.region__gu-chip, a.stack__links-a';
@@ -4375,8 +4380,8 @@ test.describe('긴 카드 창', () => {
     await mockJson(page, SEARCH_PATTERN, [searchHit()]);
     await mockFloorStack(
       page,
-      // 보통 거래 16 + 지분 1 — 지분은 따로 접힌 묶음이다.
-      Array.from({ length: 17 }, (_, i) => parcelTx({ is_share: i === 16 })),
+      // 보통 거래 16(끝의 둘만 2층) + 지분 1 — 지분은 따로 접힌 묶음이다.
+      Array.from({ length: 17 }, (_, i) => parcelTx({ is_share: i === 16, floor_no: i > 13 ? 2 : 1 })),
       Array.from({ length: 12 }, (_, i) => floorRow({ floor_no: 12 - i })),
     );
 
@@ -4391,7 +4396,7 @@ test.describe('긴 카드 창', () => {
     const txShown = page.locator('section.tx .deal__li:visible');
     const floorFold = floorsCard.locator('.list__fold');
     const txFold = page.locator('section.tx .deal__more').first();
-    const shareFold = page.locator('section.tx .deal__more').last();
+    const shareFold = page.locator('section.tx .deal__more', { hasText: '일부 몫' });
 
     // 줄은 전부 그려져 있고(12) 화면엔 아래 10줄만 — 숨는 것은 맨 위층 둘(👤 「아래 10줄」).
     await expect(floorRows).toHaveCount(12);
@@ -4433,17 +4438,39 @@ test.describe('긴 카드 창', () => {
     await expect(txShown).toHaveCount(10);
     expect(Math.abs((await txFold.boundingBox())!.y - before)).toBeLessThan(2);
 
-    // 두 단(PC)이면 왼쪽 단(큰 값·층 그림)이 목록을 내리는 동안 따라온다 · 화면보다 키가 크면 안 따라온다 · 한 단에서는 안 붙는다(결정 0051 E9).
+    // 두 단(PC)이면 왼쪽 단(큰 값·층 그림)이 목록을 내리는 동안 따라온다 — 화면보다 키가 크면 아래 끝(문장)을 맞춰 붙는다 · 한 단에서는 안 붙는다(결정 0051 E9).
     const stick = page.locator('section.tx .deal__stick');
     if (page.viewportSize()!.width >= 1280) {
       const at = async () => (await stick.boundingBox())!;
-      await page.setViewportSize({ width: 1280, height: 800 });
-      await txRows.nth(8).evaluate((el) => el.scrollIntoView({ block: 'center' }));
-      await expect.poll(async () => Math.round((await at()).y)).toBe(16);
-      await expect(page.locator('section.tx .deal__fig')).toBeInViewport({ ratio: 1 });
-      await page.setViewportSize({ width: 1280, height: 320 });
-      await txRows.nth(8).evaluate((el) => el.scrollIntoView({ block: 'center' }));
-      await expect.poll(async () => (await at()).y + (await at()).height).toBeLessThan(160);
+      for (const [height, nth] of [[1000, 1], [640, 5]]) {
+        await page.setViewportSize({ width: 1280, height });
+        await txRows.nth(nth).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+        const tall = (await at()).height > height - 32;
+        expect(tall).toBe(height === 640);
+        await expect.poll(async () => Math.round((await at()).y + (tall ? (await at()).height : 0))).toBe(tall ? height - 16 : 16);
+        await expect(page.locator('section.tx .deal__say')).toBeInViewport({ ratio: 1 });
+      }
+      // 목록을 내린 채 2층(둘뿐)을 눌러 목록이 확 짧아져도 누른 줄은 제자리 · 왼쪽 단의 높이도 그대로(문장이 바뀌어도 떨리지 않는다).
+      const fig = page.locator('section.tx .fstack--deal > button').first();
+      const [y, h] = [(await fig.boundingBox())!.y, (await at()).height];
+      for (const pressed of ['true', 'false']) {
+        await fig.click();
+        await expect(fig).toHaveAttribute('aria-pressed', pressed);
+        expect(Math.abs((await fig.boundingBox())!.y - y)).toBeLessThan(2);
+        expect(Math.abs((await at()).height - h)).toBeLessThan(1);
+      }
+      // 목록 끝까지 내려 왼쪽 단이 목록 끝에 걸린 자리에서도 — 되누르면 목록이 다시 길어져 단이 화면에 붙고, 그동안은 굴려도 줄이 안 움직인다.
+      await txRows.nth(8).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      // 단의 아래 끝을 붙는 자리(624)보다 조금 위(600)에 둔다 — 더 위면 붙는 구간을 안 지난다.
+      await stick.evaluate((el) => el.ownerDocument.defaultView!.scrollBy(0, el.getBoundingClientRect().bottom - 600));
+      expect(Math.abs((await at()).y + (await at()).height - 600)).toBeLessThan(2);
+      const endY = (await fig.boundingBox())!.y;
+      expect(endY).toBeGreaterThan(0);
+      for (const pressed of ['true', 'false']) {
+        await fig.click();
+        await expect(fig).toHaveAttribute('aria-pressed', pressed);
+        expect(Math.abs((await fig.boundingBox())!.y - endY)).toBeLessThan(2);
+      }
       await page.setViewportSize({ width: 1280, height: 720 });
     } else await expect(stick).toHaveCSS('position', 'static');
 
@@ -4457,6 +4484,34 @@ test.describe('긴 카드 창', () => {
     await expect(page.locator('section.tx .deal__sub--print')).toHaveText('일부 몫만 판 거래 1건');
     await expect(page.locator('section.tx .deal__sub--print')).toBeVisible();
     await page.emulateMedia({ media: null });
+
+    // 거래가 있는 층이 11줄 이상이면 줄을 낮추지만, 누르는 줄이라 44px 밑으로는 안 내려간다.
+    // 거래 100건 — 1층은 둘뿐, 나머지는 2~12층.
+    await mockFloorStack(page, Array.from({ length: 100 }, (_, i) => parcelTx({ floor_no: i < 2 ? 1 : 12 - (i % 11) })), Array.from({ length: 12 }, (_, i) => floorRow({ floor_no: 12 - i })));
+    await page.reload();
+    const dense = page.locator('section.tx .deal__fig--dense .fstack--deal > button');
+    await expect(dense).toHaveCount(12);
+    for (const r of await dense.all()) expect((await r.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if (page.viewportSize()!.width < 1280) return;
+
+    // 목록 머리가 화면 위로 나간 자리에서 1층(둘뿐)을 눌러도, 짧아진 오른쪽이 따라와 그 층의 목록이 화면 안에 있다.
+    const some = page.locator('section.tx .deal__some h4');
+    await dense.last().evaluate((el) => el.ownerDocument.defaultView!.scrollBy(0, el.getBoundingClientRect().top - 300));
+    expect((await page.locator('section.tx .deal__two').first().boundingBox())!.y).toBeLessThan(-100);
+    await dense.last().click();
+    await expect(some).toBeInViewport({ ratio: 1 });
+    // 100건을 다 편 채 층을 누르고 조금 더 내려 되눌러도 화면 둘보다 멀리 굴러가지 않는다(목록 맨 끝으로 가 버리지 않는다).
+    await dense.last().click();
+    await expect(txFold).toHaveText('나머지 90건 보기');
+    await txFold.click();
+    await expect(txShown).toHaveCount(100);
+    await dense.last().click();
+    await dense.last().evaluate((el) => el.ownerDocument.defaultView!.scrollBy(0, el.getBoundingClientRect().top - 200));
+    const scrolled = () => dense.first().evaluate((el) => el.ownerDocument.defaultView!.scrollY);
+    const from = await scrolled();
+    await dense.last().click();
+    await expect(txShown).toHaveCount(100);
+    expect(Math.abs((await scrolled()) - from)).toBeLessThanOrEqual(page.viewportSize()!.height * 2);
   });
 });
 
@@ -6235,7 +6290,7 @@ test.describe('PC 두 칸', () => {
 // 실거래 기록 카드의 두 칸(결정 0051 · 👤 41~43) — 그림이 깨져도 글자 시험은 초록이다.
 // 폭·자리·색은 CSS 라 jsdom(vitest)은 못 본다 — 넓은 화면(1280 두 칸)·휴대폰(412·360)·종이에서 여기서만 잰다.
 test.describe('실거래 그림', () => {
-  // 보통 거래 10(옥탑·지하·층 모름 포함 · ㎡당 최대 920만 → 축 1,000만) + 지분 둘(그림에서 빠진다).
+  // 보통 거래 10(옥탑·지하·층 모름 포함 · 1㎡ 최대 920만 · 구 1층 막대 끝 3,730만 → 축 4,000만) + 지분 둘(그림에서 빠진다).
   const TXS = [
     parcelTx({ floor_no: 1, contract_ym: '202605', unit_price: 9_200_000 }),
     parcelTx({ floor_no: 1, contract_ym: '202511', unit_price: 6_100_000 }),
@@ -6251,7 +6306,7 @@ test.describe('실거래 그림', () => {
     parcelTx({ floor_no: 1, contract_ym: '202401', unit_price: 1_000_000, is_share: true }),
   ];
 
-  test('BX. 층 그림(위가 고층 · 땅 위 하늘·땅 밑 흙 · 가장 최근만 노란 큰 점 · 자리 비례 · 눌러 바뀌는 설명 줄 · 지분 빠짐) + 구 단가(절반 범위 막대 · 지하는 점 하나씩) · 넘침 0 · 14px 이상 · 종이에 그대로', async ({
+  test('BX. 층 그림(위가 고층 · 땅 위 하늘·땅 밑 흙 · 가장 최근만 노란 큰 점 · 자리 비례 · 구 같은 층 막대 · 지분 빠짐) · 층을 누르면 문장과 목록이 그 층만 · 구 단가는 접힘(절반 범위 막대 · 지하는 점 하나씩) · 넘침 0 · 14px 이상 · 종이에 그대로', async ({
     page,
   }, testInfo) => {
     await mockOpenSigungu(page);
@@ -6286,31 +6341,61 @@ test.describe('실거래 그림', () => {
 
     // ① 이 땅 — 위가 고층 · 층 모름은 맨 아래 · 땅 위 하늘 / 땅 밑 흙 / 층 모름 흰 띠.
     const rows = fig.locator('.fstack__row');
-    await expect(rows.locator('.fstack__nm')).toHaveText(['옥탑', '5층', '3층', '2층', '1층', '지하 1층', '층 모름']);
+    await expect(rows.locator('.fstack__nm')).toHaveText(['옥탑 1건', '5층 1건', '3층 1건', '2층 2건', '1층 3건', '지하 1층 1건', '층 모름 1건']);
     await expect(rows.nth(0)).toHaveCSS('background-color', 'rgb(220, 235, 245)');
     await expect(rows.nth(5)).toHaveCSS('background-color', 'rgb(216, 211, 202)');
     await expect(rows.nth(6)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-    // 점 = 보통 거래 10 · 노란 큰 점 하나(가장 최근 · 1층 920만 → 축 1,000만의 92%) · 층 모름은 속 빈 점.
-    await expect(fig.locator('.fstack__dot')).toHaveCount(10);
-    const latest = fig.locator('.fstack__dot--new');
+    // 점 = 보통 거래 10 · 노란 큰 점 하나(가장 최근 · 1층 920만 → 축 4,000만의 23%) · 층 모름은 속 빈 점.
+    await expect(fig.locator('.fstack__plot .fstack__dot')).toHaveCount(10);
+    const latest = fig.locator('.fstack__plot .fstack__dot--new');
     await expect(latest).toHaveCount(1);
     await expect(latest).toHaveCSS('background-color', 'rgb(244, 189, 79)');
     await expect(rows.nth(6).locator('.fstack__dot')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     const plot = await box(rows.nth(4).locator('.fstack__plot'));
     const big = await box(latest);
     expect(big.width).toBeGreaterThan((await box(rows.nth(0).locator('.fstack__dot'))).width);
-    expect(Math.abs((mid(big) - plot.x) / plot.width - 0.92)).toBeLessThan(0.01);
+    expect(Math.abs((mid(big) - plot.x) / plot.width - 0.23)).toBeLessThan(0.01);
+    // 구 막대 — 표본이 찬 1층·2층 줄에만(3층 이상 0건 · 지하 · 층 모름에는 없다) · 1,380만~3,730만 = 34.5%~93.25%.
+    await expect(fig.locator('.fstack__plot .fstack__bar')).toHaveCount(2);
+    const half = await box(rows.nth(4).locator('.fstack__bar'));
+    expect(Math.abs((half.x - plot.x) / plot.width - 0.345)).toBeLessThan(0.01);
+    expect(Math.abs(half.width / plot.width - 0.5875)).toBeLessThan(0.01);
     // 눈금 글은 그 세로선 자리에 가운데로 선다.
     const labels = fig.locator('.fstack__scale > span:visible');
-    await expect(labels).toHaveText(['0', '500만', '1,000만']);
+    await expect(labels).toHaveText(['0', '2,000만', '4,000만']);
     expect(Math.abs(mid(await box(labels.nth(1))) - mid(plot))).toBeLessThan(1.5);
-    // 점을 누르면 설명 줄이 그 거래로 바뀐다 — 점 밖 6px 을 눌러도 잡힌다(누르는 자리 28px).
-    await expect(fig.locator('.deal__tip')).toContainText('2026년 5월, 1층');
-    await rows.nth(0).evaluate((el) => el.scrollIntoView({ block: 'center' }));
-    const roof = await box(rows.nth(0).locator('.fstack__dot'));
-    await page.mouse.click(mid(roof), roof.y - 6);
-    await expect(fig.locator('.deal__tip')).toContainText('2024년 10월, 옥탑 84.3㎡(26평). 3억 2,000만원, ㎡당 240만원');
-    await expect(fig).toHaveAttribute('aria-hidden', 'true');
+    // 층을 누르면 문장과 목록이 그 층만 — 처음 문장은 가장 최근 거래의 층(1층). 줄마다 44px 이상.
+    const say = fig.locator('.deal__say > p:visible');
+    const shown = card.locator('.deal__li:visible .deal__f');
+    await expect(say).toHaveText('이 건물 1층 거래는 3건이고, 1㎡에 500만원에서 920만원 사이였습니다. 강남구의 1층 상가 거래 213건은 절반이 1㎡에 1,380만원에서 3,730만원 사이였습니다.');
+    await expect(rows.locator('xpath=self::*[@aria-pressed="true"]')).toHaveCount(0);
+    for (const r of await rows.all()) expect((await box(r)).height).toBeGreaterThanOrEqual(44);
+    // 층마다 문장 길이가 달라도 상자 높이는 그대로.
+    const sayHeights: number[] = [];
+    for (const r of await rows.all()) {
+      await r.click();
+      sayHeights.push((await box(fig.locator('.deal__say'))).height);
+    }
+    expect(Math.max(...sayHeights) - Math.min(...sayHeights)).toBeLessThan(1);
+    await rows.nth(3).click();
+    await expect(rows.nth(3)).toHaveAttribute('aria-pressed', 'true');
+    await expect(rows.nth(3)).toHaveCSS('background-color', 'rgb(253, 243, 227)');
+    await expect(say).toContainText('이 건물 2층 거래는 2건이고, 1㎡에 390만원에서 420만원 사이였습니다.');
+    await expect(shown).toHaveText(['2층', '2층']);
+    await expect(card.locator('.deal__some .deal__sub')).toHaveText('2층 거래 2건');
+    expect((await box(card.getByRole('button', { name: '모든 층 보기' }))).height).toBeGreaterThanOrEqual(44);
+    await card.screenshot({ path: testInfo.outputPath(`bx-on-${testInfo.project.name}.png`) });
+    await card.getByRole('button', { name: '모든 층 보기' }).click();
+    await expect(shown).toHaveCount(10);
+    // 자판으로도 눌린다.
+    await rows.nth(6).focus();
+    await page.keyboard.press('Enter');
+    await expect(shown).toHaveText(['층 모름']);
+    await expect(say).toContainText('신고 자료에 층이 비어 있어 견줄 층이 없습니다.');
+
+    // 구 단가 칸은 접혀 있다 — 펴면 그대로 있다.
+    await expect(card.locator('.fstack--gu')).toBeHidden();
+    await card.getByRole('button', { name: '강남구 상가 전체의 층별 값' }).click();
 
     // ② 구 단가 — 축 4,000만(p75 3,730만 올림) → 막대 34.5% ~ 93.25% · 가운데값 줄 56.25% · 지하는 점 6 + 범위 + 건물 수.
     const gu = card.locator('.fstack--gu .fstack__row');
@@ -6332,10 +6417,10 @@ test.describe('실거래 그림', () => {
     // ③ 넓은 화면은 두 단(목록이 그림 오른쪽), 휴대폰은 한 단(아래) · 가장 작은 글자 14px · 글자끼리 겹침 0 · 카드 밖 0.
     const problems = () =>
       card.evaluate((el) => {
-        type El = { getBoundingClientRect(): { left: number; right: number; top: number; bottom: number; width: number }; children: { length: number }; textContent: string | null };
+        type El = { getBoundingClientRect(): { left: number; right: number; top: number; bottom: number; width: number }; children: { length: number }; textContent: string | null; closest(s: string): unknown };
         const c = (el as unknown as El).getBoundingClientRect();
         const leaves = ([...el.querySelectorAll('.deal *')] as unknown as El[]).filter(
-          (e) => e.children.length === 0 && (e.textContent ?? '').trim() !== '' && e.getBoundingClientRect().width > 0,
+          (e) => e.children.length === 0 && (e.textContent ?? '').trim() !== '' && e.getBoundingClientRect().width > 0 && !e.closest('.deal__say-off'),
         );
         const bad = leaves.filter((e) => e.getBoundingClientRect().right > c.right + 0.5 || e.getBoundingClientRect().left < c.left - 0.5).map((e) => `밖 ${e.textContent}`);
         leaves.forEach((a, i) =>
@@ -6348,7 +6433,7 @@ test.describe('실거래 그림', () => {
         );
         return bad;
       });
-    const list = await box(card.locator('.deal__li').first());
+    const list = await box(card.locator('.deal__li:visible').first());
     const figBox = await box(fig);
     if (phone) expect(list.y).toBeGreaterThan(figBox.y + figBox.height);
     else expect(list.x).toBeGreaterThan(figBox.x + figBox.width);
@@ -6361,20 +6446,24 @@ test.describe('실거래 그림', () => {
     await expect(card.locator('.fstack__axis').first()).toHaveCSS('font-size', phone ? '14px' : '15px');
     await card.screenshot({ path: testInfo.outputPath(`bx-tx-${testInfo.project.name}.png`) });
 
-    // ④ 종이 — 접힌 거래·지분이 전부 · 그림이 그대로(폭 0 백지 아님) · 한 단 · 땅 위/밑은 굵은 땅금으로도 갈린다 · 가장 작은 글자 12px.
+    // ④ 종이 — 층을 고른 채(층 모름) 뽑아도 접힌 거래·지분이 전부 · 그림이 그대로(폭 0 백지 아님) · 한 단 · 땅 위/밑은 굵은 땅금으로도 갈린다 · 가장 작은 글자 12px.
     await page.emulateMedia({ media: 'print' });
+    await expect(rows.nth(6)).toHaveAttribute('aria-pressed', 'true');
     await expect(card.locator('.deal__li:visible')).toHaveCount(12);
-    expect((await box(rows.nth(4).locator('.fstack__plot'))).width).toBeGreaterThan(100);
-    expect((await box(card.locator('.deal__li').first())).y).toBeGreaterThan((await box(fig)).y);
+    await expect(card.locator('.deal__some')).toBeHidden();
+    await expect(card.locator('.deal__sub:visible', { hasText: '최근 것부터' })).toHaveText('거래 10건, 최근 것부터');
+    await expect(card.locator('.fstack--gu')).toBeVisible();
+    expect((await box(rows.nth(4).locator('.fstack__plot'))).width).toBeGreaterThan(60);
+    expect((await box(card.locator('.deal__li:visible').first())).y).toBeGreaterThan((await box(fig)).y);
     await expect(fig).toHaveCSS('break-inside', 'avoid');
-    // 한 거래가 한 줄(달 · 층 · 넓이 · ㎡당 · 값이 왼쪽부터) · 넓은 종이에는 눈금 글 전부. 폭은 A4 만큼(휴대폰에서 뽑아도 종이는 A4 다).
+    // 한 거래가 한 줄(달 · 층 · 넓이 · 1㎡ 값 · 금액이 왼쪽부터) · 넓은 종이에는 눈금 글 전부. 폭은 A4 만큼(휴대폰에서 뽑아도 종이는 A4 다).
     await page.setViewportSize({ width: 720, height: 1000 });
-    const cells = await Promise.all(['m', 'f', 's', 'v', 'p'].map((c) => box(card.locator('.deal__li').first().locator(`.deal__${c}`))));
+    const cells = await Promise.all(['m', 'f', 's', 'v', 'p'].map((c) => box(card.locator('.deal__li:visible').first().locator(`.deal__${c}`))));
     cells.slice(1).forEach((c, k) => {
       expect(c.x).toBeGreaterThan(cells[k].x);
       expect(Math.abs(c.y + c.height / 2 - cells[k].y - cells[k].height / 2)).toBeLessThan(4);
     });
-    await expect(labels).toHaveText(['0', '250만', '500만', '750만', '1,000만']);
+    await expect(labels).toHaveText(['0', '1,000만', '2,000만', '3,000만', '4,000만']);
     // 종이 95%(결정 0038 V3)라 3px 이 2.1px 로 내려앉는다 — 옆 줄(1px 남짓)보다 굵은지만 본다.
     await expect(rows.nth(5)).toHaveCSS('border-top-width', /^[23]/);
     await expect(rows.nth(4)).toHaveCSS('border-top-width', /^[01]/);

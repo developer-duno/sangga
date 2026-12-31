@@ -2,7 +2,7 @@
  * 실거래 기록 카드의 두 칸(결정 0051) — 값을 자리(%)·겹(px)으로 바꾸는 순수 함수만 둔다.
  *
  *  ① 구 단가 칸 — 층대 줄마다 절반 범위 막대 + 가운데값 줄 · 지하는 거래마다 점 하나.
- *  ② 이 땅 거래 칸 — 거래를 그 층 자리에 점으로(가로 = ㎡당 단가 · 세로 = 층).
+ *  ② 이 땅 거래 칸 — 거래를 그 층 자리에 점으로(가로 = ㎡당 단가 · 세로 = 층) + 구 같은 층대의 절반 범위 막대 + 층마다 한 문장.
  *
  * 지키는 것(viz.ts 와 같다): DOM 을 재지 않는다(가로는 전부 % · 겹 높이만 px) · 없는 값은 0 으로 그리지 않는다 ·
  * 비율을 글자로 내지 않는다(결정 0033).
@@ -65,29 +65,28 @@ export function txAxis(values: readonly number[], refWidth: number): TxAxis | nu
 
 /** 점 지름(px · CSS `.fstack__dot` 과 짝) · 겹의 간격 · 한 줄에 쌓는 겹 수(그 뒤로는 쌓지 않고 겹치게 둔다 — 건수는 오른쪽에 있다). */
 const DOT_STEP = 13;
-export const TX_DOT_LAYERS = 7;
 /**
- * 구 칸 지하 띠의 겹 한도 — 띠가 하나뿐이고 같은 값이 여럿이라 더 쌓는다(가려진 점이 있으면 「10건」과 점 수가 달라 보인다).
- * 강남 10건은 9겹이면 된다. 한계: 좁은 값 범위에 여럿이 몰리는 구가 생기면(같은 값이면 16건부터) 다시 겹친다 — 그때는 점 대신 다른 그림을 고른다.
+ * 가려진 점이 있으면 「12건」과 점 수가 달라 보인다 — 그래서 넉넉히 쌓는다. 한계: 한 줄에서 같은 값이 16건을 넘으면 다시 겹친다
+ * (줄 하나가 약 220px 이라 더 쌓지 않는다) — 그런 곳이 흔해지면 점 대신 다른 그림을 고른다.
  */
-export const TX_DOT_LAYERS_GU = 15;
+export const TX_DOT_LAYERS = 15;
 /**
  * 그림 칸의 기준 폭(px) — `deal` · `gu` = 390px 휴대폰의 칸 폭(눈금 글을 고르는 폭 · `deal` 은 점 자리도), `guDot` = 360px 휴대폰의 구 칸 폭(지하 점 자리).
  * 실제 칸이 더 넓으면 점 사이가 벌어질 뿐이고, 더 좁으면 옆 점과 조금 겹친다.
  */
-export const TX_DOT_REF = { deal: 170, gu: 118, guDot: 88 } as const;
+export const TX_DOT_REF = { deal: 150, gu: 118, guDot: 88 } as const;
 
 /**
  * 점마다 위아래로 비킬 거리(px · 0 = 줄 한가운데 · 양수 = 아래). 앞의 점부터 가운데 → 위 → 아래 … 차례로 빈 겹에 놓는다.
- * `layers` 겹이 다 찼으면 가장 덜 겹치는 겹에 놓는다. `big` = 그 차례의 점은 큰 점(가장 최근 거래)이라 조금 더 비킨다.
+ * 겹이 다 찼으면 가장 덜 겹치는 겹에 놓는다. `big` = 그 차례의 점은 큰 점(가장 최근 거래)이라 조금 더 비킨다.
  */
-export function packDots(xs: readonly number[], refWidth: number, big: number | null = null, layers = TX_DOT_LAYERS): number[] {
+export function packDots(xs: readonly number[], refWidth: number, big: number | null = null): number[] {
   const put: Array<{ x: number; y: number; big: boolean }> = [];
   xs.forEach((pct, i) => {
     const x = (pct / 100) * refWidth;
     const me = i === big;
     let best = { y: 0, room: -Infinity };
-    for (let k = 0; k < layers; k += 1) {
+    for (let k = 0; k < TX_DOT_LAYERS; k += 1) {
       const y = k === 0 ? 0 : (k % 2 ? -1 : 1) * Math.ceil(k / 2) * DOT_STEP;
       const room = Math.min(Infinity, ...put.map((q) => Math.hypot(q.x - x, q.y - y) - (me || q.big ? DOT_STEP + 3 : DOT_STEP)));
       if (room > best.room + 1e-9) best = { y, room };
@@ -98,12 +97,32 @@ export function packDots(xs: readonly number[], refWidth: number, big: number | 
   return put.map((q) => q.y);
 }
 
-/** 겹을 담는 줄 높이(px) — `min` 은 점이 한 겹일 때의 높이. */
-function rowHeight(ys: readonly number[], min: number): number {
-  return Math.max(min, Math.max(0, ...ys.map(Math.abs)) * 2 + 34);
+/** 겹을 담는 줄 높이(px) — 한 겹이면 34. 줄의 최소 높이는 CSS 가 정한다. */
+function rowHeight(ys: readonly number[]): number {
+  return Math.max(0, ...ys.map(Math.abs)) * 2 + 34;
+}
+
+/** 값들의 폭 「453~1,141만」 — 값이 하나뿐이면 「962만」, 없으면 null. */
+export function txRangeText(units: readonly number[]): string | null {
+  if (units.length === 0) return null;
+  const lo = formatManWon(Math.min(...units));
+  const hi = formatManWon(Math.max(...units));
+  return lo === hi ? lo : `${lo.replace(/만$/, '')}~${hi}`;
 }
 
 // ── ① 구 단가 칸 ────────────────────────────────────────────────────────────────
+
+/**
+ * 층 → 구 실거래 층대 이름(Stage A · `mv_sigungu_tx_stats` 의 정의 그대로 — 옥탑 99 는 '3층이상').
+ * ⓘ 층 번호 0 은 없다(절대 규칙 4) — 들어오면 '3층이상' 으로 가지 않게 null.
+ */
+export function txBandOf(floorNo: number): string | null {
+  if (floorNo < 0) return '지하';
+  if (floorNo === 1) return '1층';
+  if (floorNo === 2) return '2층';
+  if (floorNo >= 3) return '3층이상';
+  return null;
+}
 
 /**
  * 층대 줄이 가운데값을 내나 — 구 단가 칸 · 층별 공표값 카드(`floorGap.ts`) · 역할 요약 판(`roleSummary.ts`)이 이 함수 하나로 가린다.
@@ -158,19 +177,25 @@ export type BasementView = {
   buildings: number | null;
 };
 
+/** 지하 낱건이 요약표의 건수만큼 다 왔을 때만 쓴다(서버 상한 100) — 일부만 세고 전부인 척하지 않는다. 아니면 빈 목록. */
+export function basementComplete(stats: readonly SigunguTxStat[], rows: readonly SigunguBasementTx[] | null): readonly SigunguBasementTx[] {
+  return rows !== null && rows.length >= (stats.find((s) => s.floor_band === '지하')?.n ?? 0) ? rows : [];
+}
+
+/** 지하 거래가 나온 건물 수 — 거래가 없거나 땅을 모르는 거래가 섞이면 null. */
+function basementBuildings(rows: readonly SigunguBasementTx[]): number | null {
+  return rows.length > 0 && rows.every((t) => t.building_no !== null) ? new Set(rows.map((t) => t.building_no)).size : null;
+}
+
 /** 지하 거래 낱건 → 점과 범위. ⛔ 가운데값은 여기에도 없다. */
 export function basementView(rows: readonly SigunguBasementTx[], maxWon: number): BasementView {
   const xs = rows.map((t) => pctOf(t.unit_price, maxWon) ?? 0);
-  const ys = packDots(xs, TX_DOT_REF.guDot, null, TX_DOT_LAYERS_GU);
-  const units = rows.map((t) => t.unit_price);
-  const lo = formatManWon(Math.min(...units));
-  const hi = formatManWon(Math.max(...units));
-  const known = rows.every((t) => t.building_no !== null);
+  const ys = packDots(xs, TX_DOT_REF.guDot);
   return {
     dots: xs.map((x, i) => ({ x, y: ys[i] })),
-    height: Math.max(76, rowHeight(ys, 0)),
-    range: lo === hi ? lo : `${lo.replace(/만$/, '')}~${hi}`,
-    buildings: known ? new Set(rows.map((t) => t.building_no)).size : null,
+    height: Math.max(76, rowHeight(ys)),
+    range: txRangeText(rows.map((t) => t.unit_price)) ?? '',
+    buildings: basementBuildings(rows),
   };
 }
 
@@ -201,6 +226,11 @@ export function dealFloorText(floorNo: number | null): string {
   return floorNo === null || floorNo === 0 ? '층 모름' : formatFloor(floorNo, null);
 }
 
+/** 거래가 서는 층 줄 — 층 모름(0 포함)은 null. */
+export function dealFloorKey(t: ParcelTransaction): number | null {
+  return t.floor_no === 0 ? null : t.floor_no;
+}
+
 /** 「200.5㎡(61평)」 — 좁은 칸에서 평만 다음 줄로 떨어지지 않게 띄어쓰기 없이. */
 export function dealAreaText(m2: number | null): string {
   return formatArea(m2).replace(' (', '(');
@@ -215,8 +245,31 @@ export type DealRow = {
   /** `i` = 거래 목록에서의 차례(0 = 가장 최근) · `x` % · `y` 비킨 px. */
   dots: Array<{ i: number; x: number; y: number }>;
   height: number;
+  /** ㎡당 값이 있는 거래의 값들(원). */
+  units: number[];
+  /** 구의 같은 층대 거래 절반이 모인 범위(축 위 %) — `txHalf` 가 없으면 null. */
+  bar: { left: number; width: number } | null;
 };
-export type DealPlot = { rows: DealRow[]; axis: TxAxis; /** ㎡당 값이 없어 점이 없는 거래 수. */ skipped: number };
+export type DealPlot = {
+  rows: DealRow[];
+  axis: TxAxis;
+  /** ㎡당 값이 없어 점이 없는 거래 수. */
+  skipped: number;
+  /** 층이 많아 줄을 낮춘다. */
+  dense: boolean;
+};
+
+/** 층 → 구 요약표의 같은 층대 줄. ⛔ 층 모름은 견줄 층이 없다(「층미상」 줄에 값이 있어도 쓰지 않는다). */
+function statOf(floor: number | null, stats: readonly SigunguTxStat[]): SigunguTxStat | null {
+  const band = floor === null ? null : txBandOf(floor);
+  return stats.find((s) => s.floor_band === band) ?? null;
+}
+
+/** 견줄 막대의 양 끝(원) — 값을 내는 층대(`txStatShowsValue` — 표본 5건 · 지하 아님)이고 사분위에 폭이 있을 때만. */
+function txHalf(s: SigunguTxStat | null): [number, number] | null {
+  if (s === null || !txStatShowsValue(s) || s.p25_unit_price === null || s.p75_unit_price === null) return null;
+  return s.p25_unit_price < s.p75_unit_price ? [s.p25_unit_price, s.p75_unit_price] : null;
+}
 
 /** 층이 이만큼이면 줄 높이를 줄인다. */
 export const TX_DENSE_ROWS = 11;
@@ -224,16 +277,20 @@ export const TX_DENSE_ROWS = 11;
 /**
  * 거래(지분 뺀 것 · 최신순) → 층마다 한 줄. 위가 고층(옥탑 99 가 맨 위) · 땅 밑은 그 아래 · 「층 모름」은 맨 아래.
  * 찍을 점이 하나도 없으면 null. ㎡당 값이 없는 거래는 점 없이 줄의 건수에만 든다.
+ * 줄마다 구(`stats`)의 같은 층대 막대를 얹는다 — 가로 눈금은 점과 막대를 함께 담는다.
  */
-export function dealPlot(deals: readonly ParcelTransaction[]): DealPlot | null {
+export function dealPlot(deals: readonly ParcelTransaction[], stats: readonly SigunguTxStat[] = []): DealPlot | null {
   const has = (v: number | null): v is number => v !== null && Number.isFinite(v) && v > 0;
-  const axis = txAxis(deals.map((t) => t.unit_price).filter(has), TX_DOT_REF.deal);
-  if (axis === null) return null;
+  const own = deals.map((t) => t.unit_price).filter(has);
+  if (own.length === 0) return null;
   const groups = new Map<number | null, number[]>();
   deals.forEach((t, i) => {
-    const f = t.floor_no === 0 ? null : t.floor_no;
+    const f = dealFloorKey(t);
     groups.set(f, [...(groups.get(f) ?? []), i]);
   });
+  const halves = [...groups.keys()].map((f) => txHalf(statOf(f, stats))?.[1] ?? 0);
+  const axis = txAxis([...own, ...halves], TX_DOT_REF.deal);
+  if (axis === null) return null;
   const dense = groups.size >= TX_DENSE_ROWS;
   const rows = [...groups.entries()]
     .sort(([a], [b]) => (b ?? -Infinity) - (a ?? -Infinity))
@@ -241,14 +298,60 @@ export function dealPlot(deals: readonly ParcelTransaction[]): DealPlot | null {
       const shown = ids.filter((i) => has(deals[i].unit_price));
       const xs = shown.map((i) => pctOf(deals[i].unit_price, axis.max) as number);
       const latest = shown.indexOf(0);
+      const half = txHalf(statOf(floor, stats));
       const ys = packDots(xs, TX_DOT_REF.deal, latest < 0 ? null : latest);
       return {
         floor,
         zone: floor === null ? 'unknown' : floor < 0 ? 'earth' : 'sky',
         n: ids.length,
         dots: shown.map((i, k) => ({ i, x: xs[k], y: ys[k] })),
-        height: dense && ys.every((y) => y === 0) ? 30 : rowHeight(ys, dense ? 30 : 46),
+        height: rowHeight(ys),
+        units: shown.map((i) => deals[i].unit_price as number),
+        bar: half && rangePct(half[0], half[1], axis.max),
       };
     });
-  return { rows, axis, skipped: deals.filter((t) => !has(t.unit_price)).length };
+  return { rows, axis, skipped: deals.length - own.length, dense };
+}
+
+const won = (v: number) => formatManWon(v).replace(/만$/, '만원');
+/** 「1㎡에 336만원에서 1,037만원 사이」 · 적는 값이 같으면 「1㎡에 950만원」. */
+const spanText = (lo: number, hi: number) => (won(lo) === won(hi) ? `1㎡에 ${won(lo)}` : `1㎡에 ${won(lo)}에서 ${won(hi)} 사이`);
+const was = (s: string) => `${s}${s.endsWith('원') ? '이었' : '였'}습니다.`;
+
+/**
+ * 층 하나를 두 문장으로 — 이 건물의 값 + 구의 같은 층대 값. ⛔ 두 값을 견준 판정(싸다·비싸다·몇 %)이나 새 나누기·빼기 값은 만들지 않는다
+ * (확정 설계 4). `basement` 는 다 온 낱건만(`basementComplete`) · `cap` = 서버가 끊은 건수(안 끊겼으면 null).
+ */
+export function dealSay(
+  row: Pick<DealRow, 'floor' | 'n' | 'units'>,
+  stats: readonly SigunguTxStat[],
+  basement: readonly SigunguBasementTx[],
+  cap: number | null,
+): { /** 「이 건물」 뒤에 바로 붙는 말(「 1층」 · 층 모름은 「에서 층이 안 적힌」). */ floor: string; own: string; gu: string } {
+  const count = (n: number) => n.toLocaleString('ko-KR');
+  const own = `거래는 ${cap === null ? '' : `최근 ${count(cap)}건 안에 `}${count(row.n)}건${
+    row.units.length === 0 ? '입니다.' : `이고, ${was(spanText(Math.min(...row.units), Math.max(...row.units)))}`
+  }`;
+  const s = statOf(row.floor, stats);
+  const nm = stats.find((x) => x.sigungu_nm)?.sigungu_nm ?? '이 구';
+  const half = txHalf(s);
+  let gu = '';
+  if (row.floor === null) gu = '신고 자료에 층이 비어 있어 견줄 층이 없습니다.';
+  else if (s !== null) {
+    const under = row.floor < 0;
+    const what = `${s.floor_band === '3층이상' ? '3층 이상' : s.floor_band}${under ? '' : ' 상가'} 거래`;
+    const places = under ? basementBuildings(basement) : null;
+    const n = under && basement.length > 0 ? basement.length : s.n;
+    if (s.n === 0) gu = `${nm}에는 견줄 ${what}가 없습니다.`;
+    else if (under && n >= TX_MIN_SAMPLE)
+      gu =
+        places === null
+          ? `${nm}에서 층이 적힌 지하 거래는 ${count(n)}건입니다. 지하는 층이 빈 채 신고되는 일이 많아 견줄 값을 적지 않습니다.`
+          : `${nm} 지하 거래 ${count(n)}건은 건물 ${count(places)}곳에서만 나와 견줄 값을 적지 않습니다.`;
+    else if (!txStatShowsValue(s))
+      gu = `${nm}${under ? '' : '의'} ${what}는 ${places === null ? '' : `건물 ${count(places)}곳의 `}${count(n)}건뿐이라 견줄 값을 적지 않습니다.`;
+    else if (half === null) gu = `${nm}의 ${what} ${count(s.n)}건의 가운데값은 ${was(`1㎡에 ${won(s.median_unit_price as number)}`)}`;
+    else gu = `${nm}의 ${what} ${count(s.n)}건은 절반이 ${was(spanText(half[0], half[1]))}`;
+  }
+  return { floor: row.floor === null ? '에서 층이 안 적힌' : ` ${dealFloorText(row.floor)}`, own, gu };
 }

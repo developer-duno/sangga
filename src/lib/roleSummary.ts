@@ -15,9 +15,9 @@ import type {
 import type { ViewerRole } from './sectionCards';
 import { chipMatch, type FounderChip } from './founderChips';
 import { pairBasePrices, type BasePriceRow } from './basePrice';
-import { TX_STAT_BADGE, baseSub, txBandOf } from './floorGap';
+import { TX_STAT_BADGE, baseSub } from './floorGap';
 import { TX_LIST_CAP, TX_OPEN_SINCE_LABEL } from './appConstants';
-import { txNoValueText, txStatShowsValue } from './txViz';
+import { txBandOf, txNoValueText, txStatShowsValue } from './txViz';
 import { LAND_PRICE_BADGE, LAND_PRICE_NOTE, formatLandPriceAmount } from './landPrice';
 import { defaultBldType, rentSummary, toRentRows } from './rentStats';
 import {
