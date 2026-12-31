@@ -537,6 +537,8 @@ class TestAnonExposure:
             "api.search_buildings", "api.search_scope", "api.list_open_sigungu",
             "api.list_building_districts",
             "api.list_parcel_transactions", "api.get_sigungu_tx_stats",
+            # 구의 지하 거래 낱건(2026-12-31d · 결정 0051) — 땅 번호·주소는 안 나간다(그 답 안에서 매긴 번호만).
+            "api.list_sigungu_basement_tx",
             # ⓘ api.list_price_bands(Stage B 참고 시세)는 결정 0041(2026-10-18a)로 지웠다.
             "api.list_industry_mix", "api.list_industry_detail",
             # 업종별 층 분포(2026-10-09b · 물결 2-2). 요약표 mv_district_industry_floor 와 층 묶음
@@ -620,11 +622,11 @@ class TestAnonExposure:
             "api.count_usage",
             "api.get_usage_signal",
         )
-        # 읽기 4 + 부르기 37 = `--check` 총계 41(2026-12-31a 결정 0048 방문 세는 장치 39 → 41 · 2026-11-02a 결정 0045 PR⑥ 지하철 38 → 39 · 2026-11-01b 결정 0045 PR⑤ 대전 상권 인구 37 → 38 · 그 앞 이력:2026-10-12a 업종 비중 비교로 30 → 31 · 2026-10-13a 중분류로 31 → 32 ·
+        # 읽기 4 + 부르기 38 = `--check` 총계 42(2026-12-31d 결정 0051 구의 지하 거래 낱건 41 → 42 · 2026-12-31a 결정 0048 방문 세는 장치 39 → 41 · 2026-11-02a 결정 0045 PR⑥ 지하철 38 → 39 · 2026-11-01b 결정 0045 PR⑤ 대전 상권 인구 37 → 38 · 그 앞 이력:2026-10-12a 업종 비중 비교로 30 → 31 · 2026-10-13a 중분류로 31 → 32 ·
         # 2026-10-18a 결정 0041 로 참고 시세·성적표 둘을 빼 32 → 30 · 2026-10-24a 층 목록 업종 띠로 30 → 31 ·
         # 2026-10-24b 임대 8분기 흐름으로 31 → 32 · 2026-10-25a 개업·폐업 전부 보기로 32 → 33 ·
         # 2026-10-29a 결정 0044 대전 동네 폐업으로 33 → 34 · 2026-10-31a 결정 0045 서울 4종 34 → 36 · 2026-11-01a 결정 0045 PR④ 가게 이력 36 → 37).
-        assert len(post_load.ANON_READABLE_ALLOWLIST) + len(post_load.ANON_CALLABLE_ALLOWLIST) == 41
+        assert len(post_load.ANON_READABLE_ALLOWLIST) + len(post_load.ANON_CALLABLE_ALLOWLIST) == 42
 
     def test_pending_list_is_empty_after_2026_09_05a(self):
         """⛔ **비어 있어야 한다** — 잔존 노출 9개는 2026-09-05a 로 닫혔다.

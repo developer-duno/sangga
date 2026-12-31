@@ -233,7 +233,8 @@ describe('TxFlowSection — 자료가 있을 때', () => {
     expect(container.querySelector('.grade__badge')?.textContent).toBe('A등급 · 실거래 집계');
     const src = container.querySelector('.flow__src')?.textContent ?? '';
     // 각주의 두 시점은 **상수에서 온 값**이다(화면에 박은 글자가 아니다).
-    expect(src).toContain('2017');
+    expect(src).toContain('2017년부터는 지하층 거래가 층이 빈 채로 신고 자료에 들어와 이 칸에 섞여 있습니다.');
+    expect(src).not.toContain('아예 없어'); // 대장으로 가린 지하 거래가 「지하」로 보인다(결정 0050)
     expect(src).toContain('2024년 1월');
     expect(src).toContain('집합');
     // 모집단 — 단가는 지분 거래를 뺀다(건수는 센다 · 2026-10-08a).

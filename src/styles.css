@@ -40,6 +40,12 @@
   --ind-edu: #eda100;
   --ind-realty: #e87ba4;
   --ind-other: #9a9ca6;
+  /* 층으로 세운 그림(결정 0051 · 👤 41) — 땅 위 하늘 · 땅 밑 흙 · 벽(점·테두리) · 불 켜진 창(가장 최근 거래) · 절반 범위 막대. */
+  --sky: #dcebf5;
+  --earth: #d8d3ca;
+  --wall: #2b4a63;
+  --lit: #f4bd4f;
+  --range: #7f9bb0;
 
   color-scheme: light;
 }
@@ -1955,393 +1961,577 @@ body {
   background: #fafbfd;
 }
 
-.tx__block + .tx__block {
-  margin-top: 18px;
-  padding-top: 16px;
+/* ── 거래 칸 · 구 단가 칸 (결정 0051 · TxCards.tsx) ─────────────────────────────────
+   글은 카드 안쪽 폭 · 층 그림(`.fstack`)은 카드 양 끝까지. 칸이 700px 이상이면 두 단(그림 | 목록 · 1280 화면에서 약 730px).
+   휴대폰 카드는 안쪽이 270px 안팎이라 이름·건수 칸을 줄여 그림 칸을 넓힌다(아래 `max-width: 400px` 묶음).
+   ⛔ 종이는 아래 `@media print` 묶음에서 한 단으로 풀고 글자를 줄인다(8.5pt 아래로는 안 내린다). */
+.deal {
+  container-type: inline-size;
+  padding-bottom: 14px;
+  font-size: 17px;
+  line-height: 1.6;
+  word-break: keep-all;
+  font-variant-numeric: tabular-nums;
+}
+
+.deal + .deal {
+  margin: 14px -16px 0;
+  padding: 24px 16px 14px;
   border-top: 1px solid var(--line);
 }
 
-.tx__sub {
-  margin: 0 0 8px;
-  font-size: 13.5px;
-  font-weight: 600;
+/* 이 건물 칸 안에 접혀 든 구 단가 칸. */
+.deal .deal {
+  margin-top: 18px;
 }
 
-.tx__cap {
+.deal p,
+.deal h4,
+.deal h5 {
+  margin: 0;
+}
+
+.deal .deal__q {
+  font-size: 21px;
+  line-height: 1.4;
+}
+
+.deal .deal__lead {
+  margin-top: 12px;
+  color: var(--muted);
+}
+
+.deal__big {
+  font-size: 35px;
+  font-weight: 800;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+
+.deal__nb {
+  white-space: nowrap;
+}
+
+.deal .deal__sub {
+  margin: 34px 0 10px;
+  font-size: 19px;
+  line-height: 1.45;
+}
+
+.deal__cap {
   color: var(--muted);
   font-weight: 400;
 }
 
-.tx__list,
-.tx__bands {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-variant-numeric: tabular-nums;
-}
-
-.tx__list li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  padding: 6px 0;
-  border-bottom: 1px dashed var(--line);
-  font-size: 13px;
-}
-
-.tx__list li:last-child {
-  border-bottom: none;
-}
-
-.tx__floor {
-  min-width: 62px;
-  font-weight: 600;
-}
-
-.tx__when,
-.tx__area,
-.tx__unit,
-.tx__kind {
+.deal .deal__src {
+  margin-top: 14px;
   color: var(--muted);
+  font-size: 15px;
+  line-height: 1.65;
 }
 
-.tx__price {
-  font-weight: 600;
+.deal__src b,
+.deal .deal__src--ink {
+  color: var(--text);
 }
 
-/* 지분 거래 꼬리표(2026-10-08a) — 거래 유형 옆 작은 글자. 거래를 숨기지 않고 "이 줄은 일부 몫"
-   이라는 사실만 표시한다(설명은 목록 아래 .tx__share-note 한 줄). */
-.tx__share {
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--warn-bg);
-  border: 1px solid var(--warn-line);
-  color: var(--under);
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.6;
+.deal .deal__src--ink {
+  font-size: 17px;
 }
 
-.tx__bands li {
+/* 층마다 한 줄 — 이름 | 그림 | 값·건수. 층 이름과 그림은 카드 양 끝까지 칠한다(-16px = `.tx` 의 안쪽 여백). */
+.fstack {
+  --l: 78px;
+  --r: 52px;
+  /* 두 단이면 칸 안에 머문다(--bleed: 0 · 아래 700px 묶음). */
+  margin: 0 calc(-1 * var(--bleed, 16px));
+}
+
+.fstack--deal {
+  --r: 122px;
+}
+
+.fstack--gu {
+  --r: 116px;
+  margin-top: 22px;
+}
+
+.fstack__row,
+.fstack__axis {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: baseline;
-  padding: 6px 0;
-  font-size: 13px;
-}
-
-.tx__band {
-  font-weight: 600;
-}
-
-.tx__spread {
-  color: var(--muted);
-}
-
-/* 표본이 모자라 수치를 적지 않는 층대. 숨기는 것이 아니라 "왜 없는지"를 말하는 자리다. */
-.tx__val--none {
-  color: var(--muted);
-  font-style: italic;
-}
-
-.tx__n {
-  color: var(--muted);
-  font-size: 12.5px;
-}
-
-.tx__note,
-.tx__src {
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-/* ── 그림: 구 층대별 단가 띠 (결정 0038 B · V2) ─────────────────────────────────────
-   넓은 화면·종이 = 층대 | 띠 | 글(지금 글 그대로) | 표본. 띠 = p25~p75 · 세로 눈금 = 가운데값 · 축 = 0 ~ 블록 상한(아래 `.tx__axis`).
-   사실 색(호박 — 값은 viz.ts 가 인라인으로 준다) · 값을 안 내는 줄은 "–"(까닭 「표본 부족」은 옆 글 그대로).
-   ⛔ 띠 칸 말고는 전부 **고정 폭**이다 — 표본 칸을 `auto` 로 두면 줄마다 글 폭이 달라 띠 칸 폭이 줄마다 달라지고,
-      같은 ㎡당 값이 줄마다 다른 자리에 선다(축 글 줄과도 어긋난다).
-   ⓘ 휴대폰은 `@media screen and (max-width: 720px)` 묶음에서 글을 아래 줄로(층대 | 띠 / 글 | 표본).
-   ⛔ 크기는 % 로만 — DOM 을 재지 않는다(접힌 카드는 폭 0 · 종이 백지 · §2-3). */
-.tx__bands--viz li {
-  grid-template-columns: 72px minmax(0, 2fr) minmax(0, 3fr) 88px;
+  grid-template-columns: var(--l) minmax(0, 1fr) var(--r);
   align-items: center;
+  padding: 0 16px;
 }
 
-.tx__bands--viz .tx__n {
+/* 이 건물 그림의 줄은 단추다 — 단추의 제 모양을 지운다. */
+button.fstack__row {
+  width: 100%;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.fstack__row:focus-visible {
+  outline-offset: -3px;
+}
+
+/* 고른 줄 — 종이에서는 고른 표시를 안 남긴다(종이에는 거래가 전부 나온다). */
+@media screen {
+  button.fstack__row[aria-pressed='true'] {
+    background: var(--warn-bg);
+    box-shadow: inset 6px 0 0 var(--accent);
+  }
+}
+
+.fstack__row--sky {
+  background: var(--sky);
+}
+
+.fstack__row--earth {
+  background: var(--earth);
+}
+
+.fstack__row--unknown {
+  background: var(--card);
+}
+
+.fstack__row + .fstack__row--sky,
+.fstack__row--earth + .fstack__row--earth {
+  border-top: 1px solid #fff9;
+}
+
+.fstack__nm {
+  font-weight: 700;
+  line-height: 1.25;
   white-space: nowrap;
 }
 
-.tx__viz {
+.fstack__nm small {
   display: block;
-  min-width: 0;
+  color: #4a5966;
+  font-size: 15px;
+  font-weight: 400;
 }
 
-/* 값을 안 내는 줄의 "–" — 까닭 글은 옆(`.tx__val--none`)에 그대로 있다. */
-.tx__viz--none {
+.fstack__n {
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 16px;
+  line-height: 1.3;
+  text-align: right;
+  white-space: nowrap;
 }
 
-.tx__track {
-  position: relative;
+.fstack__n strong {
   display: block;
-  height: 12px;
-  border: 1px solid;
+  color: var(--text);
+  font-size: 18px;
+}
+
+/* 하늘·흙 바탕 위의 흐린 글은 한 단계 짙게(대비 4.5 이상). */
+.fstack__row--sky .fstack__n,
+.fstack__row--earth .fstack__n {
+  color: #4a5966;
+}
+
+.fstack__none {
+  grid-column: 2 / -1;
+  padding: 18px 0;
+}
+
+.fstack__plot {
+  height: var(--h);
+  position: relative;
+  isolation: isolate;
+  display: block;
+}
+
+/* 이 건물 줄의 최소 높이 — 누르는 줄이라 44px 아래로 안 내린다. */
+.fstack--deal .fstack__plot {
+  height: max(58px, var(--h));
+}
+
+.deal__fig--dense .fstack__plot {
+  height: max(44px, var(--h));
+}
+
+/* 세로 눈금선 — 칸 수(--t)는 축을 셈하는 쪽(txViz.ts `txAxis`)이 준다. */
+.fstack__plot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: repeating-linear-gradient(90deg, #16202a24 0 1px, transparent 1px calc((100% - 1px) / var(--t, 1)));
+}
+
+.fstack__dot {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--wall);
+}
+
+.fstack__dot--hollow {
+  border-color: var(--wall);
+  background: #fff;
+}
+
+.fstack__dot--new {
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  border: 3px solid var(--wall);
+  background: var(--lit);
+}
+
+.fstack__bar {
+  position: absolute;
+  top: 50%;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 4px;
+  background: var(--range);
+}
+
+/* 이 건물 줄의 구 막대 — 점 뒤에 넓게 깔린다. */
+.fstack--deal .fstack__bar {
+  z-index: -1;
+  min-width: 3px;
+  height: 30px;
+  margin-top: -15px;
   border-radius: 3px;
 }
 
-.tx__range {
+.fstack__med {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 50%;
+  width: 5px;
+  height: 30px;
+  margin: -15px 0 0 -2.5px;
   border-radius: 2px;
+  background: var(--text);
 }
 
-.tx__tick {
+.fstack__axis {
+  height: 28px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 28px;
+}
+
+.fstack__scale {
+  position: relative;
+  grid-column: 2;
+  height: 100%;
+}
+
+.fstack__scale > span {
   position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 2px;
-  margin-left: -1px;
-  border-radius: 1px;
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 
-/* 축 눈금 글 — 띠 칸과 같은 칸 자리(줄과 같은 칸 틀 · 같은 틈 10px). */
-.tx__axis {
+/* 이웃 눈금 글과 겹치는 것 — 칸이 넓은 종이에는 적는다. */
+.fstack__scale > .fstack__minor {
   display: none;
 }
 
-.tx__bands--viz + .tx__axis {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 2fr) minmax(0, 3fr) 88px;
-  column-gap: 10px;
-  padding: 2px 0 4px;
+.deal .deal__fig > .deal__sub {
+  margin-bottom: 0;
+}
+
+.deal__how {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 16px;
+}
+
+/* 그림에 쓰는 표 셋 — 점 · 큰 점 · 막대. */
+.deal__key {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 16px;
   line-height: 1.5;
-  font-variant-numeric: tabular-nums;
 }
 
-.tx__axis-scale {
-  grid-column: 2;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  white-space: nowrap;
-}
-
-/* ── 그림: 이 땅 거래 점그림 (결정 0038 B · V2) ──────────────────────────────────────
-   세로 = ㎡당 단가(0 ~ 최댓값 올림 · 왼쪽 눈금 글) · 가로 = 계약 시기(아래 눈금 글) · 점 꼴 = 층 묶음 · 지분 = 빈 꼴.
-   눈금·범례 글자는 SVG 밖 HTML(§2-2) · 점은 칸 안 % 자리(가장자리 꼴이 칸 밖으로 안 나가게 안쪽 여백 `.tx__plot-in`). */
-.tx__plot {
-  margin: 0 0 10px;
-}
-
-/* 높이 220 = 점 칸(.tx__plot-in) 안쪽 202px — 글자 자리 계산의 기준 높이(`TX_PLOT_REF` 200)보다 커야 한다(보완 1 · 줄이면 글자가 겹칠 수 있다). */
-.tx__plot-frame {
+.deal__key > li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto 220px auto;
-  column-gap: 6px;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
 }
 
-/* 세로 눈금의 단위 한 줄(눈금 칸 위 · 오른쪽 맞춤) — 눈금 글은 값만 적어 눈금 칸을 좁힌다. */
-.tx__plot-unit {
-  grid-column: 1;
-  grid-row: 1;
-  justify-self: end;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 16px;
+.deal__key i {
+  position: static;
+  margin: 0;
+  justify-self: center;
 }
 
-.tx__plot-y {
-  grid-column: 1;
-  grid-row: 2;
-  position: relative;
-  display: block;
-  text-align: right;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.deal__key .fstack__bar {
+  width: 24px;
+  height: 15px;
+  border-radius: 3px;
 }
 
-/* 칸 폭만 잡는 빈 자리(가장 긴 눈금 글 · 높이 0). */
-.tx__plot-yw {
-  display: block;
-  height: 0;
-  overflow: hidden;
+/* 고른 층의 문장 — 층마다의 글을 한 칸에 겹쳐 가장 긴 글의 높이로 선다. */
+.deal__say {
+  display: grid;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: #eaf2f8;
+}
+
+.deal__say > p {
+  grid-area: 1 / 1;
+}
+
+.deal__say-off {
   visibility: hidden;
 }
 
-/* 눈금 글 자리 = 점 칸과 같은 위아래(테두리 1 + 안쪽 8). */
-.tx__plot-yin {
-  position: absolute;
-  inset: 9px 0;
-}
-
-.tx__tick-y {
-  position: absolute;
-  right: 0;
-  transform: translateY(50%);
-}
-
-/* 가로 눈금선(보완 1 F4) — 축 상한의 0 · ¼ · ½ · ¾ · 끝 · 점선 · 점·글자 뒤. */
-.tx__grid {
-  position: absolute;
-  left: -10px;
-  right: -10px;
-  height: 0;
-  border-top: 1px dashed var(--warn-line);
-}
-
-/* 점 금액 글자(보완 1 F1~F3) — 자리는 txViz.ts 가 % 로 준다 · 점 옆 간격 7px(`TX_LABEL_GAP`) · 줄 높이 16px(`TX_LABEL_H`).
-   두 벌 중 넓은 화면·종이용이 기본, 휴대폰은 아래 `@media screen and (max-width: 720px)` 묶음에서 바꾼다. */
-.tx__labs {
-  position: absolute;
-  inset: 0;
-}
-
-.tx__labs--narrow {
-  display: none;
-}
-
-/* 글자를 못 단 점 안내 줄(보완 3 G1) — 점그림 바로 아래 · 13px · 종이에도(넓은 벌) · 휴대폰 벌은 아래 screen 720 묶음에서 바꾼다. */
-.tx__plot-note {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.tx__plot-note--narrow {
-  display: none;
-}
-
-.tx__lab {
-  position: absolute;
-  z-index: 1;
-  color: var(--text);
-  font-size: 13px;
-  line-height: 16px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  text-shadow:
-    1px 0 0 var(--warn-bg),
-    -1px 0 0 var(--warn-bg),
-    0 1px 0 var(--warn-bg),
-    0 -1px 0 var(--warn-bg);
-}
-
-.tx__lab--r {
-  transform: translate(7px, 50%);
-}
-
-.tx__lab--l {
-  transform: translate(calc(-100% - 7px), 50%);
-}
-
-/* 점 바로 위·아래(보완 2) — 가로 가운데 맞춤 · 세로 자리는 txViz.ts 가 준다. */
-.tx__lab--c {
-  transform: translate(-50%, 50%);
-}
-
-/* 양쪽 다 칸을 넘는 긴 글자(묶음 글자 · 드물다)는 칸 끝에 붙인다. */
-.tx__lab--L,
-.tx__lab--R {
-  transform: translateY(50%);
-}
-
-.tx__plot-area {
-  grid-column: 2;
-  grid-row: 2;
-  position: relative;
-  display: block;
-  min-width: 0;
-  border: 1px solid;
-  border-radius: 4px;
-}
-
-.tx__plot-in {
-  position: absolute;
-  inset: 8px 10px;
-}
-
-.tx__dot {
-  position: absolute;
-  z-index: 2;
-  width: 10px;
-  height: 10px;
-  transform: translate(-50%, 50%);
-}
-
-.tx__shape {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-/* 점 꼴의 색 — 사실 색(호박 · `src/lib/viz.ts` VIZ_TONES.fact.steps 3·4단) · 층 미상 회색 · 지분 = 같은 꼴의 빈 꼴(속 = 바탕색).
-   ⓘ 흑백 종이에서도 꼴(●■▲◆)과 속 참/빔으로 갈린다 — 색에만 기대지 않는다. */
-.tx__shape > * {
-  fill: var(--fact-3);
-  stroke: var(--fact-4);
-  stroke-width: 1.4;
-}
-
-.tx__shape[data-shape='na'] > * {
-  fill: var(--viz-na);
-  stroke: var(--muted);
-}
-
-.tx__shape[data-hollow='1'] > * {
-  fill: var(--card);
-}
-
-.tx__plot-x {
-  grid-column: 2;
-  grid-row: 3;
+/* 목록 제목 | 모든 층 보기. */
+.deal__lh {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  padding: 2px 10px 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
+  gap: 12px;
+  margin-top: 34px;
 }
 
-/* 계약 달이 하나뿐이면 점이 가운데(50%) — 글도 가운데. */
-.tx__plot-x > span:only-child {
-  margin: 0 auto;
+.deal .deal__lh > .deal__sub {
+  margin: 0;
 }
 
-.tx__keys {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.6;
+.deal__lh > .deal__sub:focus {
+  outline: none;
 }
 
-.tx__key {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.tx__key .tx__shape {
+.deal__all {
   flex: none;
-  width: 10px;
-  height: 10px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+/* 거래 목록 — 달 | 층·넓이 | 값·1㎡ 값. 칸이 줄마다 같은 자리에 선다. */
+.deal .deal__yr {
+  padding: 18px 0 6px;
+  border-bottom: 2px solid var(--text);
+  font-size: 17px;
+}
+
+.deal__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deal__li {
+  display: grid;
+  grid-template-columns: 3.1em minmax(0, 1fr) auto;
+  gap: 0 10px;
+  align-items: baseline;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.deal__li > *,
+.deal__s > * {
+  white-space: nowrap;
+}
+
+.deal__m,
+.deal__s,
+.deal__v {
+  color: var(--muted);
+}
+
+.deal__f {
+  font-weight: 700;
+}
+
+.deal__p {
+  font-size: 19px;
+  font-weight: 700;
+  text-align: right;
+}
+
+.deal__li > .deal__s {
+  grid-column: 2;
+  font-size: 16px;
+  white-space: normal;
+}
+
+.deal__v {
+  font-size: 16px;
+  text-align: right;
+}
+
+.deal__more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 16px;
+  padding: 0;
+  border: solid var(--line);
+  border-width: 1px 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.deal__more svg {
+  flex: none;
+  transition: transform 0.2s;
+}
+
+.deal__more[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deal__more svg {
+    transition: none;
+  }
+}
+
+/* 화면에서는 단추 글이 이 이름을 말한다 — 단추가 빠지는 종이에만 나온다. */
+.deal .deal__sub--print {
+  display: none;
+}
+
+@container (min-width: 700px) {
+  .deal__two {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 40px;
+    --bleed: 0px;
+  }
+
+  /* 한 단이 345px 안팎 — 값의 폭을 한 줄로 두면서 그림 칸을 넓힌다. */
+  .fstack--deal {
+    --l: 62px;
+    --r: 108px;
+  }
+
+  .fstack--deal > .fstack__row,
+  .fstack--deal .fstack__axis {
+    padding: 0 12px;
+  }
+
+  .fstack--deal .fstack__nm,
+  .fstack--deal .fstack__n strong {
+    font-size: 16px;
+  }
+
+  .fstack--deal .fstack__nm small {
+    font-size: 14px;
+  }
+
+  .deal .deal__q {
+    font-size: 26px;
+  }
+
+  .deal__big {
+    font-size: 40px;
+  }
+
+  .deal__two > :last-child > :first-child > .deal__lh,
+  .deal__two > :last-child > .deal__some + div > .deal__lh {
+    margin-top: 0;
+  }
+}
+
+/* 두 단 · 화면에서만 — 오른쪽 목록을 내리는 동안 왼쪽 단(큰 값·층 그림·문장)이 따라온다(결정 0051). 16px = PC 왼쪽 찾기 칸의 `top` 과 같다
+   (PC 에는 위에 붙은 머리 막대가 없다). 왼쪽 단(`--own-h` — TxCards.tsx 가 잰다)이 화면보다 크면 아래 끝이 화면 아래에 닿을 때부터 붙는다 —
+   다 보고 내려온 뒤라 잘리는 곳이 없고, 층 그림과 문장이 남아 있다. */
+@media screen {
+  @container (min-width: 700px) {
+    /* 층을 누를 때의 자리는 `pick`(TxCards.tsx)이 잡는다 — 크롬의 자동 보정이 자리에 따라 끼어들지 않게 끈다(사파리에는 없다). */
+    .deal__stick + * {
+      overflow-anchor: none;
+      /* 층을 고르면 오른쪽이 왼쪽보다 짧아진다 — 그때는 오른쪽이 따라와, 내린 채 눌러도 그 층의 목록이 화면 안에 있다. */
+      position: sticky;
+      top: 16px;
+      align-self: start;
+    }
+
+    .deal__stick {
+      position: sticky;
+      top: min(16px, 100vh - var(--own-h, 9999px) - 16px);
+      align-self: start;
+    }
+  }
+}
+
+@container (max-width: 400px) {
+  .fstack {
+    --l: 62px;
+    --r: 98px;
+  }
+
+  /* 「336~ / 1,037만」 두 줄로 — 그림 칸을 넓힌다. */
+  .fstack--deal {
+    --r: 64px;
+  }
+
+  .fstack--deal .fstack__n {
+    white-space: normal;
+  }
+
+  .fstack__row,
+  .fstack__axis {
+    padding: 0 12px;
+  }
+
+  .fstack__nm,
+  .fstack__n strong {
+    font-size: 16px;
+  }
+
+  .fstack__nm small,
+  .fstack__n,
+  .fstack__axis {
+    font-size: 14px;
+  }
+
+  .deal__li {
+    grid-template-columns: 2.4em minmax(0, 1fr) auto;
+    gap: 0 8px;
+  }
+
+  .deal__li > .deal__s,
+  .deal__v {
+    font-size: 15px;
+  }
+}
+
+/* 아주 좁은 화면(360px) — 눈금 글끼리 겹치지 않게 가운데 글을 뺀다. */
+@container (max-width: 255px) {
+  .fstack__scale > span:not(:first-child):not(:last-child) {
+    display: none;
+  }
 }
 
 /* 옥탑도 지하와 같은 "근거 없는 층"이다(결정 0001 가드 4). */
@@ -4741,58 +4931,6 @@ body {
     align-self: center;
   }
 
-  /* 구 층대별 단가 띠(결정 0038 B · V2) — 휴대폰은 층대 | 띠 를 한 줄, 글 | 표본 을 아래 줄로(글은 한 글자도 안 바뀐다).
-     ⛔ 표본 칸은 여기서도 고정 폭 — 띠 칸이 줄마다 같은 폭이어야 같은 값이 같은 자리에 선다(축 글 줄과도). */
-  .tx__bands--viz li {
-    grid-template-columns: 72px minmax(0, 1fr) 88px;
-    grid-template-areas:
-      'band viz viz'
-      'val val n';
-    gap: 4px 10px;
-  }
-
-  .tx__bands--viz .tx__band {
-    grid-area: band;
-  }
-
-  .tx__bands--viz .tx__viz {
-    grid-area: viz;
-  }
-
-  .tx__bands--viz .tx__val {
-    grid-area: val;
-  }
-
-  .tx__bands--viz .tx__n {
-    grid-area: n;
-    text-align: right;
-  }
-
-  .tx__bands--viz + .tx__axis {
-    grid-template-columns: 72px minmax(0, 1fr) 88px;
-  }
-
-  .tx__axis-scale {
-    grid-column: 2 / 4;
-  }
-
-  /* 점 금액 글자(보완 1 F5) — 휴대폰은 더 좁은 기준 폭(`TX_PLOT_REF.narrow`)으로 비켜 적은 벌을 보이고, 폭이 좁은 만큼
-     점그림 높이를 키워(220 → 340 · 점 칸 안쪽 322px · 보완 2 에서 300 → 340) 세로 여유를 늘린다 — 줄이면 `TX_PLOT_REF.narrow.h`(320)
-     보다 낮아져 글자가 겹칠 수 있다. */
-  .tx__plot-frame {
-    grid-template-rows: auto 340px auto;
-  }
-
-  .tx__labs--wide,
-  .tx__plot-note--wide {
-    display: none;
-  }
-
-  .tx__labs--narrow,
-  .tx__plot-note--narrow {
-    display: block;
-  }
-
   /* 호실 크기 칸 안 글자(결정 0038 G · V3) — 휴대폰은 휴대폰 기준 폭(`UNIT_CELL_REF.*.narrow`)으로 고른 벌만.
      ⛔ `--n` 이 `--w` 뒤여야 둘 다 붙은 글자가 선다(같은 무게 · 뒤가 이긴다). */
   .ucell__lab--w {
@@ -5748,10 +5886,6 @@ body {
   .card__caret,
   .card__note,
   .card__src,
-  .tx__share,
-  .tx__n,
-  .tx__note,
-  .tx__src,
   .detail__sub,
   .detail__none,
   .detail__note,
@@ -5926,6 +6060,7 @@ body {
   .office__clear,
   .unitpick__opt,
   .list__fold,
+  .deal__more,
   /* 개업·폐업 「전부 보기 (N분기)」(결정 0038 H · V6). */
   .oc__all,
   /* 가게 이력 「더 보기 (남은 N곳)」(결정 0045 PR④). */
@@ -5959,24 +6094,17 @@ body {
 }
 
 /* ── 긴 목록 창 (S2 · 👤 2026-10-15) ──────────────────────────────────────────────
-   층 목록·이 땅 거래 목록은 처음 10줄만 화면에 보이고 나머지는 「전부 보기」로 펼친다 — 넘치는 줄에는
+   층 목록은 10줄 · 이 땅 거래 목록은 10건만 화면에 보이고 나머지는 펼친다 — 넘치는 줄에는
    `list__folded` 이름표가 붙는다(FloorStack.tsx 의 LIST_FOLD_AT).
    ⛔ **화면에서만**(`@media screen`) 숨긴다 — 종이에는 늘 전부 나와야 장수가 그대로다. 이 묶음 밖으로
       옮기면 종이에서 11번째 줄부터 사라진다(E2E 「BB」가 본다).
    ⓘ `display: none` 이라 낭독기에도 숨는다(눈과 귀가 같은 목록을 본다). 줄은 DOM 에 있어 `floor-N` id 는 늘 있다. */
 @media screen {
-  /* ⚠️ 목록 이름까지 붙여 무게를 올린다 — `.tx__list li { display: flex }`(무게 0,1,1)가 이름표 하나(0,1,0)를 이긴다. */
+  /* ⚠️ 목록 이름까지 붙여 무게를 올린다 — 줄마다의 `display` 규칙이 이름표 하나(0,1,0)를 이기지 않게. */
   .floors > li.list__folded,
-  .tx__list > li.list__folded,
-  /* 지분 설명 줄 — 지분이 숨은 줄에만 있을 때 이 이름표가 붙는다(FloorStack.tsx 의 shownShare · 👤 2026-10-16). */
-  .tx__share-note.list__folded {
+  /* 거래 칸의 「나머지 N건」·「일부 몫만 판 거래」 묶음(결정 0051 · TxCards.tsx 의 `Fold`). */
+  .deal .list__folded {
     display: none;
-  }
-
-  /* 접힌 동안 거래 목록의 보이는 마지막 줄(10번째) 아래 점선을 지운다 — 원래 `:last-child` 가 지우는 선인데,
-     숨은 줄이 뒤에 있어 마지막 줄이 아니게 된다. ⓘ 층 목록은 줄 사이가 선이 아니라 틈(gap)이라 해당 없다. */
-  .tx__list > li:has(+ li.list__folded) {
-    border-bottom: none;
   }
 }
 
@@ -6505,6 +6633,7 @@ body {
   .floor__unitprint-loading,
   /* 긴 목록의 「전부 보기」/「접기」(S2) — 누르는 장치다. 줄은 종이에 늘 전부 나온다. */
   .list__fold,
+  .deal__more,
   /* 개업·폐업 「전부 보기 (N분기)」(결정 0038 H · V6) — 누르는 장치다. 고른 창의 그림은 종이에 그대로 나온다. */
   .oc__all,
   /* 가게 이력 「더 보기 (남은 N곳)」(결정 0045 PR④ 보완 1 F-1) — 누르는 장치다. 받은 줄은 종이에 나온다.
@@ -6715,7 +6844,6 @@ body {
   .stack__head,
   .dmap,
   .card--district,
-  .tx__block,
   .mix__block,
   /* 짧은 산문 한 줄이라 통째로 유지한다 — 숫자와 그 한계가 두 장에 갈리면 안 된다.
      ⛔ 위 감춤 목록(`.mix__pick` 등)에 넣지 말 것. 이건 조종 장치가 아니라 **내용**이다. */
@@ -6725,10 +6853,11 @@ body {
   /* 한 해의 값과 그 해가 몇 달치인지·표본이 몇 건인지가 한 줄에 있다 — 갈리면 근거 없는
      숫자가 된다. ⛔ 카드 통째(`.flow`)에는 걸지 않는다(위 설명 참조). */
   .flow__rows li,
-  .tx__list li,
-  .tx__bands li,
-  /* 이 땅 거래 점그림(결정 0038 B · V2) — 눈금 글·범례와 한 덩어리(그림 덩어리에만 · 카드 통째 금지 §2-9). */
-  .tx__plot,
+  /* 거래 칸·구 단가 칸(결정 0051) — 거래 줄 하나 · 층 그림 하나씩(카드·칸 통째 금지 — 거래가 많으면 앞 장이 빈다). */
+  .deal__li,
+  .deal__fig,
+  .fstack,
+  .fstack__row,
   .mix__bars li,
   /* 값과 그 값이 어느 상권·어느 분기 것인지가 한 줄에 있다 — 갈리면 근거 없는 숫자가 된다. */
   .rent__rows li,
@@ -6813,14 +6942,159 @@ body {
     break-after: avoid;
   }
 
-  /* 구 층대 띠의 눈금 글은 위 띠 목록과 같은 장에(결정 0038 B · V2). */
-  .tx__axis {
-    break-before: avoid;
+  /* 거래 칸·구 단가 칸(결정 0051) — 한 단 · 작은 글자(가장 작은 글 9pt = 12px). 땅 밑은 색이 안 찍히는 프린터에서도 굵은 땅금으로 갈린다. */
+  .deal {
+    container-type: normal;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  /* 접는 단추가 빠지므로 구 단가 칸의 위아래를 줄로 가른다 — 아래 출처 줄은 이 건물 거래의 것이다. */
+  .deal .deal {
+    margin-top: 12px;
+    padding: 10px 0 6px;
+    border: solid var(--line);
+    border-width: 1px 0;
+  }
+
+  /* 층이 많은 그림은 한 장보다 길 수 있다 — 통째로 묶으면 앞 장이 비므로 줄 사이에서만 나뉜다. */
+  .deal__fig--dense,
+  .deal__fig--dense .fstack {
+    break-inside: auto;
+  }
+
+  .deal .deal__q,
+  .deal .deal__sub {
+    margin-bottom: 4px;
+    font-size: 15px;
+  }
+
+  .deal .deal__sub,
+  .deal__lh {
+    margin-top: 14px;
+  }
+
+  /* 고른 층만 모은 목록과 누르라는 말은 화면 것이다 — 종이에는 거래 전부가 나온다. */
+  .deal__some,
+  .deal__how-press,
+  .deal__say-off {
+    display: none;
+  }
+
+  .deal .deal__sub--print {
+    display: block;
+  }
+
+  .deal .deal__yr--again {
+    display: none;
+  }
+
+  .deal .deal__lead,
+  .deal .deal__src {
+    margin-top: 6px;
+  }
+
+  .deal__big {
+    font-size: 24px;
+  }
+
+  .deal .deal__src,
+  .deal .deal__src--ink,
+  .deal__li > .deal__s,
+  .deal__v,
+  .deal__how,
+  .deal__key,
+  .fstack__nm small,
+  .fstack__n,
+  .fstack__axis {
+    font-size: 12px;
+  }
+
+  .deal .deal__yr,
+  .deal__p,
+  .fstack__n strong {
+    font-size: 13px;
+  }
+
+  .deal .deal__yr {
+    padding-top: 8px;
+  }
+
+  .deal__key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 18px;
+    margin: 6px 0;
+  }
+
+  .deal__say {
+    margin-top: 6px;
+    padding: 6px 12px;
+  }
+
+  /* 층 이름과 건수는 한 줄. */
+  .fstack--deal {
+    --l: 96px;
+  }
+
+  .fstack__nm small {
+    display: inline;
+  }
+
+  /* 종이는 한 거래가 한 줄 — 달 · 층 · 넓이 · ㎡당 · 값. */
+  .deal__li {
+    grid-template-columns: 2.6em 4.6em minmax(0, 1fr) 9em 9em;
+    padding: 3px 0;
+  }
+
+  .deal__li > .deal__s {
+    grid-area: 1 / 3;
+  }
+
+  .deal__v {
+    grid-area: 1 / 4;
+  }
+
+  .deal__p {
+    grid-area: 1 / 5;
+  }
+
+  .fstack__scale > .fstack__minor {
+    display: inline;
+  }
+
+  /* 층 줄의 위아래 빈 자리를 8px 씩 줄인다 — 겹쳐 쌓은 점(줄 높이 = 겹 폭 + 34px)은 그대로 들어간다. */
+  .fstack__plot,
+  .fstack--deal .fstack__plot {
+    height: max(30px, calc(var(--h) - 16px));
+  }
+
+  .fstack--deal .fstack__bar {
+    height: 20px;
+    margin-top: -10px;
+  }
+
+  /* 막대 줄은 글 두 줄 높이면 된다 — 지하 띠가 점을 다 보이느라 커진 만큼을 여기서 덜어 종이 장수를 지킨다. */
+  .fstack--gu > .fstack__row--sky > .fstack__plot {
+    height: 36px;
+  }
+
+  /* 지분 묶음의 설명이 목록과 다른 장으로 갈라지지 않게. */
+  .deal__more + div > p {
+    break-after: avoid;
+  }
+
+  .fstack__row--sky + .fstack__row--earth {
+    border-top: 3px solid var(--text);
   }
 
   /* 제목만 페이지 끝에 혼자 남는 것을 막는다. */
   .card__h,
-  .tx__sub,
+  .deal__q,
+  .deal__sub,
+  .deal__how,
+  .deal__key,
+  .deal__yr,
   .mix__sub {
     break-after: avoid;
   }

@@ -50,9 +50,11 @@ MIG = os.path.join(MIGS, "2026-10-18a_price_use_group.sql")
 #   (11-01b 도 원장 · 그 갈래만 더했는지는 tests/test_seoul_subway_migration.py 가 본다).
 FRESH_LATER = (sorted(glob.glob(os.path.join(MIGS, "*_seoul_subway.sql")))
                  or [os.path.join(MIGS, "(없음)_seoul_subway.sql")])[-1]
-# 2026-12-31b(결정 0050 바른 층)가 mv_sigungu_tx_stats 를 다시 만들었다 — 정본과 본문·comment 가 같아야 하는 쪽은 이제 이
-# 파일이다(10-18a 는 원장 · 층대 판정과 이음 한 줄만 바뀌었는지는 tests/test_tx_floor_fix_migration.py 가 본다).
-MIG_FLOOR = os.path.join(MIGS, "2026-12-31b_tx_floor_fix.sql")
+# 결정 0050(바른 층)이 mv_sigungu_tx_stats 를 두 번 다시 만들었다(12-31b · 12-31c) — 정본과 본문·comment 가 같아야 하는 쪽은
+# 마지막 판이다(10-18a 는 원장 · 층대 판정과 이음 한 줄만 바뀌었는지는 tests/test_tx_floor_fix_migration.py 가 본다).
+MIG_FLOOR = os.path.join(MIGS, "2026-12-31c_tx_floor_fix_area.sql")
+# 그 판은 옆 이름(…_next)으로 구운 뒤 이름만 바꾼다 — 견줄 때는 제 이름으로 읽는다.
+RE_NEXT_NAME = re.compile(r"\b(mv_\w+)_next\b")
 # 적용 **전** 라이브 모양을 흉내 낼 때 쓰는 원장들(글자 그대로 꺼낸다).
 MIG_LADDER = os.path.join(MIGS, "2026-10-08a_transaction_share_flag.sql")     # list_price_bands 9칸 · 지분 제외 판
 MIG_STAGE_B = os.path.join(MIGS, "2026-08-16a_stage_b_price_band.sql")        # price_floor_band · 게이트 표
@@ -394,10 +396,10 @@ def test_마이그_함수가_정본과_글자_일치(name):
 def test_마이그_comment_와_색인이_정본과_글자_일치(pattern):
     # get_data_freshness comment 는 2026-10-29a(결정 0044) → 2026-10-31a(결정 0045)가 다시 썼다 — 마지막 판(FRESH_LATER)과
     # 대조한다(10-18a·10-29a 는 원장).
-    # mv_sigungu_tx_stats comment 는 2026-12-31b(결정 0050)가 다시 썼다 — 그 판(MIG_FLOOR)과 대조한다.
+    # mv_sigungu_tx_stats comment 는 결정 0050 이 다시 썼다 — 그 판(MIG_FLOOR)과 대조한다.
     src = (FRESH_LATER if "get_data_freshness" in pattern
            else MIG_FLOOR if "view mv_sigungu_tx_stats" in pattern else MIG)
-    assert stmt_at(pattern, read(src)) == stmt_at(pattern, read(SCHEMA))
+    assert stmt_at(pattern, RE_NEXT_NAME.sub(r"\1", read(src))) == stmt_at(pattern, read(SCHEMA))
 
 
 @pytest.mark.parametrize("mv", ["mv_sigungu_tx_stats", "mv_sigungu_tx_yearly"])
@@ -409,8 +411,8 @@ def test_마이그_물질화뷰는_떨어뜨린_뒤_정본과_같은_본문으�
     assert drop < make
     assert "create materialized view if not exists {}".format(mv) not in src, (
         "다시 굽는 판에서 if not exists 는 아무 일도 안 한다")
-    # 정본과 같은 본문이어야 하는 쪽 = 그 요약표를 마지막으로 만든 판(mv_sigungu_tx_stats 는 2026-12-31b).
-    last = read(MIG_FLOOR) if mv == "mv_sigungu_tx_stats" else mig
+    # 정본과 같은 본문이어야 하는 쪽 = 그 요약표를 마지막으로 만든 판(mv_sigungu_tx_stats 는 2026-12-31c).
+    last = RE_NEXT_NAME.sub(r"\1", read(MIG_FLOOR)) if mv == "mv_sigungu_tx_stats" else mig
     assert mv_select(mv, last) == mv_select(mv, read(SCHEMA))
     after = flat(src[make:])
     assert "analyze {};".format(mv) in after

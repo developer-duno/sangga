@@ -1305,6 +1305,8 @@ ANON_CALLABLE_ALLOWLIST = (
     # Stage A 실거래 표시(결정 0012). 물질화뷰 mv_sigungu_tx_stats 는 **여기 없다** —
     # 화면은 함수로만 읽고, 표 자체가 열리면 그건 사고다.
     "api.list_parcel_transactions", "api.get_sigungu_tx_stats",
+    # 구의 지하 거래 낱건(2026-12-31d · 결정 0051) — 땅 번호·주소는 안 나간다(그 답 안에서 매긴 번호만).
+    "api.list_sigungu_basement_tx",
     # ⓘ Stage B 참고 시세 밴드(api.list_price_bands)는 결정 0041(2026-10-18a)로 지웠다 — 허용 목록에서도 뺐다.
     # 둘레의 업종 분포(결정 0014). 사전계산표 mv_district_industry_mix 는 **여기 없다** —
     # 그 표가 열리면 상호명은 안 나가더라도 상권별 점포 구성이 통째로 긁힌다.
@@ -2423,7 +2425,10 @@ def report_tx_main_use_unknown():
 #   · 0건 — 대장(층별개요·표제부·호)이 비었거나 조건이 아무것도 못 잡는다 = 화면이 다시 「50층」을 말한다.
 #   · 표에는 있는데 transaction 에 없는 거래 번호 — 실거래가 바뀐 뒤 이 표를 안 구웠다(낡음).
 #   · 짝이 빠진 거래 — 이미 바른 층이 있는 거래와 땅·적힌 층·면적이 같은데 표에 없다. 판정은 (땅·층·면적) 묶음마다
-#     하나라, 구운 뒤라면 늘 0 이어야 한다 = 새로 넣은 거래를 안 구웠다는 싼 신호다.
+#     하나라, 구운 뒤라면 늘 0 이어야 한다 = 새로 넣은 거래를 안 구웠다는 싼 신호다(면적 갈래는 지분을 일부러 빼고
+#     손 목록은 적은 거래만 넣으므로 그 둘의 짝은 안 센다).
+# 갈래(rule — lead 호 번호 · area 면적 · manual 손 목록)마다 따로도 찍는다 — 기준시가 표가 비면 면적 갈래만 조용히 0 이 되고,
+# 손으로 확인한 거래는 신고·대장이 바뀌면 저절로 빠져 전체 건수로는 안 보인다.
 # 갱신 흐름(report_tx_floor_fix)은 [주의]까지만. 낡은 번호는 --check(report_tx_floor_fix_freshness)가 형제
 # "낡았나" 점검과 같은 규약([낡음] → exit 1)으로 잡고, 짝이 빠진 거래는 --check 에서도 [주의]까지만이다.
 # ⓘ 한계: 짝이 하나도 없는 **처음 보는** 새 거래와 **바뀐 대장**은 못 본다(그것까지 보려면 40초짜리 셈을 다시 해야 한다 · 결정 0050).
@@ -2431,21 +2436,58 @@ def report_tx_main_use_unknown():
 TX_FLOOR_FIX_SQL = (
     "select count(*)::text || '|' || count(distinct t.pnu)::text || '|' || "
     "count(*) filter (where t.tx_id is null)::text || '|' || "
-    "(select count(*) from (select distinct a.pnu, a.tx_type, f.reported_floor, a.bld_area_m2 "
-    "from mv_tx_floor_fix f join transaction a on a.tx_id = f.tx_id) k "
+    "(select count(*) from (select a.pnu, a.tx_type, f.reported_floor, a.bld_area_m2, bool_or(f.rule = 'lead') as with_share "
+    "from mv_tx_floor_fix f join transaction a on a.tx_id = f.tx_id where f.rule <> 'manual' group by 1, 2, 3, 4) k "
     "join transaction b on b.pnu = k.pnu and b.tx_type = k.tx_type and b.floor_no = k.reported_floor "
     "and b.bld_area_m2 = k.bld_area_m2 "
-    "where not exists (select 1 from mv_tx_floor_fix x where x.tx_id = b.tx_id))::text "
+    "where (k.with_share or not b.is_share) and not exists (select 1 from mv_tx_floor_fix x where x.tx_id = b.tx_id))::text "
     "from mv_tx_floor_fix fx left join transaction t on t.tx_id = fx.tx_id;"
 )
 # 굽기 앞뒤 대조 — 표에 든 거래 번호 전부(해시 22~23글자 · 466건이면 약 11KB).
 TX_FLOOR_FIX_IDS_SQL = "select coalesce(string_agg(tx_id, ','), '') from mv_tx_floor_fix;"
+# 손으로 확인한 거래 — 정본 mv_tx_floor_fix 의 hand 목록과 같은 번호·같은 차례(tests/test_tx_floor_fix_migration.py 가 대조한다).
+TX_FLOOR_FIX_HAND_IDS = (
+    "ec9b99b242fb9b6e927a-0", "9c1c3cea2135d758fd24-0", "9c1c3cea2135d758fd24-1",
+    "e385dc48529eaa818215-0", "03f814c5c0e1c0f5e774-0", "63efdebfb3fc996d1ac9-0",
+    "9e5a8ab734cfe45b8732-0", "b64e6555215ccc514160-0", "b290739874398180b8c4-0",
+    "25cdced70dead134f346-0", "89b56f8fbab0bf68a4a5-0", "89b56f8fbab0bf68a4a5-1",
+    "217245ee8b4509ba7a70-0", "34e4b06a78205546cb05-0", "943dce89a121eaff17af-0",
+)
+# 갈래별 건수 | 손 목록 번호 가운데 표에 있는 것(어느 갈래로 들었든 빠진 것이 아니다)
+TX_FLOOR_FIX_RULES_SQL = (
+    "select coalesce((select string_agg(k.rule || ':' || k.n, ',' order by k.rule) "
+    "from (select rule, count(*) as n from mv_tx_floor_fix group by rule) k), '') || '|' || "
+    "coalesce((select string_agg(tx_id, ',') from mv_tx_floor_fix where tx_id in ({})), '');"
+).format(", ".join("'{}'".format(x) for x in TX_FLOOR_FIX_HAND_IDS))
 
 
 def judge_tx_floor_fix(raw):
     """psql 답('건수|땅 수|낡은 번호 수|짝이 빠진 거래 수') → 수 넷. 꼴이 다르면 예외(조용히 0 으로 읽지 않는다)."""
     n, pnus, orphans, missed = [int(x) for x in str(raw).strip().split("|")]
     return n, pnus, orphans, missed
+
+
+def judge_tx_floor_fix_rules(raw):
+    """psql 답('area:130,lead:466,manual:15|번호,번호…') → ({갈래: 건수}, 표에 있는 손 목록 번호). 꼴이 다르면 예외."""
+    left, right = str(raw).strip().split("|")
+    counts = {}
+    for part in filter(None, left.split(",")):
+        rule, n = part.split(":")
+        counts[rule] = int(n)
+    return counts, {x for x in right.split(",") if x}
+
+
+def warn_tx_floor_fix_rules(counts, hand):
+    """빈 갈래와 빠진 손 목록을 [주의]로(두 흐름이 같은 글을 쓴다)."""
+    for rule, name, source in (("lead", "호 번호", "건축물대장(building_floor·building·unit)"),
+                               ("area", "면적", "국세청 기준시가(nts_base_price)와 건축물대장(unit·building_floor)")):
+        if not counts.get(rule):
+            print("[주의] 바른 층의 {} 갈래가 0건입니다 — {}이 들어 있는지 보세요(결정 0050).".format(name, source))
+    gone = [x for x in TX_FLOOR_FIX_HAND_IDS if x not in hand]
+    if gone:
+        print("[주의] 손으로 확인한 거래 {}건 가운데 {}건이 바른 층 표에서 빠졌습니다 — 거래 번호가 없어졌거나 신고된 층·면적·"
+              "대장의 호가 확인한 때와 달라졌습니다. 다시 확인하세요(결정 0050): {}".format(
+                  len(TX_FLOOR_FIX_HAND_IDS), len(gone), ", ".join(gone)))
 
 
 def read_tx_floor_fix_ids():
@@ -2481,15 +2523,18 @@ def report_tx_floor_fix(before):
     """바른 층 건수 한 줄 + 굽기 전(before = 거래 번호 집합)에 견줘 잃은 거래 + [주의]들. 조회가 실패해도 안 죽는다."""
     try:
         n, pnus, orphans, missed = judge_tx_floor_fix(query_one(TX_FLOOR_FIX_SQL))
+        counts, hand = judge_tx_floor_fix_rules(query_one(TX_FLOOR_FIX_RULES_SQL))
         lost = count_tx_floor_fix_lost(before)
     except Exception as exc:
         print("[주의] 실거래의 바른 층 점검을 하지 못했습니다: {}".format(_psql_failure_reason(exc)))
         return None
     if n == 0:
         print("[주의] 실거래의 바른 층 0건 — 층 칸에 호 번호가 든 거래가 하나도 안 잡혔습니다"
-              "(2026-12-31 설계 때 466건). 건축물대장(building_floor·building·unit)이 들어 있는지 보세요.")
+              "(2026-12-31 되짚기 때 약 610건). 건축물대장(building_floor·building·unit)이 들어 있는지 보세요.")
     else:
-        print("[정보] 실거래의 바른 층 {:,}건(땅 {:,}곳).".format(n, pnus))
+        print("[정보] 실거래의 바른 층 {:,}건(땅 {:,}곳) — 갈래별: 호 번호 {:,}건 · 면적 {:,}건 · 손 목록 {:,}건.".format(
+            n, pnus, counts.get("lead", 0), counts.get("area", 0), counts.get("manual", 0)))
+        warn_tx_floor_fix_rules(counts, hand)
     if lost is None:
         print("[주의] 바른 층을 잃은 거래를 세지 못했습니다(굽기 앞이나 뒤의 목록을 못 읽음).")
     else:
@@ -2506,6 +2551,7 @@ def report_tx_floor_fix(before):
 def report_tx_floor_fix_freshness():
     """--check 용(읽기만) — 바른 층 표에 실거래에 없는 거래 번호가 남았는가. (건수, 낡은 번호 수, 낡음여부)."""
     n, _, orphans, missed = judge_tx_floor_fix(query_one(TX_FLOOR_FIX_SQL))
+    counts, hand = judge_tx_floor_fix_rules(query_one(TX_FLOOR_FIX_RULES_SQL))
     stale = orphans > 0
     if stale:
         print("[낡음] 바른 층 표 {:,}건 중 {:,}건이 실거래 표에 없는 거래 번호입니다 — 실거래가 바뀐 뒤 다시 굽지 않았습니다."
@@ -2516,6 +2562,8 @@ def report_tx_floor_fix_freshness():
         print("[주의] 실거래의 바른 층 0건 — 건축물대장이 들어 있는지 보세요(결정 0050).")
     elif not missed:
         print("[신선] 실거래의 바른 층 {:,}건 — 없어진 번호 0(처음 보는 새 거래와 바뀐 대장은 굽기 전엔 못 봅니다).".format(n))
+    if n:
+        warn_tx_floor_fix_rules(counts, hand)
     warn_tx_floor_fix_missed(missed)
     return n, orphans, stale
 

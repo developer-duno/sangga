@@ -12,6 +12,7 @@ import type {
   CoverageStats,
   FloorRow,
   ParcelTransaction,
+  SigunguBasementTx,
   SigunguTxStat,
 } from '../types';
 
@@ -43,6 +44,8 @@ const responses = {
   txs: { data: [] as unknown, error: null as unknown },
   /** 서버 함수 get_sigungu_tx_stats 의 응답(구 층대별 단가). */
   txStats: { data: [] as unknown, error: null as unknown },
+  /** 서버 함수 list_sigungu_basement_tx 의 응답(구의 지하 거래 낱건 · 결정 0051). */
+  basementTx: { data: [] as unknown, error: null as unknown },
   /**
    * 서버 함수 list_base_prices 의 응답(층별 국세청 기준시가).
    *
@@ -203,6 +206,7 @@ vi.mock('../lib/supabase', () => ({
       rpcCalls.push({ fn, args });
       if (fn === 'list_parcel_transactions') return Promise.resolve(responses.txs);
       if (fn === 'get_sigungu_tx_stats') return Promise.resolve(responses.txStats);
+      if (fn === 'list_sigungu_basement_tx') return Promise.resolve(responses.basementTx);
       // 국세청 기준시가. 갈라 답하지 않으면 상권 응답(객체)이 흘러들어 "배열인가" 검사에
       // 걸려 늘 미표시가 된다 — 그러면 이 아래 시험들이 통째로 헛돈다.
       if (fn === 'list_base_prices') return Promise.resolve(responses.basePrices);
@@ -354,6 +358,7 @@ beforeEach(() => {
     error: null,
   };
   responses.txs = { data: [], error: null };
+  responses.basementTx = { data: [], error: null };
   responses.txStats = { data: bands({ '1층': 213 }), error: null };
   // 기본은 빈 배열 = 기준시가 줄 미표시. 이 파일의 다른 테스트는 영향을 안 받는다.
   responses.basePrices = { data: [], error: null };
@@ -1154,76 +1159,21 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
    *      (절대 규칙 2 — 추정을 내던 참고 매매 시세 카드는 결정 0041 로 내렸고, 사실 블록은 그 말을 쓰지 않는다)
    */
 
-  it('이 땅의 거래가 있으면 층·시점·면적·금액·단가·유형을 그대로 보여준다', async () => {
+  it('이 땅의 거래가 있으면 층·시점·면적·금액·단가를 그대로 보여준다', async () => {
     responses.txs = { data: [tx()], error: null };
-    render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(/이 땅에서 신고된 거래 1건/)).toBeTruthy());
-    expect(screen.getByText('2026-05')).toBeTruthy();
-    expect(screen.getByText('3억 2,000만')).toBeTruthy();
-    expect(screen.getByText('㎡당 380만')).toBeTruthy();
-    expect(screen.getByText('집합')).toBeTruthy();
-  });
-
-  // ── 지분 거래 꼬리표(2026-10-08a · 물결 0-2b) ──────────────────────────────
-  // 지분 거래는 목록에서 지우지 않고 '지분' 꼬리표를 단다. 설명 한 줄은 지분 행이 하나라도
-  // 있을 때만 — 경계 짝(0건 = 없음 · 1건 = 있음)으로 못 박는다.
-  const SHARE_NOTE = /지분 = 건물 일부 몫만 사고판 거래라 ㎡당 값이 낮게 나옵니다/;
-
-  it('지분 거래 줄에만 "지분" 꼬리표가 붙는다', async () => {
-    responses.txs = {
-      data: [tx({ is_share: true, price_won: 50_000_000 }), tx({ is_share: false })],
-      error: null,
-    };
     const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(/이 땅에서 신고된 거래 2건/)).toBeTruthy());
-    const rows = container.querySelectorAll('.tx__list li');
-    expect(rows).toHaveLength(2);
-    expect(rows[0].querySelector('.tx__share')?.textContent).toBe('지분');
-    expect(rows[1].querySelector('.tx__share')).toBeNull();
-    // 지분 거래도 지우지 않는다 — 금액이 그대로 보인다.
-    expect(screen.getByText('5,000만')).toBeTruthy();
-  });
-
-  it('지분 거래가 0건이면 설명 줄이 없다', async () => {
-    // 옛 서버(칸 없음 = undefined)와 false 를 함께 — 둘 다 꼬리표·설명 없음.
-    responses.txs = { data: [tx(), tx({ is_share: false })], error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(/이 땅에서 신고된 거래 2건/)).toBeTruthy());
-    expect(container.querySelector('.tx__share')).toBeNull();
-    expect(screen.queryByText(SHARE_NOTE)).toBeNull();
-  });
-
-  it('지분 거래가 1건이면 목록 아래 설명 줄이 선다', async () => {
-    responses.txs = { data: [tx(), tx({ is_share: true })], error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(SHARE_NOTE)).toBeTruthy());
-    expect(container.querySelectorAll('.tx__share')).toHaveLength(1);
-    // 목록 **아래**(같은 블록 안, 목록 뒤)에 선다.
-    const note = container.querySelector('.tx__share-note')!;
-    const list = container.querySelector('.tx__list')!;
-    expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(note.textContent).toBe(
-      '지분 = 건물 일부 몫만 사고판 거래라 ㎡당 값이 낮게 나옵니다 — 층대별 단가 계산에서는 뺍니다.',
-    );
-  });
-
-  it('구 층대 단가 출처 줄에 "지분 거래 제외"가 적힌다', async () => {
-    responses.txs = { data: [], error: null };
-    render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(/전체 표본/)).toBeTruthy());
-    expect(screen.getByText(/집계 · 지분 거래 제외 · 전체 표본/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('얼마에 팔렸나요?')).toBeTruthy());
+    expect(container.querySelector('.deal__lead')?.textContent).toBe('가장 최근 거래, 2026년 5월');
+    expect(container.querySelector('.deal__big')?.textContent).toBe('3억 2,000만원');
+    expect(container.querySelector('.deal__li')?.textContent).toBe('5월3층3억 2,000만84.3㎡(26평)1㎡에 380만');
   });
 
   it('서버 상한만큼 왔으면 "잘렸다"고 고지하고, 언제부터 보이는지도 함께 적는다', async () => {
     // ⚠️ 두 문구의 숫자는 **서버가 정본**이다(schema.sql 의 `limit 100` · `contract_ym >= '202401'`).
-    //    화면은 supabase.ts 의 짝 상수를 쓰는데, 그 모듈은 이 파일이 통째로 흉내 낸다 —
-    //    흉내에서 상수가 빠지면 `undefined` 가 되어 **잘림 고지가 조용히 사라진다**(조건이
-    //    `txs.length >= undefined` 라 항상 거짓). 그 구멍을 여기서 막는다.
     responses.txs = { data: Array.from({ length: 100 }, () => tx()), error: null };
     const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__cap')).toBeTruthy());
-    expect(container.querySelector('.tx__cap')?.textContent ?? '').toContain('100');
-    expect(container.querySelector('.tx__note')?.textContent ?? '').toContain('2024년 1월');
+    await waitFor(() => expect(container.querySelector('.deal__cap')?.textContent).toBe(' (최근 100건까지)'));
+    expect(screen.getByText(/2024년 1월 계약분부터 보입니다/)).toBeTruthy();
   });
 
   it('거래가 있는 층에만 "거래 N건" 뱃지를 단다 (없는 층에 0건이라 적지 않는다)', async () => {
@@ -1234,63 +1184,44 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
       error: null,
     };
     responses.txs = { data: [tx({ floor_no: 3 }), tx({ floor_no: 3 })], error: null };
-    render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText('거래 2건')).toBeTruthy());
+    const { container } = render(<FloorStack building={building()} />);
+    await waitFor(() => expect(container.querySelector('.floor__tx')?.textContent).toBe('거래 2건'));
     expect(screen.queryByText(/거래 0건/)).toBeNull();
   });
 
-  it('층이 없는 거래는 뱃지로 세지 않되 목록에서는 "층 미상"으로 남긴다', async () => {
+  it('층이 없는 거래는 뱃지로 세지 않되 목록에서는 "층 모름"으로 남긴다', async () => {
     // 2017년부터 국토부가 층을 빈 값으로 준다. 못 세는 것을 목록에서까지 지우면
     // 건수가 조용히 줄어든다.
     responses.txs = { data: [tx({ floor_no: null })], error: null };
     const { container } = render(<FloorStack building={building()} />);
-    // '층 미상'은 목록 한 줄과 아래 설명 문장 양쪽에 나온다.
-    await waitFor(() => expect(container.querySelector('.tx__floor')?.textContent).toBe('층 미상'));
+    await waitFor(() => expect(container.querySelector('.deal__f')?.textContent).toBe('층 모름'));
     // 층 뱃지는 어디에도 안 붙는다(붙일 층이 없다).
     expect(
       [...container.querySelectorAll('.floor__tx')].every((el) => el.textContent === ''),
     ).toBe(true);
     // 그래도 건수는 줄지 않는다 — 못 센 것을 목록에서까지 지우지 않는다.
-    expect(screen.getByText(/이 땅에서 신고된 거래 1건/)).toBeTruthy();
+    expect(container.querySelector('.deal__two > div:last-child .deal__sub')?.textContent).toBe('거래 1건, 최근 것부터');
   });
 
   it('이 땅의 거래가 없으면 그 블록을 아예 그리지 않는다 (구 단가는 그대로 나온다)', async () => {
     responses.txs = { data: [], error: null };
     render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(/강남구 층대별 거래 단가 \(상가 거래 기준\)/)).toBeTruthy());
-    expect(screen.queryByText(/이 땅에서 신고된 거래/)).toBeNull();
+    await waitFor(() => expect(screen.getByText('강남구 상가는 층마다 얼마였나요?')).toBeTruthy());
+    expect(screen.queryByText('얼마에 팔렸나요?')).toBeNull();
   });
 
-  it('구 단가는 표본이 충분한 층대만 수치를 적는다', async () => {
-    responses.txStats = { data: bands({ '1층': 213 }), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(/중앙값 ㎡당 2,250만/)).toBeTruthy());
-    expect(screen.getByText(/가운데 절반 1,380만~3,730만/)).toBeTruthy();
-    expect(screen.getByText('표본 213건')).toBeTruthy();
-    // 결정 22 — 층대는 바른 층으로 나눠 세므로 「그대로 센 값」이라 말하지 않는다.
-    expect(container.querySelector('section.tx .grade')?.textContent).toContain(
-      '추정한 값이 아니라 신고된 거래를 센 값입니다. 표본이 5건 미만인 층대는',
-    );
-  });
-
-  it('표본 5건 미만인 층대는 수치를 감추고 "표본 부족"만 적는다', async () => {
-    // 검증 규칙의 미표시 원칙. 4건으로 낸 가운데값을 적으면 사람은 그걸 근거로 쓴다.
-    responses.txStats = { data: bands({ '1층': 4, '2층': 5 }), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText('표본 4건')).toBeTruthy());
-    // 4건짜리는 수치가 없고, 5건짜리는 있다 — 경계가 정확히 5에서 갈려야 한다.
-    // ⚠️ 층별 공표값 카드도 "표본 부족"이라는 같은 글자를 쓴다 —
-    //    화면 전체에서 세면 그쪽 줄까지 함께 잡힌다. 이 블록 안만 센다.
-    expect(container.querySelectorAll('.tx__bands .tx__val--none')).toHaveLength(4);
-    expect(screen.getAllByText(/중앙값 ㎡당/)).toHaveLength(1);
-  });
-
-  it('표본 0인 층대도 칸을 지우지 않는다 ("그 층은 아예 안 판다"로 읽히면 안 된다)', async () => {
-    responses.txStats = { data: bands({ '1층': 213 }), error: null };
-    render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText('지하')).toBeTruthy());
-    for (const band of ['지하', '2층', '3층이상', '층미상']) {
-      expect(screen.getByText(band)).toBeTruthy();
+  it('★ 구 단가 칸 — 보통 거래가 있으면 접힌 채 하나만, 거래가 없거나 지분뿐이면 펼친 채 하나(결정 0051 · 👤 48)', async () => {
+    for (const [txs, folded] of [
+      [[tx()], true],
+      [[], false],
+      [[tx({ is_share: true })], false],
+    ] as const) {
+      responses.txs = { data: [...txs], error: null };
+      const { container, unmount } = render(<FloorStack building={building()} />);
+      await waitFor(() => expect(screen.getAllByText('강남구 상가는 층마다 얼마였나요?')).toHaveLength(1));
+      await waitFor(() => expect(container.querySelectorAll('.deal__li')).toHaveLength(txs.length));
+      expect(screen.getByText('강남구 상가는 층마다 얼마였나요?').closest('.list__folded') !== null).toBe(folded);
+      unmount();
     }
   });
 
@@ -1304,19 +1235,59 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
       error: null,
     };
     const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(/유성구 층대별 거래 단가 \(상가 거래 기준\)/)).toBeTruthy());
-    expect(screen.getByText(/2025년 1월 이후 계약분/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('유성구 상가는 층마다 얼마였나요?')).toBeTruthy());
+    expect(screen.getByText(/2025년 1월 계약분부터/)).toBeTruthy();
     // ⚠️ '강남구'는 이 건물 주소에도 들어 있다 — 실거래 블록 안만 본다.
     expect(container.querySelector('.tx')?.textContent).not.toContain('강남구');
     // 기간을 글자로 박으면 창이 바뀌는 날 문구만 조용히 거짓말이 된다(밴드 출처 줄과 같은 가드).
-    expect(container.querySelector('.tx__src')?.textContent ?? '').not.toContain('24개월');
+    expect(container.querySelector('.tx')?.textContent).not.toContain('24개월');
   });
 
   it('구 코드는 pnu 앞 5자리로 서버에 보낸다', async () => {
     render(<FloorStack building={building({ pnu: '3020010600100010000' })} />);
-    await waitFor(() => expect(screen.getByText(/층대별 거래 단가/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/상가는 층마다 얼마였나요/)).toBeTruthy());
     const call = rpcCalls.find((c) => c.fn === 'get_sigungu_tx_stats');
     expect(call?.args).toEqual({ sigungu: '30200' });
+    // 요약표의 지하가 0건이면 낱건을 부르지 않는다(기본 픽스처).
+    expect(rpcCalls.map((c) => c.fn)).not.toContain('list_sigungu_basement_tx');
+  });
+
+  const basement = (n: number, over: Partial<SigunguBasementTx> = {}): SigunguBasementTx[] =>
+    Array.from({ length: n }, (_, i) => ({
+      floor_no: -1,
+      contract_ym: '202607',
+      bld_area_m2: 13,
+      price_won: 125_000_000,
+      unit_price: 9_620_000 + i * 100_000,
+      building_no: 1 + (i % 3),
+      ...over,
+    }));
+
+  it('요약표에 지하 거래가 있으면 그 구의 낱건을 불러 점으로 찍는다(결정 0051)', async () => {
+    responses.txStats = { data: bands({ '1층': 213, 지하: 7 }), error: null };
+    responses.basementTx = { data: basement(7), error: null };
+    const { container } = render(<FloorStack building={building()} />);
+    await waitFor(() => expect(container.querySelectorAll('.fstack__row--earth .fstack__dot')).toHaveLength(7));
+    expect(rpcCalls.find((c) => c.fn === 'list_sigungu_basement_tx')?.args).toEqual({ sigungu: '11680' });
+    // 지하 가운데값(픽스처 2,250만)은 1층 두 자리(큰 값 · 1층 줄)에만 있고 지하 줄에는 없다.
+    expect(container.querySelector('.fstack__row--earth')?.textContent).toBe('지하962~1,022만건물 3곳, 7건');
+  });
+
+  it('★ 지하가 5건 미만이어도 낱건을 부른다 — 표본 문턱은 가운데값에만 있다', async () => {
+    responses.txStats = { data: bands({ '1층': 213, 지하: 1 }), error: null };
+    responses.basementTx = { data: basement(1), error: null };
+    const { container } = render(<FloorStack building={building()} />);
+    await waitFor(() => expect(container.querySelectorAll('.fstack__row--earth .fstack__dot')).toHaveLength(1));
+    expect(container.querySelector('.fstack__row--earth')?.textContent).toBe('지하962만건물 1곳, 1건');
+  });
+
+  it('★ 지하 낱건 함수가 없거나 실패하면 지하는 건수만 — 가운데값으로 물러서지 않는다', async () => {
+    responses.txStats = { data: bands({ '1층': 213, 지하: 7 }), error: null };
+    responses.basementTx = { data: null, error: { code: 'PGRST202', message: 'function does not exist' } };
+    const { container } = render(<FloorStack building={building()} />);
+    await waitFor(() => expect(rpcCalls.map((c) => c.fn)).toContain('list_sigungu_basement_tx'));
+    await waitFor(() => expect(container.querySelector('.fstack__row--earth')?.textContent).toBe('지하7건'));
+    expect(container.querySelector('section.tx')?.textContent).not.toContain('PGRST202');
   });
 
   it('출처(국토교통부)와 A등급 배지를 항상 함께 보여준다', async () => {
@@ -1324,8 +1295,17 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
     const { container } = render(<FloorStack building={building()} />);
     // 같은 배지가 층별 공표값 카드(물결 1-C2) 칸 머리에도 선다 — 실거래 카드 안으로 좁혀 본다.
     await waitFor(() => expect(container.querySelector('section.tx')?.textContent).toMatch(/A등급 · 실거래 집계/));
-    expect(screen.getByText(/국토교통부 상업업무용 부동산 매매 실거래가/)).toBeTruthy();
-    expect(screen.getByText(/전체 표본 213건/)).toBeTruthy();
+    expect(container.querySelector('section.tx')?.textContent).toContain('국토교통부 실거래가, 강남구 상가 거래 213건(2024년 8월 계약분부터, 일부 몫만 판 거래는 뺌)');
+  });
+
+  it('★ 거래 칸은 층 자료의 건물 수로 「이 건물」·「이 땅」을 가른다 — 검색 결과의 수가 아니다', async () => {
+    for (const [cnt, place] of [[1, '이 건물'], [3, '이 땅']] as const) {
+      responses.floors = { data: [floor({ bld_cnt_in_pnu: cnt })], error: null };
+      responses.txs = { data: [tx()], error: null };
+      const { container, unmount } = render(<FloorStack building={building({ bld_cnt_in_pnu: 1 })} />);
+      await waitFor(() => expect(container.querySelector('section.tx .deal__key li')?.textContent).toBe(`${place}의 거래 한 건`));
+      unmount();
+    }
   });
 
   it('조회에 실패하면 실거래 섹션을 아예 그리지 않는다 (본체는 정상)', async () => {
@@ -1360,255 +1340,12 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
     expect(container.querySelector('.tx')?.textContent).not.toContain('시세');
   });
 
-  it('지분 거래 설명 줄이 선 상태에서도 Stage A 블록 안에 "시세"가 없다', async () => {
-    // 설명 줄은 지분 행이 있을 때만 그려진다 — 지분 없는 거래로만 보면 그 줄을 영영 못 본다.
+  it('지분 묶음이 선 상태에서도 Stage A 블록 안에 "시세"가 없다', async () => {
+    // 지분 묶음은 지분 거래가 있을 때만 그려진다 — 지분 없는 거래로만 보면 그 글을 영영 못 본다.
     responses.txs = { data: [tx({ is_share: true }), tx()], error: null };
     const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__share-note')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/한 가게를 여럿이 나눠 가진 몫만/)).toBeTruthy());
     expect(container.querySelector('.tx')?.textContent).not.toContain('시세');
-  });
-});
-
-describe('FloorStack — 실거래 그림 (결정 0038 B · V2)', () => {
-  /**
-   * 지키는 것: ① 글은 한 글자도 안 바뀐다(그림은 옆에 더할 뿐) ② 표본 부족 층대는 띠 없이 "–" ③ 점그림은 목록 거래 5건 이상만
-   * ④ 점 꼴 = 층 묶음 · 지분 = 빈 꼴 ⑤ 그림이 서면 지분 설명 줄은 늘 선다 ⑥ 그림은 낭독기에서 뺀다(옆 글과 같은 내용).
-   * ⓘ jsdom 은 CSS 를 못 본다 — 자리(인라인 % · 색 변수)만 본다. 실제 폭·넘침·종이는 E2E 「BX」.
-   */
-  const bandRow = (c: HTMLElement, name: string) =>
-    [...c.querySelectorAll('.tx__bands li')].find((li) => li.querySelector('.tx__band')?.textContent === name)!;
-
-  it('구 층대 띠 — 값을 내는 층대만 p25~p75 띠 + 가운데값 눈금(사실 색) · 표본 부족은 "–" · 축 글 한 줄', async () => {
-    responses.txStats = { data: bands({ '1층': 213, '2층': 4 }), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__bands--viz')).toBeTruthy());
-    const one = bandRow(container, '1층');
-    const range = one.querySelector<HTMLElement>('.tx__range')!;
-    // 축 = 5,000만(p75 3,730만 올림) → 띠 27.6% ~ 74.6% · 눈금 45%.
-    expect(parseFloat(range.style.left)).toBeCloseTo(27.6, 6);
-    expect(parseFloat(range.style.width)).toBeCloseTo(47, 6);
-    expect(range.style.background).toBe('var(--fact-2)');
-    const tick = one.querySelector<HTMLElement>('.tx__tick')!;
-    expect(parseFloat(tick.style.left)).toBeCloseTo(45, 6);
-    expect(tick.style.background).toBe('var(--fact-4)');
-    expect(one.querySelector('.tx__viz')!.getAttribute('aria-hidden')).toBe('true');
-    // 표본 부족 층대 — 띠도 눈금도 없이 "–"(0 으로 그리지 않는다) · 까닭 글은 그대로.
-    const two = bandRow(container, '2층');
-    expect(two.querySelector('.tx__range')).toBeNull();
-    expect(two.querySelector('.tx__tick')).toBeNull();
-    expect(two.querySelector('.tx__viz--none')!.textContent).toBe('–');
-    expect(two.querySelector('.tx__val')!.textContent).toBe('표본 부족');
-    // 축 글 — 그림 밖 HTML · 낭독기에서 뺀다.
-    const axis = container.querySelector('.tx__axis')!;
-    expect(axis.textContent).toBe('0㎡당 5,000만');
-    expect(axis.getAttribute('aria-hidden')).toBe('true');
-  });
-
-  it('구 층대 글은 그림이 서도 한 글자도 안 바뀐다', async () => {
-    responses.txStats = { data: bands({ '1층': 213 }), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__bands--viz')).toBeTruthy());
-    const one = bandRow(container, '1층');
-    expect(one.querySelector('.tx__val')!.textContent).toBe('중앙값 ㎡당 2,250만 (가운데 절반 1,380만~3,730만)');
-    expect(one.querySelector('.tx__n')!.textContent).toBe('표본 213건');
-  });
-
-  it('값을 내는 층대가 하나도 없으면 띠·축 없이 지금 글만', async () => {
-    responses.txStats = { data: bands({ '1층': 4, '2층': 3 }), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText('표본 4건')).toBeTruthy());
-    expect(container.querySelector('.tx__bands--viz')).toBeNull();
-    expect(container.querySelector('.tx__viz')).toBeNull();
-    expect(container.querySelector('.tx__axis')).toBeNull();
-  });
-
-  it('점그림 문턱 — 목록 거래 4건이면 없음 · 5건이면 선다(점 5개 · 낭독기에서 뺀다)', async () => {
-    responses.txs = { data: Array.from({ length: 4 }, () => tx()), error: null };
-    const four = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(/이 땅에서 신고된 거래 4건/)).toBeTruthy());
-    expect(four.container.querySelector('.tx__plot')).toBeNull();
-    four.unmount();
-
-    responses.txs = { data: Array.from({ length: 5 }, (_, i) => tx({ unit_price: (i + 1) * 1_000_000 })), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__plot')).toBeTruthy());
-    expect(container.querySelectorAll('.tx__plot-in .tx__dot')).toHaveLength(5);
-    expect(container.querySelector('.tx__plot')!.getAttribute('aria-hidden')).toBe('true');
-    // 그림은 제목 아래 · 목록 위.
-    const plot = container.querySelector('.tx__plot')!;
-    const list = container.querySelector('.tx__list')!;
-    expect(plot.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it('점 꼴 = 층 묶음 다섯 · 지분 = 빈 꼴 · 범례는 그려진 꼴만(+ 지분 칸)', async () => {
-    responses.txs = {
-      data: [
-        tx({ floor_no: 1, contract_ym: '202401' }),
-        tx({ floor_no: 2 }),
-        tx({ floor_no: 4 }),
-        tx({ floor_no: -1 }),
-        tx({ floor_no: null }),
-        tx({ floor_no: 2, is_share: true, unit_price: 1_480_000 }),
-      ],
-      error: null,
-    };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__plot')).toBeTruthy());
-    const dots = [...container.querySelectorAll('.tx__plot-in .tx__shape')];
-    expect(dots.map((d) => d.getAttribute('data-shape'))).toEqual(['1', '2', '3+', 'b', 'na', '2']);
-    expect(dots.map((d) => d.getAttribute('data-hollow'))).toEqual(['0', '0', '0', '0', '0', '1']);
-    // 색(빈 꼴 = 바탕색 · 찬 꼴 = 호박 · 층 미상 = 회색)은 CSS 규칙이 data 이름표로 칠한다 — 실제 칠은 E2E 「BX」가 본다.
-    // 꼴마다 다른 도형.
-    expect(dots[0].firstElementChild!.tagName.toLowerCase()).toBe('circle');
-    expect(dots[1].firstElementChild!.tagName.toLowerCase()).toBe('rect');
-    expect(dots[2].firstElementChild!.tagName.toLowerCase()).toBe('polygon');
-    expect(dots[3].firstElementChild!.tagName.toLowerCase()).toBe('polygon');
-    expect(dots[2].firstElementChild!.getAttribute('points')).not.toBe(dots[3].firstElementChild!.getAttribute('points'));
-    const keys = [...container.querySelectorAll('.tx__key')].map((k) => k.textContent);
-    expect(keys).toEqual(['1층', '2층', '3층 이상', '지하', '층 미상', '속이 빈 꼴 = 지분']);
-    // 눈금 글 — 세로 0 · ¼ · ½ · ¾ · ㎡당 상한(보완 1 F4) · 가로 가장 이른 달 ~ 가장 늦은 달.
-    expect([...container.querySelectorAll('.tx__plot-yin .tx__tick-y')].map((t) => t.textContent)).toEqual([
-      '0',
-      '125만',
-      '250만',
-      '375만',
-      '500만',
-    ]);
-    expect(container.querySelector('.tx__plot-unit')!.textContent).toBe('㎡당');
-    expect(container.querySelector('.tx__plot-x')!.textContent).toBe('2024년 1월2026년 5월');
-  });
-
-  it('지분이 없으면 범례에 지분 칸이 없다 · ㎡당 값 없는 거래는 점 없이 그 수를 말한다', async () => {
-    responses.txs = {
-      data: [tx(), tx(), tx(), tx(), tx({ unit_price: null, bld_area_m2: null })],
-      error: null,
-    };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__plot')).toBeTruthy());
-    // 같은 달·같은 값·같은 꼴 넷은 점 하나 + 「×4」(보완 1 F2).
-    expect(container.querySelectorAll('.tx__plot-in .tx__dot')).toHaveLength(1);
-    expect(container.querySelector('.tx__labs--wide .tx__lab')!.textContent).toBe('380만 ×4');
-    const keys = [...container.querySelectorAll('.tx__key')].map((k) => k.textContent);
-    // 이 파일의 기본 거래는 3층(`tx()`).
-    expect(keys).toEqual(['3층 이상', '㎡당 값이나 계약 달이 없는 거래 1건은 점이 없습니다']);
-    // 지분 0건 — 설명 줄도 없다(그림이 서도).
-    expect(container.querySelector('.tx__share-note')).toBeNull();
-    expect(container.querySelector('.tx')?.textContent).not.toContain('시세');
-  });
-
-  it('★ 그림이 서면 지분 설명 줄은 늘 선다 — 지분이 숨은 줄(11번째 이후)에만 있어도 · 펼쳐도 접어도', async () => {
-    responses.txs = { data: Array.from({ length: 14 }, (_, i) => tx({ is_share: i === 12 })), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    const fold = () => container.querySelector<HTMLButtonElement>('.tx__list ~ .list__fold');
-    await waitFor(() => expect(fold()).toBeTruthy());
-    expect(container.querySelector('.tx__plot')).toBeTruthy();
-    const note = () => container.querySelector('.tx__share-note')!;
-    expect(note().classList.contains('list__folded')).toBe(false);
-    fireEvent.click(fold()!);
-    expect(note().classList.contains('list__folded')).toBe(false);
-    fireEvent.click(fold()!);
-    expect(note().classList.contains('list__folded')).toBe(false);
-    // 숨은 줄의 지분도 그림에는 빈 꼴로 있다.
-    expect(container.querySelectorAll('.tx__plot-in .tx__shape[data-hollow="1"]')).toHaveLength(1);
-  });
-
-  it('보완 1 — 유니온 꼴 12건: 점 금액 글자(목록과 같은 서식) · 겹친 지분 둘 = 점 하나 「260만 ×2」 · 가로 눈금선 다섯 · 두 벌', async () => {
-    responses.txs = {
-      data: [
-        tx({ floor_no: 11, contract_ym: '202608', unit_price: 9_000_000 }),
-        tx({ floor_no: 2, contract_ym: '202603', unit_price: 2_600_000, is_share: true }),
-        tx({ floor_no: 2, contract_ym: '202603', unit_price: 2_600_000, is_share: true }),
-        tx({ floor_no: 5, contract_ym: '202507', unit_price: 7_380_000 }),
-        tx({ floor_no: 7, contract_ym: '202507', unit_price: 7_290_000 }),
-        tx({ floor_no: 9, contract_ym: '202507', unit_price: 7_720_000 }),
-        tx({ floor_no: 1, contract_ym: '202511', unit_price: 6_100_000 }),
-        tx({ floor_no: 4, contract_ym: '202504', unit_price: 6_900_000 }),
-        tx({ floor_no: 2, contract_ym: '202502', unit_price: 4_200_000 }),
-        tx({ floor_no: -1, contract_ym: '202410', unit_price: 3_000_000 }),
-        tx({ floor_no: null, contract_ym: '202405', unit_price: 3_500_000 }),
-        tx({ floor_no: 1, contract_ym: '202402', unit_price: 5_000_000 }),
-      ],
-      error: null,
-    };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__plot')).toBeTruthy());
-    // 겹친 지분 둘은 점 하나 — 점 11 · 거래 목록은 12줄 그대로.
-    expect(container.querySelectorAll('.tx__plot-in .tx__dot')).toHaveLength(11);
-    expect(container.querySelectorAll('.tx__list > li')).toHaveLength(12);
-    const wide = [...container.querySelectorAll('.tx__labs--wide .tx__lab')].map((l) => l.textContent);
-    expect(wide).toEqual(['900만', '260만 ×2', '738만', '729만', '772만', '610만', '690만', '420만', '300만', '350만', '500만']);
-    // 목록의 ㎡당 표기와 같은 함수(formatManWon) — 목록 첫 줄 「㎡당 900만」의 숫자 부분이 점 글자와 같다.
-    expect(container.querySelector('.tx__list > li .tx__unit')!.textContent).toBe('㎡당 900만');
-    // 휴대폰 벌도 같은 건수(묶었으면 ×N 합) — 화면에 어느 쪽이 보일지는 CSS(E2E BX).
-    const narrow = [...container.querySelectorAll('.tx__labs--narrow .tx__lab')].map((l) => l.textContent ?? '');
-    expect(narrow.reduce((s, t) => s + Number(/×(\d+)$/.exec(t)?.[1] ?? 1), 0)).toBe(12);
-    // 가로 눈금선 다섯(0 · ¼ · ½ · ¾ · 끝) + 눈금 글.
-    expect([...container.querySelectorAll('.tx__plot-in .tx__grid')].map((g) => (g as HTMLElement).style.bottom)).toEqual([
-      '0%',
-      '25%',
-      '50%',
-      '75%',
-      '100%',
-    ]);
-    expect([...container.querySelectorAll('.tx__plot-yin .tx__tick-y')].map((t) => t.textContent)).toEqual([
-      '0',
-      '250만',
-      '500만',
-      '750만',
-      '1,000만',
-    ]);
-    // 그림은 통째로 낭독기에서 뺀다(글자가 늘어도) · 사실 블록에 '시세' 0.
-    expect(container.querySelector('.tx__plot')!.getAttribute('aria-hidden')).toBe('true');
-    expect(container.querySelector('.tx')?.textContent).not.toContain('시세');
-  });
-
-  it('보완 3 G1 · 보완 4 — 글자를 다 못 단 점그림엔 안내 줄 「글자 자리가 없는 점 N개 — 금액은 아래 거래 목록(「거래 전부 보기」 포함)에 있습니다」 · 다 단 그림엔 없다', async () => {
-    let seed = 7;
-    const rnd = () => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
-      return seed / 2_147_483_648;
-    };
-    responses.txs = {
-      data: Array.from({ length: 100 }, () =>
-        tx({
-          contract_ym: `${2024 + Math.floor(rnd() * 3)}${String(1 + Math.floor(rnd() * 12)).padStart(2, '0')}`,
-          unit_price: Math.round(1_000_000 + rnd() * 9_000_000),
-        }),
-      ),
-      error: null,
-    };
-    const dense = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(dense.container.querySelector('.tx__plot')).toBeTruthy());
-    const note = dense.container.querySelector('.tx__plot-note--narrow');
-    expect(note?.textContent).toMatch(/^글자 자리가 없는 점 \d+개 — 금액은 아래 거래 목록\(「거래 전부 보기」 포함\)에 있습니다$/);
-    // 거래가 10건을 넘어 「거래 전부 보기」 단추가 실제로 있다(문구가 가리키는 것이 화면에 있다).
-    expect(dense.container.querySelector('.tx__list ~ .list__fold')?.textContent).toBe('거래 전부 보기 (100건)');
-    // 글자 수 + 안내 줄의 N = 점 수(휴대폰 벌).
-    const n = Number(/점 (\d+)개/.exec(note!.textContent!)![1]);
-    const dots = dense.container.querySelectorAll('.tx__plot-in .tx__dot').length;
-    const covered = dense.container.querySelectorAll('.tx__labs--narrow .tx__lab').length;
-    expect(n).toBeGreaterThan(0);
-    expect(covered).toBeGreaterThan(0);
-    expect(n).toBeLessThan(dots);
-    // 안내 줄은 점그림 안(범례 줄 바로 위) — 그림과 함께 낭독기에서 빠진다.
-    expect(note!.closest('.tx__plot')).toBeTruthy();
-    expect(note!.nextElementSibling?.classList.contains('tx__keys')).toBe(true);
-    dense.unmount();
-
-    responses.txs = { data: Array.from({ length: 5 }, (_, i) => tx({ unit_price: (i + 1) * 1_000_000 })), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__plot')).toBeTruthy());
-    expect(container.querySelector('.tx__plot-note')).toBeNull();
-  });
-
-  it('목록은 그대로 — 처음 10건 + 「거래 전부 보기 (N건)」 · 줄 글자 그대로', async () => {
-    responses.txs = { data: Array.from({ length: 12 }, () => tx()), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.tx__plot')).toBeTruthy());
-    expect(container.querySelectorAll('.tx__list > li')).toHaveLength(12);
-    expect(container.querySelectorAll('.tx__list > li:not(.list__folded)')).toHaveLength(10);
-    expect(container.querySelector('.tx__list ~ .list__fold')!.textContent).toBe('거래 전부 보기 (12건)');
-    expect(container.querySelector('.tx__list > li')!.textContent).toBe('3층2026-0584.3㎡ (26평)3억 2,000만㎡당 380만집합');
   });
 });
 
@@ -1733,14 +1470,14 @@ describe('FloorStack — 국세청 기준시가 (『층별 공표값 나란히�
     // 목은 인자 **이름**을 안 보므로, 여기서 안 잡으면 테스트는 전부 초록인 채
     // 라이브에서만 PGRST202 가 난다(형제 함수 둘은 pnu·sigungu 다).
     render(<FloorStack building={building({ pnu: '3020010600100010000' })} />);
-    await waitFor(() => expect(screen.getByText(/층대별 거래 단가/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/상가는 층마다 얼마였나요/)).toBeTruthy());
     const call = rpcCalls.find((c) => c.fn === 'list_base_prices');
     expect(call?.args).toEqual({ p_pnu: '3020010600100010000' });
   });
 
   it('★ 내린 참고 시세 함수를 더 부르지 않는다 · 「참고 매매 시세」 카드가 없다(결정 0041 E1)', async () => {
     const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(screen.getByText(/층대별 거래 단가/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/상가는 층마다 얼마였나요/)).toBeTruthy());
     expect(rpcCalls.map((c) => c.fn)).not.toContain(['list', 'price', 'bands'].join('_'));
     expect(container.textContent).not.toContain('참고 매매 시세');
   });
@@ -3488,13 +3225,13 @@ describe('FloorStack — 긴 카드 창 (S2)', () => {
     return { data: Array.from({ length: n }, (_, i) => floor({ floor_no: n - i })), error: null };
   }
   const floorFold = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('.card--floors .list__fold');
-  const txFold = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('.tx__list ~ .list__fold');
+  const txFold = (c: HTMLElement) => [...c.querySelectorAll<HTMLButtonElement>('.deal__more')].find((b) => b.textContent!.startsWith('나머지')) ?? null;
   /** 화면에 보이는(숨김 이름표가 없는) 층 줄의 id. */
   const shownFloors = (c: HTMLElement) =>
     [...c.querySelectorAll('.floors > li:not(.list__folded)')].map((li) => li.id);
   const foldedFloors = (c: HTMLElement) =>
     [...c.querySelectorAll('.floors > li.list__folded')].map((li) => li.id);
-  const shownTx = (c: HTMLElement) => c.querySelectorAll('.tx__list > li:not(.list__folded)').length;
+  const shownTx = (c: HTMLElement) => [...c.querySelectorAll('.deal__li')].filter((li) => !li.closest('.list__folded')).length;
 
   let scrolled: Element[];
   beforeEach(() => {
@@ -3653,46 +3390,32 @@ describe('FloorStack — 긴 카드 창 (S2)', () => {
     await waitFor(() => expect(scrolled).toHaveLength(1));
   });
 
-  it('★ 거래가 11건 이상이면 처음 10건 + 「거래 전부 보기 (N건)」 · 전부 · 다시 접기', async () => {
-    responses.txs = { data: Array.from({ length: 12 }, (_, i) => tx({ price_won: (i + 1) * 10_000_000 })), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(txFold(container)).toBeTruthy());
-    expect(container.querySelectorAll('.tx__list > li')).toHaveLength(12);
-    expect(shownTx(container)).toBe(10);
-    const btn = txFold(container)!;
-    expect(btn.textContent).toBe('거래 전부 보기 (12건)');
-    expect(btn.getAttribute('aria-expanded')).toBe('false');
-    expect(document.getElementById(btn.getAttribute('aria-controls')!)).toBe(container.querySelector('.tx__list'));
-
-    fireEvent.click(btn);
-    expect(shownTx(container)).toBe(12);
-    expect(txFold(container)!.textContent).toBe('거래 목록 접기');
-    expect(txFold(container)!.getAttribute('aria-expanded')).toBe('true');
-
-    fireEvent.click(txFold(container)!);
-    expect(shownTx(container)).toBe(10);
-    await waitFor(() => expect(scrolled).toHaveLength(1));
-    expect(scrolled[0]).toBe(container.querySelector('section.tx .card__h'));
-  });
-
-  it('★ 거래 경계 — 10건이면 단추·숨김 없음, 11건이면 단추(양성 대조)', async () => {
+  it('★ 거래가 11건 이상이면 처음 10건 + 「나머지 N건 보기」 · 10건이면 단추 없음(결정 0051)', async () => {
     responses.txs = { data: Array.from({ length: 10 }, () => tx()), error: null };
     const first = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(first.container.querySelectorAll('.tx__list > li')).toHaveLength(10));
+    await waitFor(() => expect(first.container.querySelectorAll('.deal__li')).toHaveLength(10));
     expect(txFold(first.container)).toBeNull();
-    expect(first.container.querySelector('.tx__list > li.list__folded')).toBeNull();
     first.unmount();
 
-    responses.txs = { data: Array.from({ length: 11 }, () => tx()), error: null };
+    responses.txs = { data: Array.from({ length: 12 }, () => tx()), error: null };
     const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(txFold(container)?.textContent).toBe('거래 전부 보기 (11건)'));
-    expect(container.querySelectorAll('.tx__list > li.list__folded')).toHaveLength(1);
+    await waitFor(() => expect(txFold(container)?.textContent).toBe('나머지 2건 보기'));
+    // 줄은 늘 전부 그린다(종이) — 화면에서만 숨는 이름표.
+    expect(container.querySelectorAll('.deal__li')).toHaveLength(12);
+    expect(shownTx(container)).toBe(10);
+    const btn = txFold(container)!;
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(document.getElementById(btn.getAttribute('aria-controls')!)?.querySelectorAll('.deal__li')).toHaveLength(2);
+    fireEvent.click(btn);
+    expect(shownTx(container)).toBe(12);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(btn);
+    expect(shownTx(container)).toBe(10);
   });
 
   it('★ 다른 건물을 열면(같은 땅의 다른 동이라도) 거래 목록은 다시 처음 10건 — 동작만 본다', async () => {
-    // ⓘ 무엇이 되돌리는지는 가리지 않는다 — 이 시험에서는 새 건물의 층을 받는 동안 카드가 내려갔다 다시 서며 되돌아가고,
-    //   실제 화면은 App 이 건물마다 FloorStack 을 새로 만든다(`key`). `ParcelTxList` 의 `key={bldId}` 는 그 둘이 없어져도
-    //   남는 덧댐이라 빼도 이 시험은 초록이다(검사 M6) — 그 열쇠 자체를 지키는 시험이 아니다.
+    // ⓘ 무엇이 되돌리는지는 가리지 않는다 — 새 건물의 층을 받는 동안 카드가 내려갔다 다시 서도, `ParcelDeals` 의
+    //   `key={bldId}` 가 되돌려도 초록이다(그 열쇠 자체를 지키는 시험이 아니다).
     responses.txs = { data: Array.from({ length: 12 }, () => tx()), error: null };
     const { container, rerender } = render(<FloorStack building={building()} />);
     await waitFor(() => expect(txFold(container)).toBeTruthy());
@@ -3701,59 +3424,5 @@ describe('FloorStack — 긴 카드 창 (S2)', () => {
     rerender(<FloorStack building={building({ bld_id: '1168010100-2' })} />);
     await waitFor(() => expect(shownTx(container)).toBe(10));
     expect(txFold(container)!.getAttribute('aria-expanded')).toBe('false');
-  });
-
-  // 지분 설명 줄(👤 2026-10-16) — 화면에 보이는 줄에 지분이 있을 때만 화면에. 줄 자체는 지분이 하나라도 있으면 늘 DOM 에 있고
-  // (종이에는 줄이 전부 나오니 설명도 늘 나온다), 숨은 줄에만 있으면 `list__folded` 이름표로 화면에서만 숨는다.
-  // ⓘ jsdom 은 CSS 를 못 보니 이름표만 본다 — 실제로 숨는지는 E2E 「BB」.
-  const shareNote = (c: HTMLElement) => c.querySelector('.tx__share-note');
-  const txsWithShareAt = (n: number, at: number[], over: Partial<ParcelTransaction> = {}) =>
-    Array.from({ length: n }, (_, i) => tx({ is_share: at.includes(i), ...over }));
-  // ⓘ 점그림(결정 0038 B · V2)이 서면 설명 줄은 늘 선다(아래 「점그림」 묶음). 숨김 갈래(`shownShare`)는 그림이 **안 서는**
-  //   목록에서만 살아 있다 — 11건 이상인데 그림이 안 서는 꼴 = 찍을 점이 없는 목록(㎡당 값이 전부 없음)으로 지킨다.
-  const NO_PLOT = { unit_price: null };
-
-  it('★ 지분이 숨은 줄(11번째 이후)에만 있으면 접힌 화면에선 설명 줄에 숨김 이름표 · 펼치면 떼고 · 다시 접으면 다시 붙는다', async () => {
-    responses.txs = { data: txsWithShareAt(14, [11, 12], NO_PLOT), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(txFold(container)).toBeTruthy());
-    // 줄은 DOM 에 있다(종이용) — 화면에서만 숨는 이름표.
-    expect(shareNote(container)).not.toBeNull();
-    expect(shareNote(container)!.classList.contains('list__folded')).toBe(true);
-
-    fireEvent.click(txFold(container)!);
-    expect(shareNote(container)!.classList.contains('list__folded')).toBe(false);
-
-    fireEvent.click(txFold(container)!);
-    expect(shareNote(container)!.classList.contains('list__folded')).toBe(true);
-  });
-
-  it('★ 경계 — 지분이 11번째 줄(첫 숨은 줄)에만 있으면 접힌 화면에선 숨김 이름표 · 펼치면 뗀다', async () => {
-    responses.txs = { data: txsWithShareAt(14, [10], NO_PLOT), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(txFold(container)).toBeTruthy());
-    expect(container.querySelector('.tx__plot')).toBeNull();
-    expect(shareNote(container)!.classList.contains('list__folded')).toBe(true);
-    fireEvent.click(txFold(container)!);
-    expect(shareNote(container)!.classList.contains('list__folded')).toBe(false);
-  });
-
-  it('보이는 줄(처음 10건)에 지분이 있으면 접혀 있어도 펼쳐도 설명 줄이 보인다(양성 대조)', async () => {
-    responses.txs = { data: txsWithShareAt(14, [9]), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(txFold(container)).toBeTruthy());
-    expect(shareNote(container)).not.toBeNull();
-    expect(shareNote(container)!.classList.contains('list__folded')).toBe(false);
-    fireEvent.click(txFold(container)!);
-    expect(shareNote(container)!.classList.contains('list__folded')).toBe(false);
-  });
-
-  it('지분이 아예 없으면 11건 이상이어도 설명 줄이 없다 — 접혀 있어도 펼쳐도', async () => {
-    responses.txs = { data: txsWithShareAt(14, []), error: null };
-    const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(txFold(container)).toBeTruthy());
-    expect(shareNote(container)).toBeNull();
-    fireEvent.click(txFold(container)!);
-    expect(shareNote(container)).toBeNull();
   });
 });
