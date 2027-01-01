@@ -4868,7 +4868,10 @@ declare
   v_pnu  char(19) := p_pnu;
   v_date date;
 begin
-  select max(n.notice_date) into v_date
+  -- ⛔ **`+ 0` 을 빼지 말 것**(2027-01-01a). 답은 같지만, 빼면 호가 많은 필지에서 idx_nts_notice(전국을
+  --    고시일 역순으로) 를 골라 약 200만 줄을 버린다 — 라이브 실측 19~25초라 화면 제한 3초에 걸려 칸이 통째로
+  --    빈다. 칸을 식으로 감싸면 그 색인으로 최댓값을 찾을 수 없어 idx_nts_pnu 로 간다(2~15ms).
+  select max(n.notice_date + 0) into v_date
     from nts_base_price n
    where n.pnu = v_pnu and n.kind = '상가';
 
@@ -4887,7 +4890,9 @@ begin
       from nts_base_price n
      where n.pnu = v_pnu
        and n.kind = '상가'
-       and n.notice_date = v_date
+       -- ⛔ 여기 `+ 0` 도 빼지 말 것 — 새 고시일을 통째로 넣은 직후 통계가 낡으면 「그 날짜는 거의 없다」고 어림해
+       --    idx_nts_notice 로 새 해 전체를 읽는다(80만 줄 시험 창고에서 2~5ms → 190~250ms).
+       and n.notice_date + 0 = v_date
        and n.price_per_m2 is not null
      group by n.floor_no
      -- 위층이 먼저 — 층별 스택 화면과 같은 순서(높은 층이 위).
