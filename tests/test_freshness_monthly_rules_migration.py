@@ -971,6 +971,7 @@ class TestPostLoadLedgerCheck:
         "report_store_history_release": lambda: None,
         # 부동산원 종류별 짝 신선도(#422) — 종료 코드 무관 · 판정은 tests/test_post_load.py.
         "report_rone_type_lag": lambda: None,
+        "report_found_tx_release": lambda: None,
     }
 
     @pytest.mark.parametrize("fatal,code", [(True, 1), (False, 0)])
