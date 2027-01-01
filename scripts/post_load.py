@@ -59,6 +59,8 @@
     정상이면 [정상] 한 줄(판·적은 시각). 표지를 올리는 일은 scripts/publish_ledger_release.py --ym.
   · 가게 이력 표지(store_history_release · 2026-11-01a · 결정 0045 PR④) — 0줄(적재 전)이거나 마지막 분기 ≠
     snapshot_release.published_ym 이거나 못 읽으면 [주의](종료 코드 1 아님 — 결정 0045 「표지의 예외」) · 같으면 [정상].
+  · 되찾은 옛 거래 표지(tx_found_release · 2027-01-02a) — 0줄(적재 전)이거나 표지의 줄 수 ≠ tx_found 의 실제 줄 수이거나
+    못 읽으면 [주의](종료 코드 1 아님) · 같으면 [정상].
   · 부동산원 종류별 짝 신선도(#422 · 2026-12-14) — 짝 표를 거친 (상권, 종류)의 최신 분기가 **그 종류의** rent_stat
     최신 분기보다 뒤처지면 [주의](종료 코드 1 아님 — 새 이름이 「기타」 자루뿐이라 일부러 안 지은 상권이 늘 남는다).
   · 가게 이름 요약표 분기(2026-10-07) — mv_parcel_store_names 의 store_snapshot_ym ≠ 표지 loaded_ym 이거나
@@ -117,6 +119,8 @@ ANALYZE_TABLES = (
     # 서울 지하철 승하차(2026-11-02a · 결정 0045 PR⑥) — 역사마스터 upsert + 승하차 달 단위 교체.
     "subway_station",
     "subway_ridership_m",
+    # 되찾은 옛 거래(2027-01-02a) — 약 20만 줄을 통째 교체한다.
+    "tx_found",
 )
 
 # ⚠️ **순서가 중요하다.** mv_open_sigungu 는 mv_search_parcel 에서 만들어지므로
@@ -1126,6 +1130,36 @@ def report_store_history_release():
     print("[{}] {}".format(level, msg))
 
 
+# ── 되찾은 옛 거래 표지 tx_found_release (2027-01-02a) ──────────────────────────────
+# 표지와 표는 한 트랜잭션에서 함께 바뀌므로 줄 수가 다르면 누가 표만 손댄 것이다. [주의]까지만(종료 코드 무관).
+# ⛔ ASCII 만 — query_one 은 psql -c.
+FOUND_TX_RELEASE_SQL = (
+    "select coalesce((select r.last_ym || '|' || r.row_cnt || '|' || r.built_on::text "
+    "from tx_found_release r where r.id = 1), '') || '#' || (select count(*) from tx_found);"
+)
+
+
+def judge_found_tx_release(raw):
+    """표지 응답 「last_ym|row_cnt|built_on#실제 줄 수」 → (수준, 말). 모양이 다르면 예외."""
+    rel, actual = raw.strip().split("#")
+    if not rel:
+        return ("주의", "되찾은 옛 거래 표지 없음 — 적재 전(표의 줄 {})".format(actual))
+    last_ym, row_cnt, built_on = rel.split("|")
+    if int(row_cnt) != int(actual):
+        return ("주의", "되찾은 옛 거래 표지의 줄 수 {} ≠ 실제 {} — python scripts/collectors/load_found_tx.py 로 다시 "
+                       "넣으세요".format(row_cnt, actual))
+    return ("정상", "되찾은 옛 거래 — {} 까지 · 줄 {} · 빌드 {}".format(last_ym, row_cnt, built_on))
+
+
+def report_found_tx_release():
+    """되찾은 옛 거래 표지를 재서 한 줄 찍는다. **종료 코드에 영향을 주지 않는다**([주의]까지만)."""
+    try:
+        level, msg = judge_found_tx_release(query_one(FOUND_TX_RELEASE_SQL))
+    except Exception as exc:  # noqa: BLE001 — 표가 없거나(마이그레이션 전) 접속 실패
+        level, msg = "주의", "되찾은 옛 거래 표지(tx_found_release)를 읽지 못했습니다: {}".format(_psql_failure_reason(exc))
+    print("[{}] {}".format(level, msg))
+
+
 # ── 부동산원 임대 동향 — 종류별 짝 신선도 (#422 · 2026-12-14) ─────────────────────────
 # 신선도 표의 부동산원 줄은 rent_stat **표 전체** 최댓값이라, 부동산원이 오피스 상권 이름을 바꿔(2026Q3)
 # 짝 표의 오피스 이름이 2026Q2 에 멈춰도 못 잡았다. 종류별 표 최댓값으로도 못 잡는다 — 새 이름·대전 오피스가
@@ -1418,6 +1452,9 @@ ANON_CALLABLE_ALLOWLIST = (
     # 없고(void), 주간 워크플로가 부르는 신호 문은 낱말 하나(counting·no_human·suspect)만 준다.
     "api.count_usage",
     "api.get_usage_signal",
+    # 되찾은 옛 거래(2027-01-02a · 공개 호출 허용 총계 +1). 표 셋(tx_found · tx_found_hidden · tx_found_release)은 **여기 없다** —
+    # 화면은 이 함수 하나로만 읽고, 나가는 것은 그 땅의 계약 시점·넓이·금액뿐이다(층은 안 나간다).
+    "api.get_parcel_found_txs",
 )
 
 # ── 공개키가 아직 못 닫은 "대기" 함수 — 지금은 비어 있다 ─────────────────
@@ -2632,6 +2669,8 @@ def main(argv=None):
         ledger_fatal = report_ledger_release()
         # 가게 이력 표지(2026-11-01a · 결정 0045 PR④) — 어긋나도 [주의]까지만(종료 코드 무관 · 표지의 예외).
         report_store_history_release()
+        # 되찾은 옛 거래 표지(2027-01-02a) — 어긋나도 [주의]까지만(종료 코드 무관).
+        report_found_tx_release()
         # 부동산원 종류별 짝 신선도(#422) — 뒤처져도 [주의]까지만(종료 코드 무관 · 못 지은 「기타」 자루 상권이 늘 남는다).
         report_rone_type_lag()
         return 1 if (stale or map_stale or tx_stale or floor_fix_stale or cov_stale or mix_stale or names_stale
