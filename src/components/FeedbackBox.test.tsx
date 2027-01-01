@@ -211,3 +211,17 @@ describe('FeedbackBox', () => {
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).maxLength).toBe(2000);
   });
 });
+
+describe('밖에서 여는 신호(거래 칸의 「알려 주세요」)', () => {
+  it('★ 신호가 오르면 펴고 첫 칸에 커서를 둔다 · 처음(0)에는 안 편다 · 접은 뒤 다시 불러도 편다 · 종류는 골라 두지 않는다', async () => {
+    const { rerender } = render(<FeedbackBox openSignal={0} />);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    rerender(<FeedbackBox openSignal={1} />);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('radio')[0]));
+    expect(screen.getAllByRole('radio').some((r) => (r as HTMLInputElement).checked)).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /닫기|취소|접기/ }));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    rerender(<FeedbackBox openSignal={2} />);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('radio')[0]));
+  });
+});

@@ -193,6 +193,29 @@ export type ParcelTransaction = {
   is_share?: boolean;
 };
 
+/** 건물을 통째로 판 거래 하나(`get_parcel_found_txs` 의 `whole`). */
+export type FoundWholeTx = {
+  contract_ym: string;
+  contract_day: number | null;
+  /** 건물 전체 넓이(연면적 ㎡). */
+  bld_area_m2: number | null;
+  /** 땅 넓이(㎡). */
+  land_area_m2: number | null;
+  price_won: number;
+};
+
+/**
+ * 함수 `get_parcel_found_txs(pnu)` 의 답을 읽은 것 — 번지가 가려진 거래를 도로명과 넓이로 맞춰 찾은 것(`parseFoundTxs`).
+ * ⛔ `unit` 의 `floor_no` 는 늘 null 이지만 「층 모름」이 아니라 **층을 안 적는 거래**다 — `txs`(2024년부터)와 한 목록에 섞지 않는다.
+ */
+export type FoundTxs = {
+  /** 맞춰 찾은 자료가 몇 월 계약분까지인가('202612'). */
+  last_ym: string;
+  whole: FoundWholeTx[];
+  /** 칸 거래 — 2023년 12월 계약분까지만. ㎡당 값은 값 ÷ 넓이(화면이 나눈 것). */
+  unit: ParcelTransaction[];
+};
+
 /**
  * 함수 `get_sigungu_tx_stats(sigungu)` 한 행 = 그 구의 층대 하나.
  *

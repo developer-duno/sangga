@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { FEEDBACK_MAX_LEN } from '../lib/appConstants';
 import {
@@ -37,11 +37,13 @@ interface Props {
    * "어디를 보다 무엇이 아쉬웠나"가 이 의견함의 값어치 전부다.
    */
   context?: FeedbackContext;
+  /** 밖에서 열라고 부르는 신호(바뀌는 수 · 0 = 부른 적 없음) — 펴고 그리로 데려간다(거래 칸의 「알려 주세요」). */
+  openSignal?: number;
 }
 
 type Status = 'idle' | 'sending' | 'sent' | 'failed';
 
-export function FeedbackBox({ context }: Props) {
+export function FeedbackBox({ context, openSignal = 0 }: Props) {
   const [open, setOpen] = useState(false);
   const [body, setBody] = useState('');
   const [category, setCategory] = useState<FeedbackCategory | null>(null);
@@ -50,6 +52,24 @@ export function FeedbackBox({ context }: Props) {
   const [status, setStatus] = useState<Status>('idle');
   const fieldId = useId();
   const groupName = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const answered = useRef(0);
+
+  useEffect(() => {
+    if (openSignal === answered.current) return;
+    if (!open) {
+      setOpen(true);
+      setStatus('idle');
+      return; // 펴진 뒤 이 effect 가 한 번 더 돈다 — 그때 데려간다.
+    }
+    answered.current = openSignal;
+    // 다음 그림에서 — 휴대폰은 탭이 바뀌며 굴린 자리를 되돌리므로(App 의 `tabSignal`) 그 뒤에 데려간다.
+    const t = requestAnimationFrame(() => {
+      box.current?.scrollIntoView?.({ block: 'center' });
+      box.current?.querySelector('input')?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(t);
+  }, [openSignal, open]);
 
   const trimmed = body.trim();
   const tooLong = body.length > FEEDBACK_MAX_LEN;
@@ -102,7 +122,7 @@ export function FeedbackBox({ context }: Props) {
   }
 
   return (
-    <div className="fb">
+    <div className="fb" ref={box}>
       <fieldset className="fb__kinds">
         <legend className="fb__label">어떤 의견인가요?</legend>
         <div className="fb__kind-list">

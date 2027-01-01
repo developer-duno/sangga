@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
+import { parseFoundTxs } from '../lib/foundTx';
 import type { ParcelTransaction, SigunguBasementTx, SigunguTxStat } from '../types';
 import { ParcelDeals, SigunguFloorPrices } from './TxCards';
 
@@ -33,7 +34,7 @@ describe('이 땅 거래 칸', () => {
   it('큰 값 = 가장 최근 거래 · 층·넓이·1㎡ 값 문장 · 목록은 최근 것부터', () => {
     const { container: c } = render(<Deals txs={[tx(), tx({ floor_no: 1, contract_ym: '202607', price_won: 420_000_000, unit_price: 10_370_000, bld_area_m2: 40.49 })]} />);
     expect(text(c, '.deal__lead')).toBe('가장 최근 거래, 2026년 10월');
-    // 「2026년 / 10월」로 줄이 갈리지 않게 한 덩이(`.deal__nb` = nowrap).
+    // 「2026년 / 10월」로 줄이 갈리지 않게 한 덩이(`.deal__nb`).
     expect(text(c, '.deal__lead .deal__nb')).toBe('2026년 10월');
     expect(text(c, '.deal__big')).toBe('11억 2,000만원');
     expect(text(c, '.deal__big + p')).toBe('2층 200.5㎡(61평)의 값입니다. 넓이 1㎡에 559만원이었습니다.');
@@ -348,5 +349,220 @@ describe('구 상가의 층마다 단가 칸', () => {
     const { container: c } = render(<SigunguFloorPrices stats={stats()} basement={UNDER.map((t, i) => (i === 0 ? { ...t, building_no: null } : t))} />);
     expect(text(c, '.fstack__row--earth')).toBe('지하453~1,141만10건');
     expect(c.textContent).toContain('지하는 거래 10건을 점으로');
+  });
+});
+
+/**
+ * 맞춰 찾은 거래(통째 · 2023년까지의 칸). 글자는 사장님이 고르신 그림 그대로다.
+ */
+describe('맞춰 찾은 거래', () => {
+  type W = [ym: string, price: number, land?: number | null, area?: number | null];
+  const found = (whole: W[], unit: Array<[ym: string, man: number, area?: number]> = []) =>
+    parseFoundTxs({
+      last_ym: '202612',
+      whole: whole.map(([ym, price, land = 151.3, area = 203.6]) => ({ ym, day: 3, area, land, price })),
+      unit: unit.map(([ym, man, area = 10.3]) => ({ ym, day: 3, area, price: Math.round(man * 10_000 * area) })),
+    });
+  /** 2020년 12건 + 2018년 2건 — 점 줄이 서는 수(10건 초과). */
+  const MANY = found([], [...Array.from({ length: 12 }, (_, i): [string, number] => ['202012', 400 + i * 50]), ['201805', 300], ['201801', 900]]);
+  const show = (txs: ParcelTransaction[], f: ReturnType<typeof found>, over: { bldCnt?: number | null; onTellUs?: () => void } = {}) =>
+    render(<ParcelDeals txs={txs} found={f} stats={null} basement={null} bldCnt={1} onTellUs={() => {}} {...over} />).container;
+  const body = (c: HTMLElement) => c.textContent!.replace(/\s+/g, ' ');
+
+  it('★ 통째만 여러 번 — 큰 값은 가장 최근 통째 · 막대는 가장 비싼 값 대비 · 땅이 같으면 줄마다 적지 않는다', () => {
+    const c = show([], found([['202311', 4_226_000_000], ['201904', 2_113_000_000]]));
+    expect(text(c, '.deal__lead')).toBe('가장 최근 거래, 2023년 11월');
+    expect(text(c, '.deal__big')).toBe('42억 2,600만원');
+    expect(text(c, '.deal__big + p')).toBe('건물을 통째로 판 값입니다. 땅 151.3㎡(46평), 건물 전체 203.6㎡(62평)입니다.');
+    expect(texts(c, '.deal__sub')).toEqual(['언제 얼마에 팔렸나요?']);
+    expect(text(c, '.deal__how')).toBe('건물을 통째로 판 기록 2번, 최근 것부터입니다. 막대가 길수록 비싼 값입니다.');
+    expect(texts(c, '.deal__ev')).toEqual(['2023년 11월42억 2,600만', '2019년 4월21억 1,300만']);
+    expect([...c.querySelectorAll<HTMLElement>('.deal__ev i')].map((e) => e.style.width)).toEqual(['100%', '50%']);
+    expect(text(c, '.deal__found > b')).toBe('도로명과 넓이로 맞춰 찾은 거래입니다');
+    expect(text(c, '.deal__found')).toBe(
+      '도로명과 넓이로 맞춰 찾은 거래입니다값은 신고된 그대로입니다. 정부가 번지를 가려 공개해서, 도로명과 넓이가 맞는 땅이 여기 하나뿐일 때만 실었습니다. 이 건물의 거래가 아니거나 내리고 싶으시면 알려 주세요.',
+    );
+    expect(c.querySelector('.deal__fig')).toBeNull();
+  });
+
+  it('★ 땅 넓이가 거래마다 다르면 줄마다 적는다 · 땅을 모르는 거래는 「땅 —」을 지어내지 않는다', () => {
+    expect(texts(show([], found([['202311', 200, 151.3], ['201904', 100, 90]])), '.deal__ev small')).toEqual(['땅 151.3㎡(46평)', '땅 90㎡(27평)']);
+    cleanup();
+    const c = show([], found([['202311', 207_130_000, null]]));
+    expect(text(c, '.deal__big + p')).toBe('건물을 통째로 판 값입니다. 건물 전체 203.6㎡(62평)입니다.');
+  });
+
+  it('★ 한 번뿐이면 차례표와 막대 없이 한 줄', () => {
+    const c = show([], found([['201508', 307_190_000]]));
+    expect(text(c, '.deal__how--once')).toBe('2006년부터 찾은 기록은 이 한 번입니다.');
+    expect(c.querySelector('.deal__evs')).toBeNull();
+  });
+
+  it('★ 통째 거래의 건물 넓이를 모르면 그 말을 뺀다 — 「건물 전체 —」를 적지 않는다', () => {
+    const say = (land: number | null, area: number | null) => {
+      const s = text(show([], found([['201508', 307_190_000, land, area]])), '.deal__big + p');
+      cleanup();
+      return s;
+    };
+    expect(say(151.3, null)).toBe('건물을 통째로 판 값입니다. 땅 151.3㎡(46평)입니다.');
+    expect(say(null, null)).toBe('건물을 통째로 판 값입니다.');
+  });
+
+  it('★ 2024년 뒤 거래 + 옛 칸 많음 — 큰 값·층 그림은 그대로 · 제목은 둘을 더한 수 · 옛 칸은 그림에 안 섞인다', () => {
+    const c = show([tx(), tx({ floor_no: 1, contract_ym: '202407' })], MANY);
+    expect(text(c, '.deal__big')).toBe('11억 2,000만원');
+    expect(texts(c, '.fstack__nm')).toEqual(['2층 1건', '1층 1건']);
+    expect(text(c, '.deal__fig .deal__how')).toBe('오른쪽으로 갈수록 비싼 거래입니다. 층을 누르면 그 층만 모아 봅니다. 2024년부터의 거래 2건입니다.');
+    expect(texts(c, '.deal__sub')).toEqual(['층마다 1㎡에 얼마였나요?', '거래 16건, 최근 것부터', '2023년까지, 해마다']);
+    expect(texts(c, '.deal__year > b')).toEqual(['2020년 12건', '2018년 2건']);
+    expect(texts(c, '.deal__year-range')).toEqual(['1㎡에 400~950만', '1㎡에 300~900만']);
+    expect(text(c, '.deal__found > b')).toBe('2023년까지는 맞춰 찾은 거래입니다');
+    expect(text(c, '.deal__found')).toContain('하나뿐일 때만 실었습니다. 층은 적지 않습니다. 이 건물의');
+    expect(body(c)).not.toContain('층 모름 ');
+  });
+
+  it('★ 해를 누르면 그해만 처음 10건 · 층 말 없이 달·넓이·값 · 나머지는 「더 보기」를 눌러야 그린다 · 다시 누르면 접힌다', () => {
+    const c = show([tx()], MANY);
+    const row = c.querySelector<HTMLButtonElement>('.deal__year')!;
+    const box = document.getElementById(row.getAttribute('aria-controls')!)!;
+    expect(row.tagName).toBe('BUTTON');
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(box.childElementCount).toBe(0);
+    fireEvent.click(row);
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(box.querySelectorAll('.deal__li')).toHaveLength(10);
+    expect(box.querySelector('.deal__li')!.textContent).toBe('12월10.3㎡4,120만3평1㎡에 400만');
+    const more = box.querySelector<HTMLButtonElement>('.deal__more')!;
+    expect(more.textContent).toBe('2020년 거래 2건 더 보기');
+    fireEvent.click(more);
+    expect(box.querySelectorAll('.deal__li')).toHaveLength(12);
+    fireEvent.click(row);
+    expect(box.childElementCount).toBe(0);
+  });
+
+  it('★ 옛 칸이 10건이면 점 줄 없이 해마다 편 목록 · 11건이면 점 줄', () => {
+    const n = (k: number) => found([], Array.from({ length: k }, (_, i): [string, number] => [i < 5 ? '202012' : '201805', 500]));
+    const c = show([tx()], n(10));
+    expect(c.querySelector('.deal__year')).toBeNull();
+    expect(texts(c, '.deal__sub')).toEqual(['층마다 1㎡에 얼마였나요?', '거래 11건, 최근 것부터', '2023년까지, 해마다']);
+    expect(texts(c, '.deal__yr')).toEqual(['2026년', '2020년', '2018년']);
+    expect(c.querySelectorAll('.deal__li')).toHaveLength(11);
+    cleanup();
+    expect(show([tx()], n(11)).querySelectorAll('.deal__year')).toHaveLength(2);
+  });
+
+  it('★ 옛 칸만 — 큰 값은 가장 최근 옛 거래 · 층 말도 층 그림도 없다 · 상자 머리글은 통째와 같다', () => {
+    const c = show([], found([], [['202312', 500, 47.9], ['202001', 400]]));
+    expect(text(c, '.deal__lead')).toBe('가장 최근 거래, 2023년 12월');
+    expect(text(c, '.deal__big + p')).toBe('47.9㎡(14평)의 값입니다. 넓이 1㎡에 500만원이었습니다.');
+    expect(c.querySelector('.deal__fig')).toBeNull();
+    expect(texts(c, '.deal__sub')).toEqual(['거래 2건, 최근 것부터']);
+    expect(text(c, '.deal__found > b')).toBe('도로명과 넓이로 맞춰 찾은 거래입니다');
+    expect(body(c)).not.toContain('층 모름');
+  });
+
+  it('★ 옛 칸만 10건 넘게 — 제목은 「거래 N건, 해마다」 하나뿐이고 바로 아래가 설명 글과 점 줄이다', () => {
+    const c = show([], MANY);
+    expect(texts(c, '.deal__sub')).toEqual(['거래 14건, 해마다']);
+    expect(c.querySelector('.deal__lh + .deal__how')).not.toBeNull();
+    expect(c.querySelectorAll('.deal__year')).toHaveLength(2);
+  });
+
+  it('★ 일부 몫 거래만 있고 옛 거래가 있으면 큰 값은 옛 거래 · 일부 몫은 접힌다', () => {
+    const c = show([tx({ is_share: true, price_won: 110_000_000 })], found([], [['202312', 500]]));
+    expect(text(c, '.deal__big')).toBe('5,150만원');
+    const box = document.getElementById(c.querySelector('.deal__more')!.getAttribute('aria-controls')!)!;
+    expect(text(c, '.deal__more')).toBe('일부 몫만 판 거래 1건');
+    expect(box.className).toBe('list__folded');
+  });
+
+  it('★ 일부 몫 거래가 큰 값보다 나중이면 큰 값을 「가장 최근 거래」라 하지 않는다 · 더 앞이거나 2024년 뒤 보통 거래가 있으면 그대로', () => {
+    const share = tx({ is_share: true, contract_ym: '202609', price_won: 113_170_000 });
+    const say = (txs: ParcelTransaction[], f: ReturnType<typeof found>) => {
+      const c = show(txs, f);
+      const s = [text(c, '.deal__lead'), c.querySelector('.deal__how--once')?.textContent ?? null];
+      cleanup();
+      return s;
+    };
+    const whole = (ym: string) => found([[ym, 307_190_000]]);
+    expect(say([share], whole('201508'))).toEqual(['통째로 판 가장 최근 거래, 2015년 8월', '2006년부터 찾은 통째 거래는 이 한 번입니다.']);
+    expect(say([share], found([], [['202312', 500]]))).toEqual(['한 칸을 판 가장 최근 거래, 2023년 12월', null]);
+    // 더 앞이어도 아래에 일부 몫 거래가 있으니 「기록은 이 한 번」이라 하지 않는다.
+    expect(say([share], whole('202611'))).toEqual(['가장 최근 거래, 2026년 11월', '2006년부터 찾은 통째 거래는 이 한 번입니다.']);
+    // 같은 달인데 날을 모르면 나중이라고 하지 않는다.
+    expect(say([{ ...share, contract_day: null }], whole('202609'))[0]).toBe('가장 최근 거래, 2026년 9월');
+    expect(say([share, tx({ contract_ym: '202407' })], whole('201508'))).toEqual(['가장 최근 거래, 2024년 7월', null]);
+  });
+
+  it('★ 칸과 통째가 다 있으면 칸 화면 아래에 통째 차례표 · 통째가 더 나중이면 큰 값을 「가장 최근 거래」라 하지 않는다', () => {
+    const c = show([], found([['201509', 200], ['200702', 100]], [['200808', 413]]));
+    expect(text(c, '.deal__lead')).toBe('한 칸을 판 가장 최근 거래, 2008년 8월');
+    expect(texts(c, '.deal__sub')).toEqual(['거래 1건, 최근 것부터', '건물을 통째로 판 기록 2번']);
+    // 땅이 같아도 여기서는 줄마다 — 땅 넓이를 적은 데가 달리 없다.
+    expect(texts(c, '.deal__ev small')).toEqual(['땅 151.3㎡(46평)', '땅 151.3㎡(46평)']);
+    cleanup();
+    const d = show([tx()], found([['201509', 200]], [['200808', 413]]));
+    expect(text(d, '.deal__lead')).toBe('가장 최근 거래, 2026년 10월');
+    expect(texts(d, '.deal__key li')).toEqual(['이 건물의 거래 한 건', '가장 최근 거래']);
+    expect(text(d, '.deal__found > b')).toBe('2023년까지의 거래와 통째 거래는 맞춰 찾은 거래입니다');
+    cleanup();
+    expect(text(show([tx()], found([['201509', 200]])), '.deal__found > b')).toBe('통째 거래는 맞춰 찾은 거래입니다');
+  });
+
+  it('★ 층 그림의 거래 수에는 층 모름도 든다 — 「층을 아는 거래」라 하지 않는다', () => {
+    const c = show([tx(), tx({ floor_no: null })], MANY);
+    expect(texts(c, '.fstack__nm')).toEqual(['2층 1건', '층 모름 1건']);
+    expect(text(c, '.deal__fig .deal__how')).toBe('오른쪽으로 갈수록 비싼 거래입니다. 층을 누르면 그 층만 모아 봅니다. 2024년부터의 거래 2건입니다.');
+  });
+
+  it('★ 통째가 층 그림의 거래보다 나중이면 노란 점도 「가장 최근 칸 거래」다', () => {
+    const c = show([tx()], found([['202611', 200]]));
+    expect(text(c, '.deal__lead')).toBe('한 칸을 판 가장 최근 거래, 2026년 10월');
+    expect(texts(c, '.deal__key li')).toEqual(['이 건물의 거래 한 건', '가장 최근 칸 거래']);
+  });
+
+  it('★ 접는 단추는 나머지 거래의 해를 말한다 — 아래에 다른 해의 목록이 더 있을 때만', () => {
+    const list = (last: string) => [...Array.from({ length: 10 }, () => tx()), tx({ contract_ym: '202501' }), tx({ contract_ym: last })];
+    const label = (txs: ParcelTransaction[], f: ReturnType<typeof found>) => {
+      const s = text(show(txs, f), '.deal__more');
+      cleanup();
+      return s;
+    };
+    expect(label(list('202501'), MANY)).toBe('2025년 거래 2건 더 보기');
+    expect(label(list('202401'), MANY)).toBe('2024~2025년 거래 2건 더 보기');
+    expect(label(list('202401'), null)).toBe('나머지 2건 보기');
+  });
+
+  it('서버 상한(100건)은 2024년부터의 목록에만 있다고 적는다', () => {
+    const txs = Array.from({ length: 100 }, () => tx());
+    expect(text(show(txs, MANY), '.deal__cap')).toBe(' (2024년부터는 최근 100건까지)');
+    cleanup();
+    expect(text(show(txs, null), '.deal__cap')).toBe(' (최근 100건까지)');
+  });
+
+  it('★ 「이 값은 어디서 왔나요?」 — 받았으면 찾은 것만 실린다고 · 못 받았으면 예전 글 그대로', () => {
+    const on = body(show([tx()], MANY));
+    expect(on).toContain('도로명과 넓이로 맞춰 찾은 것만 실었습니다. 그래서 빠진 거래가 있을 수 있습니다. 맞춰 찾은 거래는 2026년 12월 계약분까지입니다.');
+    expect(on).not.toContain('아직 붙이지');
+    cleanup();
+    const off = body(show([tx()], null));
+    expect(off).toContain('2024년 1월 계약분부터 보입니다. 그 전 거래와 건물을 통째로 판 거래는 번지가 가려져 있어 아직 붙이지 못했습니다. 신고 자료에 층이 빈 거래는 「층 모름」으로 두었습니다.');
+    expect(off).not.toContain('맞춰 찾은');
+  });
+
+  it('★ 「알려 주세요」 = 진짜 단추 · 누르면 부른다 · 건물이 여럿인 땅은 「이 땅」', () => {
+    let called = 0;
+    const c = show([], MANY, { bldCnt: 3, onTellUs: () => (called += 1) });
+    expect(text(c, '.deal__tell-line')).toBe(' 이 땅의 거래가 아니거나 내리고 싶으시면 알려 주세요.');
+    fireEvent.click(c.querySelector('button.deal__tell')!);
+    expect(called).toBe(1);
+  });
+
+  it('★ 층을 고르면 층을 안 적는 거래도 함께 숨는다(종이에는 남는다)', () => {
+    const c = show([tx(), tx({ floor_no: 1, contract_ym: '202407' })], MANY);
+    fireEvent.click(c.querySelector('.fstack button')!);
+    expect(c.querySelector('.deal__years')!.closest('.list__folded')).not.toBeNull();
+    expect(c.querySelector('.deal__found')!.closest('.list__folded')).not.toBeNull();
+    expect(text(c, '.deal__some .deal__sub')).toContain('1건');
   });
 });

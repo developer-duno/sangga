@@ -6,6 +6,7 @@ import {
   COVERAGE_STATS_VIEW,
   BUILDING_DISTRICTS_FN,
   PARCEL_TX_FN,
+  PARCEL_FOUND_TX_FN,
   SIGUNGU_TX_STATS_FN,
   SIGUNGU_BASEMENT_TX_FN,
   BASE_PRICES_FN,
@@ -34,6 +35,7 @@ import type {
   CoverageStats,
   FloorIndustryRow,
   FloorRow,
+  FoundTxs,
   ParcelLandPrice,
   FloorUnit,
   ParcelBuilding,
@@ -112,6 +114,7 @@ import { HistorySection } from './HistorySection';
 import { isSeoulPnu } from '../lib/openClose';
 import { isDaejeonPnu } from '../lib/daejeonClosure';
 import { splitShares } from '../lib/txViz';
+import { dealSinceYear, dealTotal, parseFoundTxs } from '../lib/foundTx';
 import { FloorGapSection } from './FloorGapSection';
 import { SectionCard } from './SectionCard';
 import { RoleSummary } from './RoleSummary';
@@ -257,6 +260,8 @@ type Props = {
   onSelectBuilding?: (hit: BuildingHit) => void;
   /** 「○○구 다른 건물 찾기」의 보통 누름 — 화면 안에서 찾기 칸으로(넓은 화면 = 위 칸 펼침 · 휴대폰 = 찾기 탭). */
   onFindInSigungu?: () => void;
+  /** 거래 칸의 「알려 주세요」 — 바닥의 의견함을 연다(App 의 `handleTellUs`). */
+  onTellUs?: () => void;
 };
 
 /** 고른 층 하나의 첫 쪽 호 목록(받은 줄 + 그 층 전체 호실 수). */
@@ -340,6 +345,7 @@ export function FloorStack({
   sigunguName = null,
   onSelectBuilding,
   onFindInSigungu,
+  onTellUs,
 }: Props) {
   const plans = sectionPlansFor(viewerRole);
   const [floors, setFloors] = useState<FloorRow[]>([]);
@@ -363,6 +369,10 @@ export function FloorStack({
   const [districts, setDistricts] = useState<BuildingDistricts | null>(null);
   /** 이 땅에서 신고된 실거래(Stage A). 대부분의 건물에서 빈 배열이 정상이다. */
   const [txs, setTxs] = useState<ParcelTransaction[] | null>(null);
+  /** 번지가 가려져 맞춰 찾은 거래. null = 실패·함수 없음·적재 전 — 그때는 `txs` 만 있던 때의 화면 그대로다. */
+  const [found, setFound] = useState<FoundTxs | null>(null);
+  /** 위 둘의 답이 다 왔나(실패 포함) — 그전에는 거래 카드를 안 그린다(그린 뒤에 모양이 바뀌지 않게). */
+  const [dealsReady, setDealsReady] = useState(false);
   /** 이 구의 층대별 단가 분포(Stage A). 못 읽으면 null로 남고 그 블록만 안 그린다. */
   const [txStats, setTxStats] = useState<SigunguTxStat[] | null>(null);
   /** 이 구의 지하 상가 거래 낱건(결정 0051). 아직 안 왔거나 못 읽으면 null — 그때 지하 띠는 건수만 적는다. */
@@ -699,20 +709,37 @@ export function FloorStack({
   useEffect(() => {
     let cancelled = false;
     setTxs(null);
+    setFound(null);
+    setDealsReady(false);
     setTxStats(null);
     setBasementTx(null);
     setBasePrices(null);
     setBasePricesFailed(false);
 
-    supabase.rpc(PARCEL_TX_FN, { pnu: building.pnu }).then(({ data, error: err }) => {
-      if (cancelled) return;
-      if (err || !data) {
-        // 못 읽었으면 "거래 없음"이라고 적지 않는다 — 없는 것과 모르는 것은 다르다.
-        console.warn('실거래 이력 조회 실패 — 이력 없이 표시합니다', err);
-        return;
-      }
-      setTxs(data as ParcelTransaction[]);
-    });
+    // 맞춰 찾은 거래는 못 읽어도 나머지를 막지 않는다 — null 이면 이 함수가 없던 때와 같은 화면이다.
+    const foundAsk = supabase.rpc(PARCEL_FOUND_TX_FN, { pnu: building.pnu }).then(
+      ({ data, error: err }) => {
+        if (err) console.warn('맞춰 찾은 거래 조회 실패 — 그 거래 없이 표시합니다', err);
+        return err ? null : parseFoundTxs(data);
+      },
+      () => null,
+    );
+    Promise.all([supabase.rpc(PARCEL_TX_FN, { pnu: building.pnu }), foundAsk]).then(
+      ([{ data, error: err }, foundTxs]) => {
+        if (cancelled) return;
+        setDealsReady(true);
+        if (err || !data) {
+          // 못 읽었으면 "거래 없음"이라고 적지 않는다 — 없는 것과 모르는 것은 다르다.
+          console.warn('실거래 이력 조회 실패 — 이력 없이 표시합니다', err);
+          return;
+        }
+        setTxs(data as ParcelTransaction[]);
+        setFound(foundTxs);
+      },
+      () => {
+        if (!cancelled) setDealsReady(true);
+      },
+    );
 
     supabase
       .rpc(SIGUNGU_TX_STATS_FN, { sigungu: building.pnu.slice(0, 5) })
@@ -1076,7 +1103,18 @@ export function FloorStack({
         chip={founderChip}
       />
     ),
-    tx: <TransactionSection txs={txs} stats={txStats} basement={basementTx} plan={plans.tx} bldId={building.bld_id} bldCnt={head.bld_cnt_in_pnu} />,
+    tx: dealsReady && (
+      <TransactionSection
+        txs={txs}
+        found={found}
+        stats={txStats}
+        basement={basementTx}
+        plan={plans.tx}
+        bldId={building.bld_id}
+        bldCnt={head.bld_cnt_in_pnu}
+        onTellUs={onTellUs}
+      />
+    ),
     /*
       층별 공표값 나란히(결정 0036 결정 15 · 물결 1-C2 → 결정 0041 — 내린 참고 매매 시세 카드의 자리). 이미 받은
       기준시가·구 단가를 그대로 넘기고, 부동산원 조사값은 임대 카드와 같은 미리 보낸 답을 카드가 스스로 받는다. ⛔ 비율 계산 0.
@@ -1165,6 +1203,7 @@ export function FloorStack({
         floors={floors}
         stats={stats}
         txs={txs}
+        found={found}
         txStats={txStats}
         basePrices={basePrices}
         landPrice={landPrice}
@@ -1533,13 +1572,17 @@ function BizSummary({ floors }: { floors: FloorRow[] }) {
  */
 function TransactionSection({
   txs,
+  found,
   stats,
   basement,
   plan = SECTION_PLAN.tx,
   bldId,
   bldCnt,
+  onTellUs,
 }: {
   txs: ParcelTransaction[] | null;
+  /** 맞춰 찾은 거래 — 못 받았으면 null. */
+  found: FoundTxs | null;
   stats: SigunguTxStat[] | null;
   basement: SigunguBasementTx[] | null;
   plan?: SectionPlan;
@@ -1547,29 +1590,40 @@ function TransactionSection({
   bldId: string;
   /** 이 땅의 건물 수 — 한 채일 때만 거래를 「이 건물」의 것이라 부른다. */
   bldCnt: number | null;
+  onTellUs?: () => void;
 }) {
   // 둘 다 아직 안 왔거나 못 읽었으면 섹션 자체를 그리지 않는다(빈 제목만 남기지 않는다).
-  const hasHistory = txs !== null && txs.length > 0;
+  const total = txs === null ? 0 : dealTotal(txs, found);
+  const foundN = total - (txs?.length ?? 0);
+  const hasHistory = total > 0;
   const hasStats = stats !== null && stats.length > 0;
   if (!hasHistory && !hasStats) return null;
   // 보통 거래가 있으면 구 단가 칸은 그 칸 안에 접혀 든다 — 없으면(지분뿐이어도) 볼 것이 없는 화면이 되지 않게 펼친 채로 둔다.
-  const hasDeals = hasHistory && splitShares(txs!).deals.length > 0;
+  const hasDeals = foundN > 0 || splitShares(txs ?? []).deals.length > 0;
 
   // 접혀 있어도 보이는 한 줄 — **몇 건인지**와 **무엇이 들어 있는지**만 말한다.
   // ⚠️ 아래 두 칸의 제목(「거래 N건」 · 「○○구 상가는 층마다 얼마였나요?」)과 **같은
   //    글자를 쓰지 않는다.** 같은 말이 화면에 둘이 되면 사람은 두 번 세고, 이름으로 찾는
   //    시험은 어느 쪽을 잡았는지 모르게 된다.
   const guName = stats?.find((s) => s.sigungu_nm)?.sigungu_nm ?? null;
-  const summary = [
-    hasHistory ? `이 땅 거래 ${txs!.length.toLocaleString('ko-KR')}건` : null,
-    hasStats ? `${guName ? `${guName} ` : ''}층대별 단가 (상가 거래 기준)` : null,
-  ]
-    .filter((s): s is string => s !== null)
-    .join(' · ');
+  const totalText = `${total.toLocaleString('ko-KR')}건`;
+  const guText = `${guName ? `${guName} ` : ''}층대별 단가`;
+  const onlyWhole = foundN > 0 && foundN === found!.whole.length && txs!.length === 0;
+  const summary =
+    foundN > 0 && !onlyWhole
+      ? `거래 ${totalText} · ${dealSinceYear(txs ?? [], found)}년부터`
+      : [
+          hasHistory ? `${onlyWhole ? '통째' : '이 땅'} 거래 ${totalText}` : null,
+          hasStats ? `${guText}${onlyWhole ? '' : ' (상가 거래 기준)'}` : null,
+        ]
+          .filter((s): s is string => s !== null)
+          .join(' · ');
 
   return (
     <SectionCard cardKey="tx" plan={plan} className="tx" summary={summary}>
-      {hasHistory && <ParcelDeals key={bldId} txs={txs!} stats={stats} basement={basement} bldCnt={bldCnt} />}
+      {hasHistory && (
+        <ParcelDeals key={bldId} txs={txs!} found={found} stats={stats} basement={basement} bldCnt={bldCnt} onTellUs={onTellUs} />
+      )}
       {hasStats && !hasDeals && <SigunguFloorPrices stats={stats!} basement={basement} />}
     </SectionCard>
   );

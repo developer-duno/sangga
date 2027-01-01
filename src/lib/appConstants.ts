@@ -112,6 +112,16 @@ export const TX_LIST_CAP = 100;
  * 그 전 계약분은 지번이 가려져 필지에 붙일 수 없다. 위와 같은 이유로 짝을 맞춰 둔다.
  */
 export const TX_OPEN_SINCE_LABEL = '2024년 1월';
+/** 위와 같은 달(계약 년월 꼴). */
+export const TX_OPEN_SINCE_YM = '202401';
+/** 위의 바로 앞까지 — 맞춰 찾은 칸 거래가 실리는 해. */
+export const TX_FOUND_UNTIL_LABEL = '2023년까지';
+
+/**
+ * 번지가 가려진 거래를 도로명과 넓이로 맞춰 찾은 것(`pnu` 하나를 받는다). 통째 거래는 모든 해, 칸 거래는 2023년 12월까지 —
+ * 위 `PARCEL_TX_FN` 과 겹치지 않는다. 함수가 없거나 실패하거나 아직 적재 전이면 화면은 위 함수의 거래만 보인다.
+ */
+export const PARCEL_FOUND_TX_FN = 'get_parcel_found_txs';
 
 /**
  * 실거래 자료에서 층 표기가 빈 값으로 오기 시작한 해.

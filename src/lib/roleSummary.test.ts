@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { parseFoundTxs } from './foundTx';
 import { roleSummaryView, floorUnknownNote, type RoleSummaryInput, type RoleSummaryView } from './roleSummary';
 import type {
   BasePrice,
@@ -546,5 +547,41 @@ describe('floorUnknownNote — 1층 칸의 층 미상 글은 한 함수에서만
       '층이 적히지 않은 점포(서비스 지역 전체 약 2곳 중 1곳(50%))는 이 수에 들지 않습니다',
     );
     expect(floorUnknownNote(null)).toBe('층이 적히지 않은 점포는 이 수에 들지 않습니다');
+  });
+});
+
+describe('맞춰 찾은 거래까지 친 요약', () => {
+  const FOUND = parseFoundTxs({
+    last_ym: '202612',
+    whole: [{ ym: '202703', day: 1, area: 203.6, land: 151.3, price: 4_226_000_000 }],
+    unit: [{ ym: '202312', day: 1, area: 47.9, price: 231_700_000 }],
+  });
+  const NOTE = '2023년까지의 거래와 통째 거래는 도로명과 넓이로 맞춰 찾은 것만 보입니다';
+
+  it('★ 투자자 — 다 더한 수 · 가장 최근이 통째면 땅과 건물 넓이 · 안내 글이 바뀐다', () => {
+    const v = view({ found: FOUND });
+    expect(tile(v, 'tx')!.lines).toEqual(['이 땅 거래 6건']);
+    expect(tile(v, 'tx')!.basis).toEqual(['가장 최근: 건물 통째 · 2027-03 · 땅 151.3㎡ (46평) · 건물 전체 203.6㎡ (62평) · 42억 2,600만', NOTE]);
+    expect(v.answer).toContain('이 땅 신고 거래는 6건입니다.');
+    const bare = { ...FOUND!, whole: [{ ...FOUND!.whole[0], bld_area_m2: null }] };
+    expect(tile(view({ found: bare }), 'tx')!.basis[0]).toBe('가장 최근: 건물 통째 · 2027-03 · 땅 151.3㎡ (46평) · 42억 2,600만');
+  });
+
+  it('★ 중개사 — 최근 3건과 연월도 셋을 합쳐 고른다 · 옛 칸은 층 없이', () => {
+    const v = view({ role: '중개사', txs: [], found: FOUND });
+    expect(tile(v, 'tx3')!.lines).toEqual([
+      '건물 통째 · 2027-03 · 땅 151.3㎡ (46평) · 건물 전체 203.6㎡ (62평) · 42억 2,600만',
+      '2023-12 · 47.9㎡ (14평) · 2억 3,170만 · ㎡당 484만',
+    ]);
+    expect(tile(v, 'tx3')!.basis).toEqual(['이 땅에서 신고된 거래 2건 중 최근 2건', NOTE]);
+    expect(v.answer).toContain('이 땅 최근 신고 거래는 2027-03입니다.');
+  });
+
+  it('★ 상한 꼬리는 2024년부터의 목록에만 · 못 받았으면(null) 예전 글 · 하나도 없으면 0건', () => {
+    const many = Array.from({ length: 100 }, () => TXS[0]);
+    expect(tile(view({ txs: many, found: FOUND }), 'tx')!.lines).toEqual(['이 땅 거래 102건 (2024년부터는 최근 100건까지)']);
+    expect(tile(view({ found: null }), 'tx')!.basis[1]).toBe('2024년 1월 이후 계약분만 보입니다');
+    const none = view({ txs: [], found: parseFoundTxs({ last_ym: '202612', whole: [], unit: [] }) });
+    expect(tile(none, 'tx')).toMatchObject({ lines: ['이 땅 거래 0건'], basis: [NOTE] });
   });
 });

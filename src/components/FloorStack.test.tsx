@@ -42,6 +42,8 @@ const responses = {
   districts: { data: null as unknown, error: null as unknown },
   /** 서버 함수 list_parcel_transactions 의 응답(이 땅의 실거래 이력). */
   txs: { data: [] as unknown, error: null as unknown },
+  /** 서버 함수 get_parcel_found_txs 의 응답(맞춰 찾은 거래). 기본은 **함수가 없는 상태** — 그때 화면이 예전 그대로인지를 나머지 시험이 본다. */
+  found: (): unknown => Promise.resolve({ data: null, error: { message: 'not applied' } }),
   /** 서버 함수 get_sigungu_tx_stats 의 응답(구 층대별 단가). */
   txStats: { data: [] as unknown, error: null as unknown },
   /** 서버 함수 list_sigungu_basement_tx 의 응답(구의 지하 거래 낱건 · 결정 0051). */
@@ -205,6 +207,7 @@ vi.mock('../lib/supabase', () => ({
     rpc: (fn: string, args?: unknown) => {
       rpcCalls.push({ fn, args });
       if (fn === 'list_parcel_transactions') return Promise.resolve(responses.txs);
+      if (fn === 'get_parcel_found_txs') return responses.found();
       if (fn === 'get_sigungu_tx_stats') return Promise.resolve(responses.txStats);
       if (fn === 'list_sigungu_basement_tx') return Promise.resolve(responses.basementTx);
       // 국세청 기준시가. 갈라 답하지 않으면 상권 응답(객체)이 흘러들어 "배열인가" 검사에
@@ -358,6 +361,7 @@ beforeEach(() => {
     error: null,
   };
   responses.txs = { data: [], error: null };
+  responses.found = () => Promise.resolve({ data: null, error: { message: 'not applied' } });
   responses.basementTx = { data: [], error: null };
   responses.txStats = { data: bands({ '1층': 213 }), error: null };
   // 기본은 빈 배열 = 기준시가 줄 미표시. 이 파일의 다른 테스트는 영향을 안 받는다.
@@ -1166,6 +1170,92 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
     expect(container.querySelector('.deal__lead')?.textContent).toBe('가장 최근 거래, 2026년 5월');
     expect(container.querySelector('.deal__big')?.textContent).toBe('3억 2,000만원');
     expect(container.querySelector('.deal__li')?.textContent).toBe('5월3층3억 2,000만84.3㎡(26평)1㎡에 380만');
+  });
+
+  /** 맞춰 찾은 거래의 답 — 통째 `w` 번 · 옛 칸 `u` 건. */
+  const foundAnswer = (w: number, u: number) => ({
+    data: {
+      last_ym: '202612',
+      whole: Array.from({ length: w }, (_, i) => ({ ym: `${2020 - i}05`, day: 1, area: 203.6, land: 151.3, price: 913_700_000 })),
+      unit: Array.from({ length: u }, (_, i) => ({ ym: `${2019 - i}05`, day: 1, area: 20, price: 101_300_000 })),
+    },
+    error: null,
+  });
+
+  it('★ 거래 카드는 두 함수의 답이 다 온 뒤 한 번에 선다 — 먼저 그렸다가 모양이 바뀌지 않는다', async () => {
+    responses.txs = { data: [tx()], error: null };
+    let answer!: (v: unknown) => void;
+    responses.found = () => new Promise((r) => (answer = r));
+    const { container } = render(<FloorStack building={building()} />);
+    // 구 단가까지 다 온 뒤에도 카드는 아직 없다.
+    await waitFor(() => expect(container.querySelector('.stack__head')).toBeTruthy());
+    await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+    expect(container.querySelector('section.tx')).toBeNull();
+    await act(async () => answer(foundAnswer(0, 12)));
+    expect(container.querySelector('.deal__big')?.textContent).toBe('3억 2,000만원');
+    expect(container.querySelectorAll('.deal__year')).toHaveLength(12);
+  });
+
+  it('★ 건물을 빨리 바꿔 누르면 앞 건물의 늦은 답은 버린다', async () => {
+    responses.txs = { data: [tx()], error: null };
+    let late!: (v: unknown) => void;
+    responses.found = () => new Promise((r) => (late = r));
+    const { container, rerender } = render(<FloorStack building={building()} />);
+    await waitFor(() => expect(late).toBeDefined());
+    responses.found = () => Promise.resolve(foundAnswer(2, 0));
+    rerender(<FloorStack building={building({ bld_id: 'next', pnu: '1168010100109990000' })} />);
+    const summary = () => container.querySelector('section.tx .card__summary')?.textContent;
+    await waitFor(() => expect(summary()).toBe('거래 3건 · 2019년부터'));
+    await act(async () => late(foundAnswer(0, 12)));
+    expect(summary()).toBe('거래 3건 · 2019년부터');
+    expect(container.querySelector('.deal__year')).toBeNull();
+  });
+
+  it('★ 맞춰 찾은 거래만 실패해도(오류 · 끊김 · 적재 전) 나머지는 예전 화면 그대로', async () => {
+    responses.txs = { data: [tx()], error: null };
+    const shots: string[] = [];
+    for (const f of [
+      () => Promise.resolve({ data: null, error: { message: 'x' } }),
+      () => Promise.reject(new Error('끊김')),
+      () => Promise.resolve({ data: { last_ym: null, whole: [], unit: [] }, error: null }),
+    ]) {
+      responses.found = f;
+      const { container, unmount } = render(<FloorStack building={building()} />);
+      await waitFor(() => expect(container.querySelector('.deal__big')).toBeTruthy());
+      await waitFor(() => expect(container.querySelector('section.tx .card__summary')?.textContent).toContain('층대별'));
+      shots.push(container.querySelector('section.tx')!.textContent!);
+      unmount();
+    }
+    expect(new Set(shots).size).toBe(1);
+    expect(shots[0]).toContain('이 땅 거래 1건 · 강남구 층대별 단가 (상가 거래 기준)');
+    expect(shots[0]).toContain('아직 붙이지');
+  });
+
+  it('★ 카드 한 줄 — 통째만 「통째 거래 N건 · ○○구 층대별 단가」 · 칸이 섞이면 다 더한 수와 가장 옛 해 · 구 단가는 접힌다', async () => {
+    for (const [txs, w, u, want] of [
+      [[], 5, 0, '통째 거래 5건 · 강남구 층대별 단가'],
+      [[tx(), tx({ is_share: true })], 0, 12, '거래 14건 · 2008년부터'],
+      [[tx()], 2, 0, '거래 3건 · 2019년부터'],
+      [[], 0, 3, '거래 3건 · 2017년부터'],
+    ] as const) {
+      responses.txs = { data: [...txs], error: null };
+      responses.found = () => Promise.resolve(foundAnswer(w, u));
+      const { container, unmount } = render(<FloorStack building={building()} />);
+      await waitFor(() => expect(container.querySelector('section.tx .card__summary')?.textContent).toBe(want));
+      expect(screen.getByText('강남구 상가는 층마다 얼마였나요?').closest('.list__folded')).not.toBeNull();
+      // 층 뱃지는 층을 아는 거래만 센다.
+      expect([...container.querySelectorAll('.floor__tx')].map((e) => e.textContent).join('')).not.toContain(`거래 ${u}건`);
+      unmount();
+    }
+  });
+
+  it('★ 거래 이력을 못 읽었으면 맞춰 찾은 거래도 내지 않는다 — 일부만 놓고 전부인 척하지 않는다', async () => {
+    responses.txs = { data: null, error: { message: 'x' } };
+    responses.found = () => Promise.resolve(foundAnswer(2, 3));
+    const { container } = render(<FloorStack building={building()} />);
+    await waitFor(() => expect(screen.getByText('강남구 상가는 층마다 얼마였나요?')).toBeTruthy());
+    expect(container.querySelector('.deal__big')?.textContent ?? '').not.toContain('억');
+    expect(container.querySelector('.deal__found')).toBeNull();
   });
 
   it('서버 상한만큼 왔으면 "잘렸다"고 고지하고, 언제부터 보이는지도 함께 적는다', async () => {
