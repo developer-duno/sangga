@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { TX_BASEMENT_MISSING_SINCE, TX_LIST_CAP, TX_OPEN_SINCE_LABEL } from '../lib/appConstants';
+import { TX_BASEMENT_MISSING_SINCE, TX_FOUND_UNTIL_LABEL, TX_LIST_CAP, TX_OPEN_SINCE_LABEL } from '../lib/appConstants';
 import { TX_STAT_BADGE } from '../lib/floorGap';
+import { FOUND_PLAIN_MAX, foundYears, isLater, type FoundYear } from '../lib/foundTx';
 import { formatManWon, formatMonthKo, formatWon } from '../lib/format';
 import {
   basementComplete,
@@ -20,7 +21,7 @@ import {
   type DealPlot,
   type TxAxis,
 } from '../lib/txViz';
-import type { ParcelTransaction, SigunguBasementTx, SigunguTxStat } from '../types';
+import type { FoundTxs, FoundWholeTx, ParcelTransaction, SigunguBasementTx, SigunguTxStat } from '../types';
 
 /**
  * 실거래 기록 카드의 두 칸(결정 0051 · 👤 41~43 · 47 · 48) — 이 건물 거래(`ParcelDeals`)와 구 상가의 층마다 단가(`SigunguFloorPrices`).
@@ -60,9 +61,12 @@ function NoBreak({ text, by = /(1㎡\S* \S+|\S*\d,\d\S*)/ }: { text: string; by?
 /** 「2층 200.5㎡(61평)」 — 넓이를 모르면 층만. */
 const placeText = (t: ParcelTransaction) =>
   t.bld_area_m2 === null ? dealFloorText(t.floor_no) : `${dealFloorText(t.floor_no)} ${dealAreaText(t.bld_area_m2)}`;
+/** 거래의 해 「2024년」. */
+const yearOf = (t: ParcelTransaction) => `${t.contract_ym.slice(0, 4)}년`;
 
-/** 접는 묶음(나머지 거래 · 일부 몫 · 구 전체 값 · 출처 설명) — 단추 아래로 펼친다(단추 자리가 그대로라 접을 때 화면이 안 튄다). */
-function Fold({ label, startOpen = false, children }: { label: string; startOpen?: boolean; children: ReactNode }) {
+/** 접는 묶음(나머지 거래 · 일부 몫 · 구 전체 값 · 출처 설명) — 단추 아래로 펼친다(단추 자리가 그대로라 접을 때 화면이 안 튄다).
+ * `lazy` = 편 뒤에만 그린다(종이에 안 나오는 긴 목록). */
+function Fold({ label, startOpen = false, lazy = false, children }: { label: string; startOpen?: boolean; lazy?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(startOpen);
   const id = useId();
   return (
@@ -74,33 +78,35 @@ function Fold({ label, startOpen = false, children }: { label: string; startOpen
         </svg>
       </button>
       <div id={id} className={open ? undefined : 'list__folded'}>
-        {children}
+        {(open || !lazy) && children}
       </div>
     </>
   );
 }
 
-/** 거래 목록 — 해마다 묶는다. `after` = 바로 앞 목록의 마지막 해(같으면 종이에서는 해 이름을 되풀이하지 않는다). */
-function DealList({ txs, after }: { txs: ParcelTransaction[]; after?: string }) {
-  return groupByYear(txs).map((g, k) => (
-    <div key={g.year}>
-      <h5 className={`deal__yr${k === 0 && g.year === after ? ' deal__yr--again' : ''}`}>{g.year}년</h5>
-      <ul className="deal__list">
-        {g.txs.map((t, i) => (
+/** 거래 줄들. `noFloor` = 맞춰 찾은 거래 — 층 자리에 넓이를 적는다(「층 모름」이라 적지 않는다). */
+function DealRows({ txs, noFloor = false }: { txs: ParcelTransaction[]; noFloor?: boolean }) {
+  return (
+    <ul className="deal__list">
+      {txs.map((t, i) => {
+        // 좁은 칸에서는 「(평)」만 다음 줄로 — 옆 칸의 값과 겹치지 않게.
+        const area = dealAreaText(t.bld_area_m2).split(/(?=\()/);
+        return (
           <li key={i} className="deal__li">
             <span className="deal__m">{Number(t.contract_ym.slice(4))}월</span>
-            <span className="deal__f">{dealFloorText(t.floor_no)}</span>
-            <span className="deal__p">{formatWon(t.price_won)}</span>
+            <span className="deal__f">{noFloor ? area[0] : dealFloorText(t.floor_no)}</span>
+            <span className="deal__p">
+              <NoBreak text={formatWon(t.price_won)} by={COMMA_ONLY} />
+            </span>
             <span className="deal__s">
-              {/* 좁은 칸에서는 「(평)」만 다음 줄로 — 옆 칸의 값과 겹치지 않게. */}
-              {dealAreaText(t.bld_area_m2)
-                .split(/(?=\()/)
-                .map((part, k) => (
-                  <Fragment key={k}>
-                    {k > 0 && <wbr />}
-                    <span>{part}</span>
-                  </Fragment>
-                ))}
+              {noFloor
+                ? area[1]?.slice(1, -1)
+                : area.map((part, k) => (
+                    <Fragment key={k}>
+                      {k > 0 && <wbr />}
+                      <span>{part}</span>
+                    </Fragment>
+                  ))}
               {t.tx_type !== '집합' && (
                 <>
                   {' '}
@@ -108,25 +114,157 @@ function DealList({ txs, after }: { txs: ParcelTransaction[]; after?: string }) 
                 </>
               )}
             </span>
-            <span className="deal__v">1㎡에 {formatManWon(t.unit_price)}</span>
+            <span className="deal__v">
+              <NoBreak text={`1㎡에 ${formatManWon(t.unit_price)}`} by={COMMA_ONLY} />
+            </span>
           </li>
-        ))}
-      </ul>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** 거래 목록 — 해마다 묶는다. `after` = 바로 앞 목록의 마지막 해(같으면 종이에서는 해 이름을 되풀이하지 않는다). */
+function DealList({ txs, after, noFloor }: { txs: ParcelTransaction[]; after?: string; noFloor?: boolean }) {
+  return groupByYear(txs).map((g, k) => (
+    <div key={g.year}>
+      <h5 className={`deal__yr${k === 0 && g.year === after ? ' deal__yr--again' : ''}`}>{g.year}년</h5>
+      <DealRows txs={g.txs} noFloor={noFloor} />
     </div>
   ));
 }
 
+/** 건물을 통째로 판 거래 — 최근 것부터 한 줄씩. 막대 = 가장 비싼 값 대비 길이(한 번뿐이면 견줄 것이 없어 막대도 없다). */
+function WholeRows({ whole, land }: { whole: FoundWholeTx[]; /** 줄마다 땅 넓이를 적나. */ land: boolean }) {
+  const max = Math.max(...whole.map((t) => t.price_won));
+  return (
+    <ul className="deal__evs">
+      {whole.map((t, i) => (
+        <li key={i} className="deal__ev">
+          <span>{formatMonthKo(t.contract_ym)}</span>
+          <b>
+            <NoBreak text={formatWon(t.price_won)} by={COMMA_ONLY} />
+          </b>
+          {whole.length > 1 && <i aria-hidden="true" style={{ width: `${(t.price_won / max) * 100}%` }} />}
+          {land && t.land_area_m2 !== null && <small>땅 {dealAreaText(t.land_area_m2)}</small>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** 한 해 한 줄 = 단추 하나 — 점은 낭독기에서 빼고 그해 값의 폭을 글로 읽힌다(그 글은 종이에도 나온다). 누르면 그해 목록. */
+function YearRow({ y, axis }: { y: FoundYear; axis: TxAxis | null }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const rest = y.txs.length - DEAL_FIRST;
+  return (
+    <>
+      <button type="button" className="deal__year" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <b>
+          {y.year}년 <small>{count(y.txs.length)}건</small>
+        </b>
+        {y.range && <span className="deal__year-range">1㎡에 {y.range}</span>}
+        <span className="deal__year-plot" aria-hidden="true" style={{ '--t': axis?.parts } as CSSProperties}>
+          {y.dots.map((d) => (
+            <i key={d.x} style={{ left: `${d.x}%`, opacity: d.o }} />
+          ))}
+        </span>
+        <svg viewBox="0 0 14 9" width="14" height="9" aria-hidden="true" focusable="false">
+          <path d="m1 1.5 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" />
+        </svg>
+      </button>
+      {/* 한 땅에 3천 건인 곳이 있다 — 누른 해만 그린다. 종이에는 안 편다. */}
+      <div id={id} className="deal__year-list">
+        {open && (
+          <>
+            <DealRows txs={y.txs.slice(0, DEAL_FIRST)} noFloor />
+            {rest > 0 && (
+              <Fold lazy label={`${y.year}년 거래 ${count(rest)}건 더 보기`}>
+                <DealRows txs={y.txs.slice(DEAL_FIRST)} noFloor />
+              </Fold>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** 2023년까지의 칸 거래 — 몇 건 안 되면 목록 그대로, 많으면 해마다 점 한 줄. `titled` = 위에 다른 목록이 있어 제목이 있어야 하나. */
+function FoundUnits({ unit, titled }: { unit: ParcelTransaction[]; titled: boolean }) {
+  const plain = unit.length <= FOUND_PLAIN_MAX;
+  const { axis, years } = foundYears(unit);
+  const wide = years.some((y) => y.txs.length >= 100);
+  return (
+    <>
+      {titled && <h4 className="deal__sub deal__sub--old">{TX_FOUND_UNTIL_LABEL}, 해마다</h4>}
+      {plain ? (
+        <DealList txs={unit} noFloor />
+      ) : (
+        <>
+          <p className="deal__how">
+            점 하나가 거래 한 건이고, 오른쪽일수록 1㎡ 값이 비쌉니다. 여러 건이 겹치면 진해집니다.{' '}
+            <span className="deal__how-press">해를 누르면 그해 거래가 펼쳐집니다.</span>
+          </p>
+          <div className={`deal__years${wide ? ' deal__years--wide' : ''}`}>
+            {axis && (
+              <div className="deal__year-axis" aria-hidden="true">
+                <AxisScale axis={axis} />
+              </div>
+            )}
+            {years.map((y) => (
+              <YearRow key={y.year} y={y} axis={axis} />
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/** 맞춰 찾은 거래라고 밝히는 상자 + 「알려 주세요」. */
+function FoundNote({ title, noFloor, place, onTellUs }: { title: string; noFloor: boolean; place: string; onTellUs?: () => void }) {
+  return (
+    <div className="deal__found">
+      <b>{title}</b>
+      값은 신고된 그대로입니다. 정부가 번지를 가려 공개해서, 도로명과 넓이가 맞는 땅이 여기 하나뿐일 때만 실었습니다.
+      {noFloor && ' 층은 적지 않습니다.'}
+      {onTellUs && (
+        // 누르는 말이라 종이에서는 뺀다.
+        <span className="deal__tell-line">
+          {' '}
+          {place}의 거래가 아니거나 내리고 싶으시면{' '}
+          <span className="deal__nb">
+            <button type="button" className="deal__tell" onClick={onTellUs}>
+              알려 주세요
+            </button>
+            .
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** 가로 눈금 글 — 세로선 자리(%)에 선다. */
+function AxisScale({ axis }: { axis: TxAxis }) {
+  const last = axis.labels.filter((l) => !l.minor).at(-1);
+  return (
+    <span className="fstack__scale">
+      {axis.labels.map((l) => (
+        <span key={l.x} className={l.minor ? 'fstack__minor' : l.x > 0 && l !== last ? 'fstack__mid' : undefined} style={{ left: `${l.x}%` }}>
+          {l.won === 0 ? '0' : formatManWon(l.won)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function AxisRow({ axis }: { axis: TxAxis }) {
   return (
     <div className="fstack__axis">
-      <span className="fstack__scale">
-        {axis.labels.map((l) => (
-          <span key={l.x} className={l.minor ? 'fstack__minor' : undefined} style={{ left: `${l.x}%` }}>
-            {l.won === 0 ? '0' : formatManWon(l.won)}
-          </span>
-        ))}
-      </span>
+      <AxisScale axis={axis} />
     </div>
   );
 }
@@ -155,6 +293,8 @@ function DealStack({
   picked,
   guName,
   place,
+  since,
+  wholeLater,
   onPick,
 }: {
   plot: DealPlot;
@@ -165,6 +305,10 @@ function DealStack({
   guName: string | null;
   /** 「이 건물」 | 「이 땅」. */
   place: string;
+  /** 이 그림이 담은 거래의 범위 — 아래에 층을 안 적는 거래가 따로 있을 때만. */
+  since: string | null;
+  /** 건물을 통째로 판 것이 더 나중인가 — 그러면 노란 점은 칸 거래 가운데서만 가장 최근이다. */
+  wholeLater: boolean;
   onPick: (floor: number | null, row: HTMLElement) => void;
 }) {
   return (
@@ -174,6 +318,7 @@ function DealStack({
       </h4>
       <p className="deal__how">
         오른쪽으로 갈수록 비싼 거래입니다. <span className="deal__how-press">층을 누르면 그 층만 모아 봅니다.</span>
+        {since && ` ${since}`}
       </p>
       <ul className="deal__key">
         <li>
@@ -183,7 +328,7 @@ function DealStack({
         {plot.rows.some((r) => r.dots.some((d) => d.i === 0)) && (
           <li>
             <i className="fstack__dot fstack__dot--new" />
-            가장 최근 거래
+            {wholeLater ? '가장 최근 칸 거래' : '가장 최근 거래'}
           </li>
         )}
         {plot.rows.some((r) => r.bar) && (
@@ -256,10 +401,11 @@ function DealStack({
   );
 }
 
-/** 거래 목록 한 벌 — 제목 + 처음 10건 + 나머지 접기. */
-function DealPage({ txs, title, button }: { txs: ParcelTransaction[]; title: ReactNode; button?: ReactNode }) {
+/** 거래 목록 한 벌 — 제목 + 처음 10건 + 나머지 접기. `years` = 접는 단추에 해를 적나(아래에 다른 해의 목록이 더 있을 때). */
+function DealPage({ txs, title, button, years = false }: { txs: ParcelTransaction[]; title: ReactNode; button?: ReactNode; years?: boolean }) {
   const first = txs.slice(0, DEAL_FIRST);
   const rest = txs.slice(DEAL_FIRST);
+  const [from, to] = rest.length > 0 ? [yearOf(rest[rest.length - 1]), yearOf(rest[0])] : ['', ''];
   return (
     <>
       <div className="deal__lh">
@@ -270,7 +416,7 @@ function DealPage({ txs, title, button }: { txs: ParcelTransaction[]; title: Rea
       </div>
       <DealList txs={first} />
       {rest.length > 0 && (
-        <Fold label={`나머지 ${count(rest.length)}건 보기`}>
+        <Fold label={years ? `${from === to ? from : `${from.slice(0, 4)}~${to}`} 거래 ${count(rest.length)}건 더 보기` : `나머지 ${count(rest.length)}건 보기`}>
           <DealList txs={rest} after={first[first.length - 1].contract_ym.slice(0, 4)} />
         </Fold>
       )}
@@ -280,22 +426,38 @@ function DealPage({ txs, title, button }: { txs: ParcelTransaction[]; title: Rea
 
 /**
  * ① 이 건물 거래 — 지분(일부 몫) 거래는 큰 값·그림·「거래 N건」에서 빼고 따로 접어 둔다.
+ * 맞춰 찾은 거래(`found`)는 칸이면 2023년까지를 해마다 한 줄씩 아래에, 칸이 하나도 없으면 통째로 판 값이 큰 값이 된다.
  * 보통 거래가 있으면 구 단가 칸(`gu`)은 접어서 이 칸 안에 든다(결정 0051 · 👤 48) — 없으면 부르는 쪽이 펼친 채로 따로 세운다.
  */
 export function ParcelDeals({
   txs,
+  found = null,
   stats,
   basement,
   bldCnt,
+  onTellUs,
 }: {
   txs: ParcelTransaction[];
+  /** 맞춰 찾은 거래 — null 이면(실패·적재 전) 이 거래가 없던 때의 화면 그대로. */
+  found?: FoundTxs | null;
   stats: SigunguTxStat[] | null;
   basement: SigunguBasementTx[] | null;
   /** 이 땅의 건물 수(`bld_cnt_in_pnu`) — 거래는 땅에 붙어 있어, 한 채일 때만 「이 건물」이라 부른다(둘 이상 · 모름 = 「이 땅」). */
   bldCnt: number | null;
+  /** 「알려 주세요」 — 바닥의 의견함을 연다. */
+  onTellUs?: () => void;
 }) {
   const { deals, shares } = splitShares(txs);
   const latest = deals[0];
+  const { whole, unit } = found ?? { whole: [], unit: [] };
+  // 큰 값 = 가장 최근 칸 거래(2024년부터 → 그 전) · 칸이 하나도 없으면 가장 최근 통째 거래.
+  const top = latest ?? unit[0];
+  const sold = top === undefined ? whole[0] : undefined;
+  const any = top ?? sold;
+  const wholeLater = top !== undefined && whole.length > 0 && isLater(whole[0], top);
+  // 2024년 뒤가 일부 몫 거래뿐인 땅 — 큰 값(옛 거래)보다 일부 몫이 나중이면 큰 값은 「가장 최근 거래」가 아니다.
+  const shareLater = latest === undefined && any !== undefined && shares.length > 0 && isLater(shares[0], any);
+  const sameLand = new Set(whole.map((t) => t.land_area_m2)).size < 2;
   const guStats = stats ?? [];
   const plot = dealPlot(deals, guStats);
   const [picked, setPicked] = useState<Picked>(undefined);
@@ -312,7 +474,7 @@ export function ParcelDeals({
   // 서버가 끊는 건수다(한 필지에 852건인 곳이 실재한다) — 잘렸으면 잘렸다고 말한다. 두 종류가 섞였을 때만 「일부 몫 포함」.
   const cut = txs.length >= TX_LIST_CAP;
   const capText = cut ? ` (${latest && shares.length > 0 ? '일부 몫 포함 ' : ''}최근 ${TX_LIST_CAP}건까지)` : '';
-  const cap = capText && <span className="deal__cap">{capText}</span>;
+  const cap = capText && <span className="deal__cap">{unit.length > 0 && latest ? capText.replace('(', '(2024년부터는 ') : capText}</span>;
   const full = basementComplete(guStats, basement);
   const says = plot ? plot.rows.map((r) => dealSay(r, guStats, full, cut ? TX_LIST_CAP : null)) : [];
   const guName = guNameOf(guStats);
@@ -345,21 +507,60 @@ export function ParcelDeals({
   return (
     <div className="deal">
       {/* 보통 거래가 없으면(지분뿐) 왼쪽에 놓을 것이 없어 넓은 화면에서도 한 단이다. */}
-      <div className={latest && 'deal__two'}>
-        <div ref={stick} className={latest && 'deal__stick'}>
+      <div className={any && 'deal__two'}>
+        <div ref={stick} className={any && 'deal__stick'}>
           <h4 className="deal__q">얼마에 팔렸나요?</h4>
-          {latest && (
+          {any && (
             <>
               <p className="deal__lead">
-                가장 최근 거래, <span className="deal__nb">{formatMonthKo(latest.contract_ym) ?? latest.contract_ym}</span>
+                {/* 더 나중에 판 것이 따로 있으면 아래 값은 「가장 최근 거래」가 아니다. */}
+                {wholeLater || shareLater ? `${top ? '한 칸을' : '통째로'} 판 ` : ''}가장 최근 거래,{' '}
+                <span className="deal__nb">{formatMonthKo(any.contract_ym) ?? any.contract_ym}</span>
               </p>
               <p className="deal__big">
-                <NoBreak text={wonText(latest.price_won)} by={COMMA_ONLY} />
+                <NoBreak text={wonText(any.price_won)} by={COMMA_ONLY} />
               </p>
+            </>
+          )}
+          {top && (
+            <p>
+              {(latest || top.bld_area_m2 !== null) && (
+                <>
+                  <span className="deal__nb">{latest ? placeText(top) : dealAreaText(top.bld_area_m2)}의</span> 값입니다.
+                </>
+              )}
+              {top.unit_price !== null && <NoBreak text={` 넓이 ${unitText(top.unit_price)}이었습니다.`} />}
+            </p>
+          )}
+          {sold && (
+            <>
               <p>
-                <span className="deal__nb">{placeText(latest)}의</span> 값입니다.
-                {latest.unit_price !== null && <NoBreak text={` 넓이 ${unitText(latest.unit_price)}이었습니다.`} />}
+                건물을 통째로 판 값입니다.
+                {sold.land_area_m2 !== null && (
+                  <>
+                    {' '}
+                    <span className="deal__whole">
+                      땅 {dealAreaText(sold.land_area_m2)}
+                      {sold.bld_area_m2 === null ? '입니다.' : ','}
+                    </span>
+                  </>
+                )}
+                {sold.bld_area_m2 !== null && (
+                  <>
+                    {' '}
+                    <span className="deal__whole">건물 전체 {dealAreaText(sold.bld_area_m2)}입니다.</span>
+                  </>
+                )}
               </p>
+              {whole.length > 1 ? (
+                <>
+                  <h4 className="deal__sub">언제 얼마에 팔렸나요?</h4>
+                  <p className="deal__how">건물을 통째로 판 기록 {count(whole.length)}번, 최근 것부터입니다. 막대가 길수록 비싼 값입니다.</p>
+                  <WholeRows whole={whole} land={!sameLand} />
+                </>
+              ) : (
+                <p className="deal__how deal__how--once">2006년부터 찾은 {shares.length > 0 ? '통째 거래는' : '기록은'} 이 한 번입니다.</p>
+              )}
             </>
           )}
           {plot && (
@@ -370,6 +571,8 @@ export function ParcelDeals({
               picked={picked}
               guName={guName}
               place={place}
+              since={unit.length > 0 ? `2024년부터의 ${cut ? '최근 ' : ''}거래 ${count(deals.length)}건입니다.` : null}
+              wholeLater={wholeLater}
               onPick={pick}
             />
           )}
@@ -393,21 +596,45 @@ export function ParcelDeals({
               />
             </div>
           )}
-          {latest && (
+          {any && (
+            // 층을 고른 동안은 층을 안 적는 거래도 함께 숨긴다(종이에는 늘 전부 나온다).
             <div ref={list} className={picked === undefined ? undefined : 'list__folded'}>
-              <DealPage
-                txs={deals}
-                title={
-                  <>
-                    거래 {count(deals.length)}건, 최근 것부터{cap}
-                  </>
-                }
-              />
+              {top && (
+                <DealPage
+                  txs={deals}
+                  title={
+                    <>
+                      거래 {count(deals.length + unit.length)}건, {!latest && unit.length > FOUND_PLAIN_MAX ? '해마다' : '최근 것부터'}
+                      {latest && cap}
+                    </>
+                  }
+                  years={unit.length > 0}
+                />
+              )}
+              {unit.length > 0 && <FoundUnits unit={unit} titled={latest !== undefined} />}
+              {top && whole.length > 0 && (
+                <>
+                  <h4 className="deal__sub">건물을 통째로 판 기록 {count(whole.length)}번</h4>
+                  <WholeRows whole={whole} land />
+                </>
+              )}
+              {(unit.length > 0 || whole.length > 0) && (
+                <FoundNote
+                  title={
+                    latest
+                      ? `${unit.length === 0 ? '통째 거래' : whole.length > 0 ? `${TX_FOUND_UNTIL_LABEL}의 거래와 통째 거래` : TX_FOUND_UNTIL_LABEL}는 맞춰 찾은 거래입니다`
+                      : '도로명과 넓이로 맞춰 찾은 거래입니다'
+                  }
+                  noFloor={unit.length > 0}
+                  place={place}
+                  onTellUs={onTellUs}
+                />
+              )}
             </div>
           )}
           {shares.length > 0 && (
             // 종이에서는 단추가 빠지므로 묶음 이름을 종이에만 다시 적는다.
-            <Fold label={`일부 몫만 판 거래 ${count(shares.length)}건${latest ? '' : capText}`} startOpen={!latest}>
+            <Fold label={`일부 몫만 판 거래 ${count(shares.length)}건${latest ? '' : capText}`} startOpen={!any}>
               <h4 className="deal__sub deal__sub--print">
                 일부 몫만 판 거래 {count(shares.length)}건{!latest && cap}
               </h4>
@@ -417,7 +644,7 @@ export function ParcelDeals({
               <DealList txs={shares} />
             </Fold>
           )}
-          {latest && guStats.length > 0 && (
+          {any && guStats.length > 0 && (
             <Fold label={`${guName ?? '이 구'} 상가 전체의 층별 값`}>
               <SigunguFloorPrices stats={guStats} basement={basement} />
             </Fold>
@@ -439,8 +666,19 @@ export function ParcelDeals({
           )}
           <Fold label="이 값은 어디서 왔나요?">
             <p className="deal__src">
-              {TX_OPEN_SINCE_LABEL} 계약분부터 보입니다. 그 전 거래와 건물을 통째로 판 거래는 번지가 가려져 있어 아직 붙이지
-              못했습니다. 신고 자료에 층이 빈 거래는 「층 모름」으로 두었습니다.
+              {found ? (
+                <>
+                  {TX_OPEN_SINCE_LABEL} 계약분부터는 번지가 공개된 거래입니다. 그 전 거래와 건물을 통째로 판 거래는 번지가 가려져 있어
+                  도로명과 넓이로 맞춰 찾은 것만 실었습니다. 그래서 빠진 거래가 있을 수 있습니다. 맞춰 찾은 거래는{' '}
+                  {formatMonthKo(found.last_ym)} 계약분까지입니다.
+                </>
+              ) : (
+                <>
+                  {TX_OPEN_SINCE_LABEL} 계약분부터 보입니다. 그 전 거래와 건물을 통째로 판 거래는 번지가 가려져 있어 아직 붙이지
+                  못했습니다.
+                </>
+              )}
+              {txs.length > 0 && ' 신고 자료에 층이 빈 거래는 「층 모름」으로 두었습니다.'}
             </p>
           </Fold>
         </div>

@@ -38,17 +38,17 @@ const AXIS_STEPS = [1, 2, 2.5, 4, 5];
 
 /**
  * 값들 → 0 에서 시작하는 가로 눈금. 간격 = 1·2·2.5·4·5 × 10ᵏ **만 원**(정수만 — 눈금 글이 반올림돼 선과 다른 값을 말하지 않게) ·
- * 칸은 셋이나 넷 · 그 가운데 끝이 가장 큰 값에 가장 가까운 것(끝 ≥ 값). 그릴 값이 없으면 null.
- * 글은 `refWidth`(px) 칸에 겹치지 않고 들어가는 것만 적는다 — 전부 → 하나 걸러(4칸) → 0 과 끝.
+ * 칸은 `counts`(기본 셋이나 넷) 가운데 · 끝이 가장 큰 값에 가장 가까운 것(끝 ≥ 값). 그릴 값이 없으면 null.
+ * 글은 `refWidth`(px) 칸에 겹치지 않고 들어가는 것만 적는다 — 전부 → 하나 걸러(4칸·5칸) → 0 과 끝.
  */
-export function txAxis(values: readonly number[], refWidth: number): TxAxis | null {
+export function txAxis(values: readonly number[], refWidth: number, counts: readonly number[] = [3, 4]): TxAxis | null {
   const man = Math.max(0, ...values) / 10_000;
   if (!(man > 0) || !Number.isFinite(man)) return null;
   const k = Math.max(0, Math.floor(Math.log10(man)) - 1);
   const [end, parts] = [10 ** k, 10 ** (k + 1)]
     .flatMap((mag) => AXIS_STEPS.map((s) => s * mag))
     .filter(Number.isInteger)
-    .flatMap((step) => [3, 4].map((n): [number, number] => [step * n, n]))
+    .flatMap((step) => counts.map((n): [number, number] => [step * n, n]))
     .filter(([e]) => e >= man)
     .reduce((a, b) => (b[0] < a[0] ? b : a));
   const all = Array.from({ length: parts + 1 }, (_, n) => ({ n, x: (n / parts) * 100, won: ((end * n) / parts) * 10_000 }));
@@ -57,7 +57,8 @@ export function txAxis(values: readonly number[], refWidth: number): TxAxis | nu
     const kept = all.filter((l) => l.n % every === 0);
     return kept.slice(1).every((l, m) => ((l.x - kept[m].x) / 100) * refWidth >= (width(l) + width(kept[m])) / 2);
   };
-  const every = [1, 2].find((e) => parts % e === 0 && fits(e)) ?? parts;
+  // 세 칸만 하나 걸러 적지 않는다(0 과 끝 앞 눈금만 남는다).
+  const every = [1, 2].find((e) => (e === 1 || parts > 3) && fits(e)) ?? parts;
   return { max: end * 10_000, parts, labels: all.map(({ n, x, won }) => ({ x, won, minor: n % every !== 0 })) };
 }
 

@@ -259,6 +259,12 @@ export default function App() {
     setTabSignal((n) => n + 1);
     setRegionOpen(false); // 지도 탭 띠로 펼친 지역 고르개는 탭을 옮기면 닫는다(W4b)
   }
+  /* 거래 칸의 「알려 주세요」 → 바닥의 의견함을 연다. 휴대폰은 꼬리말이 「더보기」 탭에 있다. */
+  const [feedbackSignal, setFeedbackSignal] = useState(0);
+  function handleTellUs() {
+    if (isPhone) pickTab('more');
+    setFeedbackSignal((n) => n + 1);
+  }
   useEffect(() => {
     if (tabSignal === 0) return;
     window.scrollTo(0, tabScrollRef.current[tabRef.current] ?? 0);
@@ -1422,6 +1428,7 @@ export default function App() {
                 sigunguName={sigungu === selected.pnu.slice(0, 5) ? sigunguName : null}
                 onSelectBuilding={handleSelectBuilding}
                 onFindInSigungu={handleFindInSigungu}
+                onTellUs={handleTellUs}
               />
             </ErrorBoundary>
           </>
@@ -1509,6 +1516,7 @@ export default function App() {
           sigungu,
           sigungu_nm: sigunguName,
         }}
+        feedbackSignal={feedbackSignal}
         lead={isPhone && !showRoleCards ? <RolePicker role={viewerRole} onChange={handlePickRole} /> : null}
         phoneOrder={isPhone}
       />

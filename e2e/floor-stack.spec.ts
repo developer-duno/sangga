@@ -74,6 +74,8 @@ const DISTRICT_PATTERN = '**/rest/v1/rpc/list_building_districts*';
 // 실거래 사실 표시(Stage A · 결정 0012). 층 스택이 건물마다 이 둘을 더 부른다 —
 // 막지 않으면 실존하지 않는 도메인으로 요청이 나가 테스트가 네트워크에 좌우된다.
 const PARCEL_TX_PATTERN = '**/rest/v1/rpc/list_parcel_transactions*';
+// 번지가 가려져 도로명과 넓이로 맞춰 찾은 거래 — 위와 함께 부른다. 기본은 **함수가 없는 상태**(거래 칸이 예전 그대로다). 스펙 CW~CZ 만 덮어쓴다.
+const FOUND_TX_PATTERN = '**/rest/v1/rpc/get_parcel_found_txs*';
 const TX_STATS_PATTERN = '**/rest/v1/rpc/get_sigungu_tx_stats*';
 // 구의 지하 거래 낱건(결정 0051) — 위 요약의 지하가 0건이 아닐 때만 부른다. 기본은 함수가 없는 상태(건수만 적힌다) · 스펙 BX 만 덮어쓴다.
 const BASEMENT_TX_PATTERN = '**/rest/v1/rpc/list_sigungu_basement_tx*';
@@ -214,6 +216,7 @@ async function mockFloorStack(
   await mockJson(page, STATS_PATTERN, [coverageStats()]);
   await mockJson(page, FLOOR_PATTERN, floors ?? [floorRow()]);
   await mockJson(page, PARCEL_TX_PATTERN, txs);
+  await mockMissingFunction(page, FOUND_TX_PATTERN);
   await mockJson(page, TX_STATS_PATTERN, sigunguTxStats());
   await mockMissingFunction(page, BASEMENT_TX_PATTERN);
   await mockJson(page, DISTRICT_PATTERN, {
@@ -7633,5 +7636,199 @@ test.describe('방문 세는 장치 (결정 0048 물결 2)', () => {
     await page.getByRole('button', { name: '인쇄 · PDF로 저장' }).click();
     await expect.poll(() => sent).toContain('print/-');
     expect([...sent].sort()).toEqual(['bld_open/first', 'card_open/floorgap', 'page_engaged/home', 'page_open/home', 'print/-', 'search/-']);
+  });
+});
+
+/**
+ * 맞춰 찾은 거래(통째로 판 기록 · 2023년까지의 칸) — 글자와 셈은 `TxCards.test.tsx` 가 본다. 여기는 실제 크기 · 폭 · 누르는 자리 · 종이와
+ * 「알려 주세요」가 의견함까지 이어지는지다. 값은 전부 지어낸 것이다.
+ */
+test.describe('맞춰 찾은 거래', () => {
+  const whole = (ym: string, price: number, land = 151.3) => ({ ym, day: 3, area: 12_345.67, land, price });
+  /** 2009~2023 해마다 n 건. */
+  const units = (n: number) =>
+    Array.from({ length: 15 }, (_, k) =>
+      Array.from({ length: n }, (_, i) => ({ ym: `${2023 - k}11`, day: 1, area: 21.7, price: 217 * (301_000 + ((i * 8 + k * 5) % 21) * 100_000) })),
+    ).flat();
+
+  async function openDeals(page: Page, found: { whole: unknown[]; unit: unknown[] }, txs: unknown[] = []) {
+    await mockOpenSigungu(page);
+    await mockJson(page, SEARCH_PATTERN, [searchHit()]);
+    await mockFloorStack(page, txs);
+    await mockJson(page, FOUND_TX_PATTERN, { last_ym: '202612', ...found });
+    await page.goto('/');
+    await pickGu(page, '서울', '강남구');
+    await search(page, '테헤란로');
+    await page.getByRole('button', { name: /테스트빌딩/ }).first().click();
+    const card = page.locator('section.tx');
+    await expect(card.locator('.deal__stick .deal__big')).toBeVisible();
+    return card;
+  }
+  const overflow = (page: Page) => page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth');
+  const width = async (l: ReturnType<Page['locator']>) => (await l.boundingBox())!.width;
+  /** 해마다 점 줄의 눈금 글 — 휴대폰 벌은 360·390·430 폭에서도 글끼리 6px 이상 떨어진다(세로선 수는 폭과 상관없이 그대로). */
+  async function expectScaleApart(page: Page, card: ReturnType<Page['locator']>) {
+    const size = page.viewportSize()!;
+    for (const w of size.width <= 720 ? [360, 390, 430, size.width] : [size.width]) {
+      await page.setViewportSize({ width: w, height: size.height });
+      const labels = await card.locator('.deal__year-axis .fstack__scale > span').evaluateAll((els) =>
+        els.map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => [r.left, r.right]),
+      );
+      expect(labels.length, `${w}px`).toBeGreaterThanOrEqual(w > 720 ? 3 : 2);
+      for (let i = 1; i < labels.length; i++) expect(labels[i][0] - labels[i - 1][1], `${w}px`).toBeGreaterThanOrEqual(6);
+      await expect(card.locator('.deal__year-plot').first()).toHaveAttribute('style', /--t: ?5/);
+    }
+  }
+
+  /** 글자를 키운 휴대폰(360·390 폭 × 1·1.15·1.3배) — 글끼리 겹치지 않고 카드 밖으로도 안 나간다. 배율은 글자마다 크기를 곱해 흉내 낸다. */
+  async function expectBigTextFits(page: Page, card: ReturnType<Page['locator']>) {
+    const size = page.viewportSize()!;
+    if (size.width > 720) return;
+    for (const w of [360, 390]) {
+      await page.setViewportSize({ width: w, height: size.height });
+      const bad = await card.evaluate((root) => {
+        const doc = root.ownerDocument;
+        const all = [root, ...root.querySelectorAll('*')].map((e) => ({ style: (e as typeof root).style, px: parseFloat(doc.defaultView!.getComputedStyle(e).fontSize) }));
+        const out: string[] = [];
+        for (const m of [1, 1.15, 1.3]) {
+          for (const { style, px } of all) style?.setProperty('font-size', `${px * m}px`, 'important');
+          const box = root.getBoundingClientRect();
+          const seen: Array<{ r: typeof box; t: string }> = [];
+          const walk = doc.createTreeWalker(root, 4); // 4 = 글만
+          for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+            const p = n.parentElement!;
+            if (!n.textContent!.trim() || p.closest('.deal__year-range') || !p.checkVisibility({ visibilityProperty: true })) continue;
+            const range = doc.createRange();
+            range.selectNodeContents(n);
+            for (const r of range.getClientRects()) if (r.width > 2) seen.push({ r, t: n.textContent!.trim() });
+          }
+          seen.sort((a, b) => a.r.top - b.r.top);
+          seen.forEach(({ r, t }, i) => {
+            if (r.right > box.right + 0.5) out.push(`${m}배 밖 ${t}`);
+            for (let j = i + 1; j < seen.length && seen[j].r.top < r.bottom; j++) {
+              const q = seen[j].r;
+              const [x, y] = [Math.min(r.right, q.right) - Math.max(r.left, q.left), Math.min(r.bottom, q.bottom) - q.top];
+              if (x > 1 && y > Math.min(r.height, q.height) / 2) out.push(`${m}배 겹침 ${t} ↔ ${seen[j].t}`);
+            }
+          });
+        }
+        for (const { style } of all) style?.removeProperty('font-size');
+        return { texts: all.length, out: out.slice(0, 5) };
+      });
+      expect(bad.texts).toBeGreaterThan(20);
+      expect(bad.out, `${w}px`).toEqual([]);
+    }
+    await page.setViewportSize(size);
+  }
+
+  test('CW. 통째로 판 땅 — 큰 값 · 막대 길이가 값에 비례 · 가장 최근만 노란색 · 구 층별 값은 접힘 · 넘침 0 · 종이에 그대로', async ({ page }) => {
+    const card = await openDeals(page, { whole: [whole('202311', 4_052_000_000), whole('201904', 2_026_000_000), whole('201405', 1_013_000_000)], unit: [] });
+    await expect(card.locator('.deal__stick .deal__big')).toHaveText('40억 5,200만원');
+    await expect(card.locator('.card__summary')).toHaveText('통째 거래 3건 · 강남구 층대별 단가');
+    const bars = card.locator('.deal__ev > i');
+    const [a, b, c] = [await width(bars.nth(0)), await width(bars.nth(1)), await width(bars.nth(2))];
+    expect(a).toBeGreaterThan(200);
+    expect(b / a).toBeCloseTo(0.5, 1);
+    expect(c / a).toBeCloseTo(0.25, 1);
+    await expect(bars.nth(0)).toHaveCSS('background-color', 'rgb(244, 189, 79)');
+    await expect(bars.nth(1)).not.toHaveCSS('background-color', 'rgb(244, 189, 79)');
+    await expect(card.getByText('강남구 상가는 층마다 얼마였나요?')).toBeHidden();
+    // 1만㎡가 넘는 건물도 · 320px 휴대폰에서도 문장이 카드 밖으로 안 나간다.
+    const size = page.viewportSize()!;
+    for (const w of size.width <= 720 ? [320, size.width] : [size.width]) {
+      await page.setViewportSize({ width: w, height: size.height });
+      const right = (await card.boundingBox())!.x + (await card.boundingBox())!.width;
+      const ends = await card.locator('.deal__stick *').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
+      expect(Math.max(...ends)).toBeLessThanOrEqual(right);
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+    }
+    await expectBigTextFits(page, card);
+    await page.emulateMedia({ media: 'print' });
+    await expect(bars.nth(2)).toBeVisible();
+    await expect(card.locator('.deal__found')).toContainText('도로명과 넓이로 맞춰 찾은 거래입니다');
+    await expect(card.locator('.deal__tell-line')).toBeHidden();
+  });
+
+  test('CX. 한 번만 팔린 땅 → 「알려 주세요」 = 바닥의 의견함이 열리고 화면 안으로 온다 · 답장 못 한다는 안내 · 보내는 글에 건물 번호', async ({ page }) => {
+    const sent: unknown[] = [];
+    await page.route('**/rest/v1/rpc/submit_feedback*', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        await route.fulfill({ status: 204, headers: CORS_HEADERS });
+        return;
+      }
+      sent.push(route.request().postDataJSON());
+      await route.fulfill({ status: 200, contentType: 'application/json', headers: CORS_HEADERS, body: 'true' });
+    });
+    const card = await openDeals(page, { whole: [whole('201508', 307_190_000)], unit: [] });
+    await expect(card.getByText('2006년부터 찾은 기록은 이 한 번입니다.')).toBeVisible();
+    await expect(card.locator('.deal__ev')).toHaveCount(0);
+
+    // 누르는 자리(44px)가 문장의 줄 사이를 벌리지 않는다 — 단추 가운데가 상자 아래 끝에서 글 한 줄 자리(안여백 14 + 반 줄 13)다.
+    const note = (await card.locator('.deal__found').boundingBox())!;
+    const tell = (await card.locator('.deal__tell').boundingBox())!;
+    expect(note.y + note.height - (tell.y + tell.height / 2)).toBeLessThan(31);
+    await card.getByRole('button', { name: '알려 주세요' }).click();
+    const box = page.locator('.fb');
+    await expect(box.getByRole('radio').first()).toBeFocused();
+    await expect(box.locator('textarea')).toBeInViewport();
+    await expect(box).toContainText('답장');
+    await box.getByText('정보가 틀려요').click();
+    await box.locator('textarea').fill('이 거래는 저희 건물이 아닙니다');
+    await box.getByRole('button', { name: '보내기' }).click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]).toMatchObject({ p_body: '이 거래는 저희 건물이 아닙니다', p_context: { bld_id: searchHit().bld_id, category: 'data' } });
+  });
+
+  test('CY. 칸이 많은 땅(한 해 200건 · 3,000건) — 해마다 한 줄 · 글쇠로 펴고 처음 10건 · 점은 칸 안 · 눈금 글 안 겹침 · 누르는 자리 44 · 넘침 0 · 종이는 접은 채 값의 폭', async ({
+    page,
+  }) => {
+    const card = await openDeals(page, { whole: [], unit: units(200) }, [parcelTx(), parcelTx({ contract_ym: '202403', floor_no: 2 })]);
+    await expect(card.locator('.card__summary')).toHaveText('거래 3,002건 · 2009년부터');
+    await expect(card.locator('.deal__stick .deal__big')).toHaveText('3억 2,000만원'); // 2024년 뒤 거래가 그대로 큰 값
+    await expect(card.locator('.deal__stick .fstack__row')).toHaveCount(2);
+    const rows = card.locator('.deal__year');
+    await expect(rows).toHaveCount(15);
+    await expect(rows.first()).toHaveAttribute('aria-expanded', 'false');
+    await expect(rows.first()).toHaveAccessibleName(/2023년 200건.*1㎡에 301~2,301만/);
+
+    const plot = (await rows.first().locator('.deal__year-plot').boundingBox())!;
+    const dots = await rows.first().locator('.deal__year-plot > i').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().x + e.getBoundingClientRect().width / 2));
+    expect(dots.length).toBe(21); // 값 21가지 = 점 21개(겹친 것은 하나로)
+    expect(Math.min(...dots)).toBeGreaterThanOrEqual(plot.x);
+    expect(Math.max(...dots)).toBeLessThanOrEqual(plot.x + plot.width);
+    await expectScaleApart(page, card);
+
+    await rows.nth(1).focus();
+    await page.keyboard.press('Enter');
+    await expect(rows.nth(1)).toHaveAttribute('aria-expanded', 'true');
+    const opened = card.locator(`[id="${await rows.nth(1).getAttribute('aria-controls')}"]`);
+    await expect(opened.locator('.deal__li:visible')).toHaveCount(10);
+    for (const l of [rows.first(), opened.locator('.deal__more'), card.locator('.deal__tell')]) {
+      const r = (await l.boundingBox())!;
+      expect(Math.min(r.width, r.height)).toBeGreaterThanOrEqual(44);
+    }
+    await opened.getByRole('button', { name: '2022년 거래 190건 더 보기' }).click();
+    await expect(opened.locator('.deal__li:visible')).toHaveCount(200);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    await expectBigTextFits(page, card);
+
+    // 종이 — 편 해도 접은 채로, 한 해 한 줄에 값의 폭이 글로 선다.
+    await page.emulateMedia({ media: 'print' });
+    await expect(opened).toBeHidden();
+    await expect(rows.nth(1).locator('.deal__year-range')).toBeVisible();
+    expect(await width(rows.nth(1).locator('.deal__year-range'))).toBeGreaterThan(40);
+    expect((await rows.nth(1).boundingBox())!.height).toBeLessThan(40);
+  });
+
+  test('CZ. 2023년까지의 칸만 있는 땅 — 큰 값은 가장 최근 옛 거래 · 층 그림 없음 · 층 말 없음 · 넘침 0', async ({ page }) => {
+    const card = await openDeals(page, { whole: [], unit: units(2) });
+    await expect(card.locator('.deal__stick .deal__lead')).toHaveText('가장 최근 거래, 2023년 11월');
+    await expect(card.locator('.deal__stick .deal__big + p')).toHaveText(/^21\.7㎡\(7평\)의 값입니다\./);
+    await expect(card.locator('.deal__fig')).toHaveCount(0);
+    await expect(card.locator('.deal__year')).toHaveCount(15);
+    await expect(card.locator('.deal__sub:visible')).toHaveText(['거래 30건, 해마다']);
+    await expectScaleApart(page, card);
+    await expect(card).not.toContainText('층 모름');
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
   });
 });

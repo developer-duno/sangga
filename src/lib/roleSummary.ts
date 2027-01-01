@@ -5,6 +5,7 @@ import type {
   DaejeonDongClosure,
   DistrictOpenClose,
   FloorRow,
+  FoundTxs,
   IndustryMedian,
   IndustryMix,
   ParcelLandPrice,
@@ -16,7 +17,8 @@ import type { ViewerRole } from './sectionCards';
 import { chipMatch, type FounderChip } from './founderChips';
 import { pairBasePrices, type BasePriceRow } from './basePrice';
 import { TX_STAT_BADGE, baseSub } from './floorGap';
-import { TX_LIST_CAP, TX_OPEN_SINCE_LABEL } from './appConstants';
+import { TX_FOUND_UNTIL_LABEL, TX_LIST_CAP, TX_OPEN_SINCE_LABEL } from './appConstants';
+import { dealTotal, recentDeals, type AnyDeal } from './foundTx';
 import { txBandOf, txNoValueText, txStatShowsValue } from './txViz';
 import { LAND_PRICE_BADGE, LAND_PRICE_NOTE, formatLandPriceAmount } from './landPrice';
 import { defaultBldType, rentSummary, toRentRows } from './rentStats';
@@ -114,6 +116,8 @@ export type RoleSummaryInput = {
   floors: FloorRow[];
   stats: CoverageStats | null;
   txs: ParcelTransaction[] | null;
+  /** 번지가 가려져 맞춰 찾은 거래(층별 화면이 `txs` 와 함께 받은 것 — 추가 호출 0). 안 줌·null = 실패·적재 전 → `txs` 만 센다. */
+  found?: FoundTxs | null;
   /** 구 층대 단가(층별 화면이 이미 받은 `get_sigungu_tx_stats` — 추가 호출 0). null = 실패·아직. */
   txStats: SigunguTxStat[] | null;
   /** 국세청 기준시가(층별 화면이 이미 받은 `list_base_prices` — 추가 호출 0). null = 실패·아직. */
@@ -145,31 +149,57 @@ export function floorUnknownNote(stats: CoverageStats | null): string {
 }
 
 const TX_SINCE_NOTE = `${TX_OPEN_SINCE_LABEL} 이후 계약분만 보입니다`;
+const TX_FOUND_NOTE = `${TX_FOUND_UNTIL_LABEL}의 거래와 통째 거래는 도로명과 넓이로 맞춰 찾은 것만 보입니다`;
+/** 어느 거래까지 보이나 — 맞춰 찾은 거래를 받았으면 그렇다고. */
+const txSinceNote = (input: RoleSummaryInput) => (input.found ? TX_FOUND_NOTE : TX_SINCE_NOTE);
+
+/** 계약 연월·면적·금액·㎡당. */
+const unitText = (t: ParcelTransaction) =>
+  [
+    formatYearMonth(t.contract_ym),
+    formatArea(t.bld_area_m2),
+    formatWon(t.price_won),
+    t.unit_price === null ? '㎡당 —' : `㎡당 ${formatManWon(t.unit_price)}`,
+  ].join(' · ');
 
 /** 거래 한 줄 — 카드 거래 목록의 칸(층·계약 연월·면적·금액·㎡당·유형·지분)을 같은 서식 함수로 이은 것. */
 export function txLineText(t: ParcelTransaction): string {
   return [
     t.floor_no === null ? '층 미상' : formatFloor(t.floor_no, null),
-    formatYearMonth(t.contract_ym),
-    formatArea(t.bld_area_m2),
-    formatWon(t.price_won),
-    t.unit_price === null ? '㎡당 —' : `㎡당 ${formatManWon(t.unit_price)}`,
+    unitText(t),
     t.tx_type || '거래유형 미상',
     ...(t.is_share === true ? ['지분'] : []),
   ].join(' · ');
 }
 
-/**
- * 거래 건수 뒤 꼬리 — 목록이 서버 상한(`TX_LIST_CAP`)에 닿았으면 「 (최근 100건까지)」, 아니면 빈 글.
- * ⓘ 타일 첫 줄·중개사 근거 줄·한 줄 답이 **이 함수 하나**로 같은 꼴을 붙인다(셋이 서로 다른 건수를 말하지 않게).
- */
-function txCapTail(n: number): string {
-  return n >= TX_LIST_CAP ? ` (최근 ${TX_LIST_CAP}건까지)` : '';
+/** 맞춰 찾은 거래까지 한 줄로 — 칸은 층을 안 적고, 통째는 땅과 건물 넓이를 적는다(㎡당 값은 내지 않는다). */
+function anyDealText(d: AnyDeal): string {
+  if (d.kind === 'tx') return txLineText(d.t);
+  if (d.kind === 'unit') return unitText(d.t);
+  const t = d.t;
+  return [
+    '건물 통째',
+    formatYearMonth(t.contract_ym),
+    ...(t.land_area_m2 === null ? [] : [`땅 ${formatArea(t.land_area_m2)}`]),
+    ...(t.bld_area_m2 === null ? [] : [`건물 전체 ${formatArea(t.bld_area_m2)}`]),
+    formatWon(t.price_won),
+  ].join(' · ');
 }
 
-/** 카드의 「이 땅 거래 N건」(목록이 서버 상한에 닿았으면 그렇다고). */
-function txCountText(n: number): string {
-  return `이 땅 거래 ${n.toLocaleString('ko-KR')}건${txCapTail(n)}`;
+/**
+ * 거래 건수 뒤 꼬리 — 목록이 서버 상한(`TX_LIST_CAP`)에 닿았으면 「 (최근 100건까지)」, 아니면 빈 글.
+ * 상한은 2024년부터의 목록에만 있다 — 맞춰 찾은 거래가 섞였으면 그렇게 적는다.
+ * ⓘ 타일 첫 줄·중개사 근거 줄·한 줄 답이 **이 함수 하나**로 같은 꼴을 붙인다(셋이 서로 다른 건수를 말하지 않게).
+ */
+function txCapTail(txs: readonly ParcelTransaction[], total: number): string {
+  if (txs.length < TX_LIST_CAP) return '';
+  return ` (${total > txs.length ? `${TX_OPEN_SINCE_LABEL.split(' ')[0]}부터는 ` : ''}최근 ${TX_LIST_CAP}건까지)`;
+}
+
+/** 「N건」 + 꼬리 — 맞춰 찾은 거래까지 센 수. */
+function txCount(txs: readonly ParcelTransaction[], found: FoundTxs | null): string {
+  const total = dealTotal(txs, found);
+  return `${total.toLocaleString('ko-KR')}건${txCapTail(txs, total)}`;
 }
 
 // ── 공표 단가(국세청 기준시가 → 없으면 구 상가 단가 · 결정 0041 E3) ─────────────────
@@ -238,35 +268,33 @@ function txStatsTile(input: RoleSummaryInput): SummaryTile | null {
 // ── 실거래 ─────────────────────────────────────────────────────────────────
 
 function txTile(input: RoleSummaryInput): SummaryTile | null {
-  const { txs } = input;
+  const { txs, found = null } = input;
   if (txs === null) return null;
-  if (txs.length === 0) {
-    return { key: 'tx', label: '이 땅 최근 거래', lines: ['이 땅 거래 0건'], basis: [TX_SINCE_NOTE], grade: null };
+  const [last] = recentDeals(txs, found, 1);
+  if (last === undefined) {
+    return { key: 'tx', label: '이 땅 최근 거래', lines: ['이 땅 거래 0건'], basis: [txSinceNote(input)], grade: null };
   }
   return {
     key: 'tx',
     label: '이 땅 최근 거래',
-    lines: [txCountText(txs.length)],
-    basis: [`가장 최근: ${txLineText(txs[0])}`, TX_SINCE_NOTE],
+    lines: [`이 땅 거래 ${txCount(txs, found)}`],
+    basis: [`가장 최근: ${anyDealText(last)}`, txSinceNote(input)],
     grade: null,
   };
 }
 
 function tx3Tile(input: RoleSummaryInput): SummaryTile | null {
-  const { txs } = input;
+  const { txs, found = null } = input;
   if (txs === null) return null;
-  if (txs.length === 0) {
-    return { key: 'tx3', label: '실거래 최근 3건', lines: ['이 땅 거래 0건'], basis: [TX_SINCE_NOTE], grade: null };
+  const shown = recentDeals(txs, found, 3);
+  if (shown.length === 0) {
+    return { key: 'tx3', label: '실거래 최근 3건', lines: ['이 땅 거래 0건'], basis: [txSinceNote(input)], grade: null };
   }
-  const shown = txs.slice(0, 3);
   return {
     key: 'tx3',
     label: '실거래 최근 3건',
-    lines: shown.map(txLineText),
-    basis: [
-      `이 땅에서 신고된 거래 ${txs.length.toLocaleString('ko-KR')}건${txCapTail(txs.length)} 중 최근 ${shown.length}건`,
-      TX_SINCE_NOTE,
-    ],
+    lines: shown.map(anyDealText),
+    basis: [`이 땅에서 신고된 거래 ${txCount(txs, found)} 중 최근 ${shown.length}건`, txSinceNote(input)],
     grade: null,
   };
 }
@@ -483,7 +511,7 @@ function hoTile(input: RoleSummaryInput): SummaryTile | null {
 function investorAnswer(input: RoleSummaryInput): string | null {
   const parts: string[] = [];
   if (input.txs !== null) {
-    parts.push(`이 땅 신고 거래는 ${input.txs.length.toLocaleString('ko-KR')}건${txCapTail(input.txs.length)}입니다.`);
+    parts.push(`이 땅 신고 거래는 ${txCount(input.txs, input.found ?? null)}입니다.`);
   }
   const base = pickBase(input);
   if (base !== null) {
@@ -522,10 +550,10 @@ function brokerAnswer(input: RoleSummaryInput): string {
   const kind = formatJiphap(head.is_jiphap) ?? `건물 종류 ${UNKNOWN_SPEC}`;
   const ho = describeHoCnt(head.is_jiphap, head.ho_cnt, head.bld_main_use);
   const who = `${kind}${ho !== null ? `, 대장 호수 ${ho}` : ''}`;
-  const { txs } = input;
-  if (txs === null) return `${who}입니다.`;
-  if (txs.length === 0) return `${who}이며, 이 땅에서 신고된 거래는 0건입니다.`;
-  return `${who}이며, 이 땅 최근 신고 거래는 ${formatYearMonth(txs[0].contract_ym)}입니다.`;
+  if (input.txs === null) return `${who}입니다.`;
+  const [last] = recentDeals(input.txs, input.found ?? null, 1);
+  if (last === undefined) return `${who}이며, 이 땅에서 신고된 거래는 0건입니다.`;
+  return `${who}이며, 이 땅 최근 신고 거래는 ${formatYearMonth(last.t.contract_ym)}입니다.`;
 }
 
 // ── 묶기 ───────────────────────────────────────────────────────────────────

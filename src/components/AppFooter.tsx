@@ -30,6 +30,8 @@ const BIZ_EMAIL = 'kyh11kyh@gmail.com';
 interface Props {
   /** 무엇을 보던 중이었나. 의견함이 함께 실어 보낸다. */
   feedbackContext?: FeedbackContext;
+  /** 의견함을 열라는 신호(`FeedbackBox` 의 `openSignal`). */
+  feedbackSignal?: number;
   /**
    * 휴대폰 「더보기」 탭(결정 0039 W4a · 메인 판단 ⑨) — 맨 앞에 끼울 것(작은 역할 단추 줄)과 차례 바꾸기.
    * 눈 차례 = 맨 앞 → 의견함 → 안내 → 넘기기 링크 → 형제 사이트 → 자료 신선도 — CSS `order`(`.foot--phone` · 720 화면 묶음)로만 바꾼다.
@@ -41,7 +43,7 @@ interface Props {
   phoneOrder?: boolean;
 }
 
-export function AppFooter({ feedbackContext, lead = null, phoneOrder = false }: Props) {
+export function AppFooter({ feedbackContext, feedbackSignal, lead = null, phoneOrder = false }: Props) {
   return (
     <footer className={`foot${phoneOrder ? ' foot--phone' : ''}`}>
       {lead}
@@ -134,7 +136,7 @@ export function AppFooter({ feedbackContext, lead = null, phoneOrder = false }: 
         <span className="foot__count-mark">'처음 온 날'</span> 표시 하나를 남깁니다.
       </p>
 
-      <FeedbackBox context={feedbackContext} />
+      <FeedbackBox context={feedbackContext} openSignal={feedbackSignal} />
     </footer>
   );
 }
