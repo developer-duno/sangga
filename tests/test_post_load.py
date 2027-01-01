@@ -117,6 +117,8 @@ def p7_alarms_quiet(monkeypatch):
     monkeypatch.setattr(post_load, "report_store_history_release", lambda: None)
     # 부동산원 종류별 짝 신선도(#422)도 뺀다 — 판정·배선은 아래 TestRoneTypeLag.
     monkeypatch.setattr(post_load, "report_rone_type_lag", lambda: None)
+    # 되찾은 옛 거래 표지(2027-01-02a)도 뺀다 — 판정·배선은 아래 TestFoundTxRelease.
+    monkeypatch.setattr(post_load, "report_found_tx_release", lambda: None)
     monkeypatch.setattr(post_load, "precheck_snapshot_release", lambda: (False, "202606", ""))
     # 가게 이름 요약표 분기(2026-10-07 · 일곱 번째 판정)도 뺀다 — 판정은 아래 TestStoreNamesFreshness.
     monkeypatch.setattr(post_load, "report_store_names_freshness", lambda: ("202606", "202606", False))
@@ -621,12 +623,14 @@ class TestAnonExposure:
             # 돌려주는 값이 없고, 신호 문은 낱말 하나만 준다.
             "api.count_usage",
             "api.get_usage_signal",
+            # 되찾은 옛 거래(2027-01-02a) — 표 셋은 닫혀 있고 이 함수 하나만.
+            "api.get_parcel_found_txs",
         )
-        # 읽기 4 + 부르기 38 = `--check` 총계 42(2026-12-31d 결정 0051 구의 지하 거래 낱건 41 → 42 · 2026-12-31a 결정 0048 방문 세는 장치 39 → 41 · 2026-11-02a 결정 0045 PR⑥ 지하철 38 → 39 · 2026-11-01b 결정 0045 PR⑤ 대전 상권 인구 37 → 38 · 그 앞 이력:2026-10-12a 업종 비중 비교로 30 → 31 · 2026-10-13a 중분류로 31 → 32 ·
+        # 읽기 4 + 부르기 39 = `--check` 총계 43(2027-01-02a 되찾은 옛 거래 42 → 43 · 2026-12-31d 결정 0051 구의 지하 거래 낱건 41 → 42 · 2026-12-31a 결정 0048 방문 세는 장치 39 → 41 · 2026-11-02a 결정 0045 PR⑥ 지하철 38 → 39 · 2026-11-01b 결정 0045 PR⑤ 대전 상권 인구 37 → 38 · 그 앞 이력:2026-10-12a 업종 비중 비교로 30 → 31 · 2026-10-13a 중분류로 31 → 32 ·
         # 2026-10-18a 결정 0041 로 참고 시세·성적표 둘을 빼 32 → 30 · 2026-10-24a 층 목록 업종 띠로 30 → 31 ·
         # 2026-10-24b 임대 8분기 흐름으로 31 → 32 · 2026-10-25a 개업·폐업 전부 보기로 32 → 33 ·
         # 2026-10-29a 결정 0044 대전 동네 폐업으로 33 → 34 · 2026-10-31a 결정 0045 서울 4종 34 → 36 · 2026-11-01a 결정 0045 PR④ 가게 이력 36 → 37).
-        assert len(post_load.ANON_READABLE_ALLOWLIST) + len(post_load.ANON_CALLABLE_ALLOWLIST) == 42
+        assert len(post_load.ANON_READABLE_ALLOWLIST) + len(post_load.ANON_CALLABLE_ALLOWLIST) == 43
 
     def test_pending_list_is_empty_after_2026_09_05a(self):
         """⛔ **비어 있어야 한다** — 잔존 노출 9개는 2026-09-05a 로 닫혔다.
@@ -1877,7 +1881,8 @@ class TestApplyFlow:
             monkeypatch.setattr(post_load, name, lambda: ("0", False))
         for name, val in (("report_map_freshness", ({}, False)), ("report_anon_exposure", ([], [])),
                           ("report_write_exposure", []), ("report_ledger_release", False),
-                          ("report_store_history_release", None), ("report_rone_type_lag", None)):
+                          ("report_store_history_release", None), ("report_rone_type_lag", None),
+                          ("report_found_tx_release", None)):
             monkeypatch.setattr(post_load, name, lambda v=val: v)
 
         def no_write(*a, **k):
@@ -2021,6 +2026,57 @@ class TestStoreHistoryRelease:
         monkeypatch.setattr(post_load, "query_one", q)
         monkeypatch.setattr(post_load, "report_store_history_release", _REAL_STORE_HISTORY_RELEASE)
         assert post_load.main(["--check"]) == 0
+
+
+# ── 되찾은 옛 거래 표지 (2027-01-02a) — [주의]까지만, 종료 코드 무관 ───────────────────────────────
+
+_REAL_FOUND_TX_RELEASE = post_load.report_found_tx_release
+
+
+class TestFoundTxRelease:
+    def _run(self, monkeypatch, capsys, answer):
+        monkeypatch.setattr(post_load, "query_one", lambda sql: answer)
+        _REAL_FOUND_TX_RELEASE()
+        return capsys.readouterr().out.strip()
+
+    def test_same_count_is_normal(self, monkeypatch, capsys):
+        out = self._run(monkeypatch, capsys, "202612|199758|2027-01-02#199758")
+        assert out == "[정상] 되찾은 옛 거래 — 202612 까지 · 줄 199758 · 빌드 2027-01-02"
+
+    def test_different_count_is_a_warning(self, monkeypatch, capsys):
+        out = self._run(monkeypatch, capsys, "202612|199758|2027-01-02#199757")
+        assert out.startswith("[주의] 되찾은 옛 거래 표지의 줄 수 199758 ≠ 실제 199757")
+        assert "load_found_tx.py" in out
+
+    def test_no_release_is_a_warning(self, monkeypatch, capsys):
+        assert self._run(monkeypatch, capsys, "#0") == "[주의] 되찾은 옛 거래 표지 없음 — 적재 전(표의 줄 0)"
+
+    @pytest.mark.parametrize("answer", ["", "202612", "a|b#3"])
+    def test_odd_shape_is_a_warning_not_a_crash(self, monkeypatch, capsys, answer):
+        assert self._run(monkeypatch, capsys, answer).startswith("[주의] 되찾은 옛 거래 표지(tx_found_release)를 읽지")
+
+    def test_sql_sent_through_psql_c_is_ascii(self):
+        assert post_load.FOUND_TX_RELEASE_SQL.isascii()
+
+    @pytest.mark.parametrize("answer", ["#0", "202612|5|2027-01-02#4", "boom"])
+    def test_check_exit_code_ignores_it(
+        self, monkeypatch, capsys, map_is_fresh, tx_window_is_fresh, coverage_is_fresh,
+        industry_mix_is_fresh, no_anon_writes, answer
+    ):
+        """어긋나도 [주의] 한 줄만 — --check 의 종료 코드는 그대로 0."""
+        def q(sql):
+            if "tx_found_release" in sql:
+                if answer == "boom":
+                    raise RuntimeError("relation does not exist")
+                return answer
+            return "200|200" if "count(" in sql else ""
+        monkeypatch.setattr(post_load, "query_one", q)
+        monkeypatch.setattr(post_load, "report_found_tx_release", _REAL_FOUND_TX_RELEASE)
+        assert post_load.main(["--check"]) == 0
+        assert "[주의] 되찾은 옛 거래" in capsys.readouterr().out
+
+    def test_vacuum_covers_the_table(self):
+        assert "tx_found" in post_load.ANALYZE_TABLES
 
 
 # ── 부동산원 종류별 짝 신선도 (#422 · 2026-12-14) — [주의]까지만, 종료 코드 무관 ─────────────────────
