@@ -353,7 +353,7 @@ def build_parcel_record(row, idx):
     있던 주소·좌표(이전 분기가 채운 값)가 NULL 로 덮인다 — 보내기 전에 `drop_empty_location`
     으로 빈 칸의 키를 빼고, `group_by_keys` 로 키 묶음이 같은 행끼리만 한 배치로 보낸다
     (PostgREST 벌크 upsert 는 배치 안에서 본 키들을 대상 컬럼으로 삼기 때문에, 한 배치 안에
-    키 묶음이 다른 행이 섞이면 매핑이 어긋난다 — load_vworld_land 와 같은 규칙).
+    키 묶음이 다른 행이 섞이면 매핑이 어긋난다 — load_vworld_bulk 와 같은 규칙).
     """
     pnu = row[idx["지번코드"]].strip()
     rec = {
@@ -398,7 +398,7 @@ def drop_empty_location(rec):
 def group_by_keys(rows):
     """키 묶음이 같은 행끼리 모은다 — 한 배치 안의 모든 행이 같은 키를 갖게 한다.
 
-    처음 나온 순서를 지킨다(같은 입력이면 같은 배치 순서). load_vworld_land.group_by_keys 와 같다.
+    처음 나온 순서를 지킨다(같은 입력이면 같은 배치 순서). load_vworld_bulk.group_by_keys 와 같다.
     """
     groups = {}
     for r in rows:
