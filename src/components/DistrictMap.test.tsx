@@ -30,8 +30,16 @@ const kakao = vi.hoisted(() => ({
   relayout: vi.fn(),
   /** 다시 보일 때 마지막으로 잰 중심을 되돌린다(W4b 보완 B2). */
   setCenter: vi.fn(),
-  /** 지금 보이는 범위 — 누른 자리가 화면 안인지(`contain`) 볼 때 쓴다(W4b 보완 B3). */
-  getBounds: vi.fn(),
+  /** 판에 가린 누른 자리를 보일 만큼 올릴 때(B3 · 2027-01-02). */
+  panBy: vi.fn(),
+  setMaxLevel: vi.fn(),
+  /** 누른 자리가 지도 칸 위에서 몇 px 아래인가 · 지도 칸 높이 — B3 시험이 고른다. */
+  tapY: 100,
+  height: 300,
+  /** 지도 위의 손(`lib/mapHands`) — 사건 배선은 그 파일의 시험이 본다. 여기서는 누르기가 바로 온다. */
+  zoomBy: vi.fn(),
+  setFarthest: vi.fn(),
+  detach: vi.fn(),
   map: null as unknown,
 }));
 kakao.map = {
@@ -40,8 +48,21 @@ kakao.map = {
   setLevel: kakao.setLevel,
   relayout: kakao.relayout,
   setCenter: kakao.setCenter,
-  getBounds: kakao.getBounds,
+  panBy: kakao.panBy,
+  setMaxLevel: kakao.setMaxLevel,
+  getProjection: () => ({ containerPointFromCoords: () => ({ x: 0, y: kakao.tapY }) }),
+  getNode: () => ({ clientHeight: kakao.height }),
 };
+
+vi.mock('../lib/mapHands', async (original) => ({
+  ...(await original<typeof import('../lib/mapHands')>()),
+  attachMapHands: (_map: unknown, _el: unknown, onTap: (at: unknown) => void) => ({
+    tap: onTap,
+    zoomBy: kakao.zoomBy,
+    setFarthest: kakao.setFarthest,
+    detach: kakao.detach,
+  }),
+}));
 
 vi.mock('react-kakao-maps-sdk', async () => {
   const { useEffect } = await import('react');
@@ -81,6 +102,11 @@ vi.mock('react-kakao-maps-sdk', async () => {
     ),
   };
 });
+
+/** 1도 = 10,000px 인 화면 — 구 전체가 몇 px 인지 재는 셈(가장 먼 배율)에만 쓴다. */
+const DEG_PROJECTION = {
+  containerPointFromCoords: (p: { lat: number; lng: number }) => ({ x: p.lng * 10_000, y: -p.lat * 10_000 }),
+};
 
 // 지도 시점 맞추기가 쓰는 전역. 값은 안 쓰고 "불렸는지"만 본다.
 vi.stubGlobal('kakao', {
@@ -246,8 +272,9 @@ beforeEach(() => {
   kakao.setLevel.mockReset();
   kakao.relayout.mockReset();
   kakao.setCenter.mockReset();
-  kakao.getBounds.mockReset();
-  kakao.getBounds.mockImplementation(() => ({ contain: () => true }));
+  for (const f of [kakao.panBy, kakao.setMaxLevel, kakao.zoomBy, kakao.setFarthest, kakao.detach]) f.mockReset();
+  kakao.tapY = 100;
+  kakao.height = 300;
   fetchMock.mockReset();
   fetchMock.mockImplementation(() => okJson(geojson()));
   vi.stubGlobal('fetch', fetchMock);
@@ -343,6 +370,7 @@ describe('DistrictMap — 그리기', () => {
 describe('DistrictMap — 누른 자리의 상권', () => {
   /** `<Map>` 의 onClick 을 카카오가 주는 모양 그대로 흉내 내 쏜다. */
   async function clickAt(lng: number, lat: number) {
+    await act(async () => {}); // 지도가 태어난 다음 그림에 손(`attachMapHands`)이 붙는다
     await act(async () => {
       kakao.mapProps?.onClick?.(null, { latLng: { getLat: () => lat, getLng: () => lng } });
     });
@@ -393,6 +421,7 @@ describe('DistrictMap — 상권 이름을 누르면 그 안의 건물', () => {
     끝났는데, 창업자는 건물 이름을 모르므로 거기서 더 갈 데가 없었다.
   */
   async function clickAt(lng: number, lat: number) {
+    await act(async () => {}); // 지도가 태어난 다음 그림에 손(`attachMapHands`)이 붙는다
     await act(async () => {
       kakao.mapProps?.onClick?.(null, { latLng: { getLat: () => lat, getLng: () => lng } });
     });
@@ -704,6 +733,7 @@ describe('DistrictMap — 지도 배율(결정 0039 W1)', () => {
           getSouthWest: () => ({ getLat: () => view.swLat, getLng: () => view.swLng }),
           getNorthEast: () => ({ getLat: () => view.neLat, getLng: () => view.neLng }),
         }),
+        getProjection: () => DEG_PROJECTION,
         getNode: () => ({ clientWidth: 1000, clientHeight: 1000 }),
         getLevel: () => level,
         getCenter: () => ({ lat: (view.swLat + view.neLat) / 2, lng: (view.swLng + view.neLng) / 2 }),
@@ -891,6 +921,7 @@ describe('DistrictMap — 지도 배율(결정 0039 W1)', () => {
 // 목록이 그대로 선다. ⓘ E2E 는 지도 키가 비어 알맹이가 안 그려지므로 이 가짜 SDK 시험이 대신한다.
 describe('DistrictMap — 다시 그려져도 누른 상권·목록 되살리기 (G1)', () => {
   async function clickAt(lng: number, lat: number) {
+    await act(async () => {}); // 지도가 태어난 다음 그림에 손(`attachMapHands`)이 붙는다
     await act(async () => {
       kakao.mapProps?.onClick?.(null, { latLng: { getLat: () => lat, getLng: () => lng } });
     });
@@ -967,6 +998,7 @@ describe('DistrictMap — 다시 그려져도 누른 상권·목록 되살리기
 // ⓘ E2E 에는 카카오 키가 없어 지도 칸은 안내 글뿐이다 — 판·relayout 의 배선은 이 가짜 SDK 시험이 본다(판 자체는 E2E BT 도 본다).
 describe('DistrictMap — 휴대폰 지도 가득(결정 0039 W4b)', () => {
   async function clickAt(lng: number, lat: number) {
+    await act(async () => {}); // 지도가 태어난 다음 그림에 손(`attachMapHands`)이 붙는다
     await act(async () => {
       kakao.mapProps?.onClick?.(null, { latLng: { getLat: () => lat, getLng: () => lng } });
     });
@@ -1176,6 +1208,7 @@ describe('DistrictMap — 휴대폰 지도 가득 보완(W4b 보완 1)', () => {
     layout: 'full' as const,
   };
   async function clickAt(lng: number, lat: number) {
+    await act(async () => {}); // 지도가 태어난 다음 그림에 손(`attachMapHands`)이 붙는다
     await act(async () => {
       kakao.mapProps?.onClick?.(null, { latLng: { getLat: () => lat, getLng: () => lng } });
     });
@@ -1193,6 +1226,7 @@ describe('DistrictMap — 휴대폰 지도 가득 보완(W4b 보완 1)', () => {
           getSouthWest: () => ({ getLat: () => view.swLat, getLng: () => view.swLng }),
           getNorthEast: () => ({ getLat: () => view.neLat, getLng: () => view.neLng }),
         }),
+        getProjection: () => DEG_PROJECTION,
         getNode: () => ({ clientWidth: size.w, clientHeight: size.h }),
         getLevel: () => level,
         getCenter: () => center,
@@ -1317,48 +1351,95 @@ describe('DistrictMap — 휴대폰 지도 가득 보완(W4b 보완 1)', () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it('★ B3 지도를 눌러 판이 반으로 오른 뒤 — 누른 자리가 줄어든 화면 밖이면 relayout 다음에 그쪽으로 한 번 옮긴다', async () => {
-    kakao.getBounds.mockImplementation(() => ({ contain: () => false }));
+  it('★ B3 지도를 눌러 판이 반으로 오른 뒤 — 누른 자리가 판에 가렸으면 relayout 다음에 보일 만큼만 그림을 올린다(가운데로 안 끈다)', async () => {
+    kakao.tapY = 280; // 칸 300 — 아래 84px 은 로고·표지 자리라 216 까지가 보이는 곳
     await renderMap({ layout: 'full' });
     await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy());
     await clickAt(127.05, 37.55);
     expect(stageOf()).toBe('half');
     expect(kakao.relayout).toHaveBeenCalledTimes(1);
-    expect(kakao.panTo).toHaveBeenCalledTimes(1);
-    const at = kakao.panTo.mock.calls[0][0] as { getLat: () => number; getLng: () => number };
-    expect([at.getLat(), at.getLng()]).toEqual([37.55, 127.05]);
-    expect(kakao.relayout.mock.invocationCallOrder[0]).toBeLessThan(kakao.panTo.mock.invocationCallOrder[0]);
+    expect(kakao.panBy.mock.calls).toEqual([[0, 64]]);
+    expect(kakao.panTo).not.toHaveBeenCalled();
+    expect(kakao.relayout.mock.invocationCallOrder[0]).toBeLessThan(kakao.panBy.mock.invocationCallOrder[0]);
   });
 
-  it('★ B3 누른 자리가 화면 안이면 옮기지 않는다(음성) · 아직 안 눌렀으면 단계를 바꿔도 옮기지 않는다', async () => {
+  it('★ B3 누른 자리가 보이면 옮기지 않는다(음성) · 아직 안 눌렀으면 단계를 바꿔도 옮기지 않는다', async () => {
+    kakao.tapY = 280;
     await renderMap({ layout: 'full' });
     await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy());
     fireEvent.click(handle()); // 반 — 누른 자리 없음
     expect(kakao.relayout).toHaveBeenCalledTimes(1);
-    expect(kakao.getBounds).not.toHaveBeenCalled();
+    expect(kakao.panBy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '접기' }));
-    await clickAt(127.05, 37.55); // 기본 = 화면 안(contain true)
+    kakao.tapY = 216; // 보이는 끝
+    await clickAt(127.05, 37.55);
     expect(stageOf()).toBe('half');
     expect(kakao.relayout).toHaveBeenCalledTimes(3);
-    expect(kakao.getBounds).toHaveBeenCalled();
-    expect(kakao.panTo).not.toHaveBeenCalled();
+    expect(kakao.panBy).not.toHaveBeenCalled();
   });
 
-  it('★ B3 누른 자리는 한 번만 쓴다 — 그 뒤 판 단계를 바꿔도(사용자가 지도를 옮겼어도) 옛 누른 자리로 다시 옮기지 않는다(재검사 🟠)', async () => {
-    kakao.getBounds.mockImplementation(() => ({ contain: () => false }));
+  it('★ B3 누른 자리는 그 누름으로 판이 오를 때 한 번만 쓴다 — 그 뒤 판을 바꿔도, 반에서 누른 뒤 접어도 옛 자리로 끌지 않는다(재검사 🟠 · 2027-01-02)', async () => {
+    kakao.tapY = 280;
     await renderMap({ layout: 'full' });
     await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy());
     await clickAt(127.05, 37.55);
     expect(stageOf()).toBe('half');
-    expect(kakao.panTo).toHaveBeenCalledTimes(1);
-    fireEvent.click(handle()); // 가득 — 화면 밖(contain false)이어도 옛 누른 자리로는 안 간다
+    expect(kakao.panBy).toHaveBeenCalledTimes(1);
+    await clickAt(127.06, 37.56); // 이미 반 — 칸이 안 줄어드니 적어 두지 않는다
+    fireEvent.click(handle());
     expect(stageOf()).toBe('full');
-    expect(kakao.panTo).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '접기' }));
-    expect(kakao.panTo).toHaveBeenCalledTimes(1);
-    // 다시 누르면 다시 한 번(양성 대조).
+    expect(kakao.panBy).toHaveBeenCalledTimes(1);
+    // 엿보기에서 다시 누르면 다시 한 번(양성 대조).
     await clickAt(127.06, 37.56);
-    expect(kakao.panTo).toHaveBeenCalledTimes(2);
+    expect(kakao.panBy).toHaveBeenCalledTimes(2);
+  });
+
+  it('★ 확대·축소 단추 — 한 단계씩, 끝 배율이면 흐리게(초점은 남게 disabled 아님) · 더 눌러도 안 간다(👤 2027-01-02)', async () => {
+    await renderMap({ layout: 'full' });
+    await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy());
+    await act(async () => {});
+    const [near, far] = [screen.getByRole('button', { name: '지도 크게' }), screen.getByRole('button', { name: '지도 작게' })];
+    fireEvent.click(near);
+    fireEvent.click(far);
+    expect(kakao.zoomBy.mock.calls).toEqual([[-1], [1]]);
+    const zoomed = (n: number) => act(async () => kakao.mapProps?.onZoomChanged?.({ getLevel: () => n }));
+    await zoomed(1);
+    expect([near.getAttribute('aria-disabled'), far.getAttribute('aria-disabled')]).toEqual(['true', 'false']);
+    fireEvent.click(near);
+    expect(kakao.zoomBy).toHaveBeenCalledTimes(2);
+    // 강남 상권 둘 = 0.1도(1,000px) 상자 · 칸 500×1000 · 배율 6 → 딱 들어오는 배율 7 → 가장 먼 배율 8.
+    await idle(FAR, { w: 500, h: 1000 }, 6);
+    expect(kakao.setFarthest).toHaveBeenLastCalledWith(8);
+    await zoomed(8);
+    expect([near.getAttribute('aria-disabled'), far.getAttribute('aria-disabled')]).toEqual(['false', 'true']);
+    fireEvent.click(far);
+    expect(kakao.zoomBy).toHaveBeenCalledTimes(2);
+    expect((far as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('★ 구를 맞추기 전에 앞 구의 「가장 먼 배율」을 푼다 — 안 풀면 더 넓은 구가 다 안 담긴다', async () => {
+    const DistrictMap = await load();
+    render(<DistrictMap {...base} visible />);
+    await waitFor(() => expect(kakao.setBounds).toHaveBeenCalledTimes(1));
+    expect(kakao.setMaxLevel.mock.calls).toEqual([[14]]);
+    expect(kakao.setMaxLevel.mock.invocationCallOrder[0]).toBeLessThan(kakao.setBounds.mock.invocationCallOrder[0]);
+  });
+
+  it('★ 단추·표지 CSS — 표지는 손을 통과시키고, 단추는 44px 목록·인쇄 감춤에 들고, 오른쪽 표지가 비켜 선다', async () => {
+    const { readFileSync } = await import('node:fs');
+    const rules = cssRules(readFileSync('src/styles.css', 'utf8'));
+    const body = (sel: string) =>
+      rules.filter((r) => r.media === null && r.sel.includes(sel)).map((r) => r.body).join(';');
+    expect(body('.dmap__off')).toMatch(/pointer-events:\s*none/);
+    expect(body('.dmap__zoom')).toMatch(/pointer-events:\s*none/);
+    expect(body('.dmap__zoom-btn')).toMatch(/width:\s*44px/);
+    const last = (sel: string) => Number([...body(sel).matchAll(/right:\s*(\d+)px/g)].at(-1)![1]);
+    expect(last('.dmap__off--e')).toBeGreaterThanOrEqual(last('.dmap__zoom') + 44 + 8);
+    const inMedia = (media: string, sel: string, what: RegExp) =>
+      rules.some((r) => r.media === media && what.test(r.body) && r.sel.includes(sel));
+    expect(inMedia('@media screen', '.dmap__zoom-btn', /min-height:\s*44px/)).toBe(true);
+    expect(inMedia('@media print', '.dmap__zoom', /display:\s*none/)).toBe(true);
   });
 
   it('★ C2 판이 가득이면 칩 줄·지도 칸은 inert(판 자체는 아님) — 엿보기·반에서는 아니다', async () => {
@@ -1389,6 +1470,7 @@ describe('DistrictMap — PC 두 칸 보완(W5 보완 1)', () => {
           getSouthWest: () => ({ getLat: () => VIEW.swLat, getLng: () => VIEW.swLng }),
           getNorthEast: () => ({ getLat: () => VIEW.neLat, getLng: () => VIEW.neLng }),
         }),
+        getProjection: () => DEG_PROJECTION,
         getNode: () => ({ clientWidth: w, clientHeight: h }),
         getLevel: () => 6,
         getCenter: () => ({ lat: 37.55, lng: 127.05 }),

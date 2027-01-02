@@ -921,10 +921,13 @@ body {
   ⓘ 휴대폰(720px 이하)은 이름을 숨긴다 — 아래 `@media screen and (max-width: 720px)` 묶음.
   ⓘ 높이 44px 는 화면 전체의 '누르는 것은 44px 이상' 목록(`@media screen` · S4)에 든다 — 여기엔 안 적는다.
   ⛔ 종이에서는 뺀다(누르는 장치 — 인쇄 감춤 목록).
+  ⛔ **손을 통과시킨다**(`pointer-events: none`) — 표지 위에서 시작한 끌기·두 손가락·휠이 지도에 닿게(👤 2027-01-02). 누르기와
+     마우스를 올렸을 때의 손 모양은 `lib/mapHands.ts` 가 자리를 보고 대신한다(`data-over`).
 */
 .dmap__off {
   position: absolute;
   z-index: 10;
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -941,9 +944,14 @@ body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
 }
 
-.dmap__off:hover,
+.dmap__off[data-over],
 .dmap__off:focus-visible {
   border-color: currentColor;
+}
+
+/* 표지나 확대·축소 단추 위에 마우스가 있다 — 카카오가 지도 칸에 적어 둔 손 모양을 이긴다. */
+.dmap__canvas[data-over] * {
+  cursor: pointer !important;
 }
 
 /* 긴 상권 이름(대전 서구 「가수원육교.가수원시장 정류장」)은 한 줄로 두고 넘치면 …로 줄인다. */
@@ -992,6 +1000,50 @@ body {
 .dmap__off--e,
 .dmap__off--se {
   right: 8px;
+}
+
+/* 오른쪽 가운데 표지는 확대·축소 단추 왼쪽으로 비켜 선다(단추 44 + 여백 8 + 틈 8). */
+.dmap__off--e {
+  right: 60px;
+}
+
+/*
+  확대·축소 단추 「+」「−」(👤 2027-01-02) — 오른쪽 가운데. 위·아래 구석 표지 사이에 서도록 14px 올린다
+  (위 표지 끝 52px · 아래 표지 시작 80px — 지도 칸 높이 220px 부터 안 겹친다). ⛔ 종이에서는 뺀다(누르는 장치).
+  ⓘ 높이 44px 는 '누르는 것은 44px 이상' 목록에 있다. ⛔ 표지처럼 손을 통과시킨다 — 단추 위에 놓인 손가락도 벌리기·끌기에 쓰이게.
+*/
+.dmap__zoom {
+  position: absolute;
+  pointer-events: none;
+  z-index: 10;
+  top: calc(50% - 14px);
+  right: 8px;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+.dmap__zoom-btn {
+  width: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.dmap__zoom-btn + .dmap__zoom-btn {
+  border-top: 1px solid var(--line);
+}
+
+.dmap__zoom-btn[aria-disabled='true'] {
+  color: var(--line);
 }
 
 /*
@@ -6259,6 +6311,7 @@ button.fstack__row:focus-visible {
   .dmap__picked-btn,
   /* 지도 화면 밖 표지(결정 0039 W1) — 넓은 화면·휴대폰 둘 다. */
   .dmap__off,
+  .dmap__zoom-btn,
   /* 역할 요약 판 「한 장으로 뽑기」(결정 0039 W2). */
   .rsum__print,
   /* 역할 고르기 큰 카드 「그냥 둘러보기」(결정 0039 W3 — 카드 셋은 기본 규칙에서 56px). */
@@ -6832,8 +6885,9 @@ button.fstack__row:focus-visible {
   .fb,
   .dmap__toggle,
   .dmap__picked--idle,
-  /* 지도 화면 밖 표지(결정 0039 W1) — 누르는 장치다. */
+  /* 지도 화면 밖 표지(결정 0039 W1) · 확대·축소 단추 — 누르는 장치다. */
   .dmap__off,
+  .dmap__zoom,
   /* 역할 요약 판(결정 0039 W2) — 종이에서 뺀다(👤 확정 결정 0039 §7-7) · 감춤은 **이 한 줄뿐**(기본 규칙은 화면·종이 공용). */
   .rsum,
   .dbld,
