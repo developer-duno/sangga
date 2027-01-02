@@ -25,6 +25,7 @@ import build_found_tx as B  # noqa: E402
 
 TODAY = datetime.date(2027, 1, 2)
 GU = "서울특별시 가짜구"
+GU_DAEJEON = "대전광역시 가짜구"
 COLS = ("NO", "시군구", "유형", "지번", "도로명", "용도지역", "건축물주용도", "도로조건", "전용/연면적(㎡)", "대지면적(㎡)",
         "거래금액(만원)", "층", "매수", "매도", "계약년월", "계약일", "지분구분", "건축년도", "해제사유발생일", "거래유형",
         "중개사소재지")
@@ -84,14 +85,14 @@ def world(tmp_path, monkeypatch):
         w.writerows(deals)
         (gov / name).write_bytes(('"□ 안내"\n""\n' + buf.getvalue()).encode("cp949"))
 
-    def go(titles, exposes, deals, min_scored=0, official=()):
+    def go(titles, exposes, deals, min_scored=0, official=(), daejeon=()):
         write_land("11", dict(official))
         write_land("30", {})
         for name, rows in (("title.jsonl", titles), ("expos_area.jsonl", exposes)):
             (gu / name).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
         write_gov("seoul2018.csv", deals)
         # 대전에는 지분 거래 한 줄만 둔다 — 맞추기에는 안 들어가고 「가장 늦은 달」만 준다.
-        write_gov("daejeon2018.csv", [deal(share="지분", ym="201812")])
+        write_gov("daejeon2018.csv", [deal(share="지분", ym="201812"), *daejeon])
         out = tmp_path / "out" / "20270102.csv"
         meta = B.build(str(gov), str(gu.parent), str(land_dir), str(out), TODAY, workers=1, min_scored=min_scored,
                        log=lambda *a: None)
@@ -330,6 +331,21 @@ def test_too_many_whole_deals_without_a_land_area_stop(world, monkeypatch, blind
     with pytest.raises(B.BuildError, match="2건\\(2.0%\\)은 땅 넓이를 견줄 수 없습니다"):
         world(*args)
     assert not world.out.exists()
+
+
+def test_the_land_area_stop_also_watches_daejeon(world, monkeypatch):
+    """대전 통째 1건이 땅 넓이를 모르면 멈춘다 — 서울 200건에 묻혀(합치면 0.5%) 지나가지 않는다."""
+    monkeypatch.setattr(B, "MAX_LAND_UNKNOWN", 0.01)
+    gu = world.gov.parent / "bldrgst_bulk_converted_202611" / "30999"
+    gu.mkdir()
+    there = title(77, bjd="3099910100", land="0", area="70.00")
+    there["item"]["platPlc"] = there["item"]["platPlc"].replace(GU, GU_DAEJEON)
+    there["item"]["newPlatPlc"] = there["item"]["newPlatPlc"].replace(GU, GU_DAEJEON)
+    (gu / "title.jsonl").write_text(json.dumps(there, ensure_ascii=False) + "\n", encoding="utf-8")
+    (gu / "expos_area.jsonl").write_text("", encoding="utf-8")
+    sold = dict(deal(jibun="7*", area="70.00"), 시군구=GU_DAEJEON + " 한동")
+    with pytest.raises(B.BuildError, match="시도 30 의 통째 거래 1건 가운데 1건"):
+        world([title(412)], [], [deal()] * 200, daejeon=[sold])
 
 
 def test_newest_land_folder(tmp_path):

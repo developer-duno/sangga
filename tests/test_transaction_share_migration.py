@@ -40,9 +40,9 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = os.path.join(ROOT, "supabase", "schema.sql")
 MIG = os.path.join(ROOT, "supabase", "migrations", "2026-10-08a_transaction_share_flag.sql")
-# 목록 함수를 다시 만든 가장 최근 판(바른 층 — 2026-12-31b · 결정 0050). 정본과 글자가 같아야 하는 쪽은 이제 이 파일이다
-# (10-08a 는 원장 · 바뀐 것이 층 칸뿐인지는 tests/test_tx_floor_fix_migration.py 가 본다).
-MIG_FLOOR = os.path.join(ROOT, "supabase", "migrations", "2026-12-31b_tx_floor_fix.sql")
+# 목록 함수를 다시 만든 가장 최근 판(상한 — 2027-01-02b). 정본과 글자가 같아야 하는 쪽은 이제 이 파일이다(10-08a 는 원장 ·
+# 그 사이 12-31b 가 층 칸만 바꿨는지는 tests/test_tx_floor_fix_migration.py 가, 이 판이 상한만 바꿨는지는 tests/test_tx_cap_migration.py 가 본다).
+MIG_LIST = os.path.join(ROOT, "supabase", "migrations", "2027-01-02b_tx_cap_1000.sql")
 # 실제 실행 흉내가 쓰는 층대 도우미(price_floor_band) — 결정 0041 로 정본에서 지워 그 원장 파일에서 꺼낸다.
 MIG_STAGE_B = os.path.join(ROOT, "supabase", "migrations", "2026-08-16a_stage_b_price_band.sql")
 SCRIPTS_DIR = os.path.join(ROOT, "scripts")
@@ -368,11 +368,11 @@ def test_마이그_목록_함수는_api_먼저_지우고_다시_만든다():
 #   그 셋을 정본과 글자 대조하는 일은 이제 tests/test_price_use_group_migration.py 가 맡는다. 이 파일은
 #   적용된 원장(10-08a)의 **그 파일 안 불변식**(지분 네 갈래·건수 filter — 아래 test_마이그_정적_가드도_통과한다)만
 #   본다. api 쌍둥이·지분 칸 comment·색인은 뒤 마이그가 안 건드려 지금도 정본과 같다. public 목록 함수와 그 comment 는
-#   2026-12-31b(결정 0050 바른 층)가 다시 만들어 그 판(MIG_FLOOR)과 대조한다.
+#   2026-12-31b(결정 0050 바른 층) 뒤 2027-01-02b(상한)가 마지막으로 다시 만들어 그 판(MIG_LIST)과 대조한다.
 @pytest.mark.parametrize("name", ["list_parcel_transactions", "api.list_parcel_transactions"])
 def test_마이그_다시_만든_함수가_정본과_글자_일치(name):
     """머리(security definer·search_path·stable)까지 — create or replace 는 머리를 덮어쓴다."""
-    src = MIG_FLOOR if name == "list_parcel_transactions" else MIG
+    src = MIG_LIST if name == "list_parcel_transactions" else MIG
     assert fn_block(name, read(src)) == fn_block(name, read(SCHEMA))
 
 
@@ -383,7 +383,7 @@ def test_마이그_다시_만든_함수가_정본과_글자_일치(name):
     r"^create unique index if not exists idx_msty_key",
 ])
 def test_마이그_comment_와_색인이_정본과_글자_일치(pattern):
-    src = MIG_FLOOR if "list_parcel_transactions" in pattern else MIG
+    src = MIG_LIST if "list_parcel_transactions" in pattern else MIG
     assert stmt_at(pattern, read(src)) == stmt_at(pattern, read(SCHEMA))
 
 

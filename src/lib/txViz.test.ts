@@ -3,6 +3,7 @@ import type { ParcelTransaction, SigunguBasementTx, SigunguTxStat } from '../typ
 import {
   TX_DENSE_ROWS,
   TX_DOT_LAYERS,
+  TX_HEAP_LAYERS,
   basementComplete,
   basementView,
   dealAreaText,
@@ -10,6 +11,7 @@ import {
   dealPlot,
   dealSay,
   groupByYear,
+  heapDots,
   packDots,
   splitShares,
   txAxis,
@@ -331,6 +333,43 @@ describe('dealPlot — 층마다 한 줄', () => {
   });
 });
 
+describe('몰린 층은 모아 겹쳐 그린다', () => {
+  /** 가장 최근 거래(1층) + 한 층에 같은 값 `same`건(같은 값은 한 줄씩 쌓인다). */
+  const row = (same: number, floor: number | null = 2) =>
+    dealPlot([tx({ floor_no: 1 }), ...Array.from({ length: same }, () => tx({ floor_no: floor }))])!.rows.find((r) => r.floor === floor)!;
+
+  it('★ 열두 줄까지는 쌓은 그대로 · 열세 줄부터 모은다(줄 높이는 한 건뿐인 층과 같다)', () => {
+    expect(TX_HEAP_LAYERS).toBe(12);
+    expect([row(12).heaps.length, row(12).dots.length, row(12).height]).toEqual([0, 12, 6 * 13 * 2 + 34]);
+    expect([row(13).heaps.length, row(13).dots.length, row(13).height, row(13).n]).toEqual([1, 0, 34, 13]);
+    expect([row(12, null).heaps.length, row(13, null).heaps.length]).toEqual([0, 1]);
+  });
+
+  it('건수가 많아도 안 겹치면 그대로 쌓는 점 — 몰린 층 옆의 층도 그대로', () => {
+    const p = dealPlot([tx({ floor_no: 1 }), ...Array.from({ length: 30 }, () => tx({ floor_no: 2 })), ...Array.from({ length: 20 }, (_, i) => tx({ floor_no: 3, unit_price: (i + 1) * 1_000_000 }))])!;
+    expect(p.rows.map((r) => [r.floor, r.heaps.length, r.dots.length])).toEqual([
+      [3, 0, 20],
+      [2, 1, 0],
+      [1, 0, 1],
+    ]);
+  });
+
+  it('★ 몰린 층에 가장 최근 거래가 있으면 그것만 점으로 남고(가운데) 모은 점에는 안 섞인다', () => {
+    const p = dealPlot([tx({ unit_price: 9_000_000 }), ...Array.from({ length: 100 }, () => tx({ unit_price: 5_000_000 })), tx({ unit_price: 2_000_000 })])!;
+    expect(p.axis.max).toBe(10_000_000);
+    expect(p.rows[0]).toMatchObject({ n: 102, height: 34, dots: [{ i: 0, x: 90, y: 0 }], heaps: [{ x: 50, o: 1 }, { x: 20, o: 0.38 }] });
+    expect(p.rows[0].units).toHaveLength(102);
+  });
+
+  it('모은 점 — 가로 1% 안은 하나 · 둘 겹치면 0.62 · 값이 없으면 빈 목록', () => {
+    expect(heapDots([1_000_000, 1_004_000, 5_000_000], 10_000_000)).toEqual([
+      { x: 10, o: 0.62 },
+      { x: 50, o: 0.38 },
+    ]);
+    expect(heapDots([], null)).toEqual([]);
+  });
+});
+
 /** 중구(운영 값) — [건수, p25, 가운데, p75] 만 원. 층 모름 줄에도 값이 있다(견주는 데 쓰면 안 되는 값). */
 const GU: SigunguTxStat[] = (
   [
@@ -417,8 +456,8 @@ describe('dealSay — 층 하나의 두 문장', () => {
     expect(of(5, 5, null)).toBe('중구에서 층이 적힌 지하 거래는 5건입니다. 지하는 층이 빈 채 신고되는 일이 많아 견줄 값을 적지 않습니다.');
   });
 
-  it('서버가 끊은 목록이면 「최근 100건 안에」 · 적는 값이 같아지는 두 값은 하나로', () => {
-    expect(say(row(1, [500]), [], [], 100)).toBe('1층 거래는 최근 100건 안에 1건이고, 1㎡에 500만원이었습니다.');
+  it('서버가 끊은 목록이면 「최근 1,000건 안에」 · 적는 값이 같아지는 두 값은 하나로', () => {
+    expect(say(row(1, [500]), [], [], 1000)).toBe('1층 거래는 최근 1,000건 안에 1건이고, 1㎡에 500만원이었습니다.');
     expect(say(row(1, [500, 500.2]), [])).toBe('1층 거래는 2건이고, 1㎡에 500만원이었습니다.');
   });
 

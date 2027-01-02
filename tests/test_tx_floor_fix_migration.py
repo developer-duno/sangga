@@ -37,7 +37,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = os.path.join(ROOT, "supabase", "schema.sql")
 MIGS = os.path.join(ROOT, "supabase", "migrations")
 MIG = os.path.join(MIGS, "2026-12-31b_tx_floor_fix.sql")
-# 12-31b 뒤에 붙는 판 — 요약표 둘의 정본은 이제 이쪽이다(12-31b 는 원장 · 목록 함수의 정본은 그대로 12-31b).
+# 12-31b 뒤에 붙는 판 — 요약표 둘의 정본은 이제 이쪽이다(12-31b 는 원장 · 목록 함수는 2027-01-02b 가 상한만 올려 다시 만들었다 —
+# 정본 대조는 tests/test_tx_cap_migration.py).
 MIG_AREA = os.path.join(MIGS, "2026-12-31c_tx_floor_fix_area.sql")
 # 12-31b 가 다시 만드는 둘의 앞 판(원장) — 적용 전 모양과 되돌리기의 재료.
 MIG_LIST_OLD = os.path.join(MIGS, "2026-10-08a_transaction_share_flag.sql")
@@ -140,17 +141,15 @@ def test_마이그_요약표_본문이_정본과_글자_일치(mv, made_as):
         assert "create materialized view if not exists" not in code(src), "if not exists 면 옛 판이 남아도 아무 일도 안 한다"
 
 
-def test_마이그_목록_함수가_정본과_글자_일치():
-    """머리(security definer·search_path·stable)까지 — create or replace 는 머리를 덮어쓴다."""
+def test_마이그_목록_함수의_머리가_그대로다():
+    """security definer·search_path·stable — create or replace 는 머리를 덮어쓴다(정본 글자 대조는 test_tx_cap_migration 몫)."""
     block = fn_block("list_parcel_transactions", read(MIG))
-    assert block == fn_block("list_parcel_transactions", read(SCHEMA))
     head = flat(block.split("$$")[0])
     assert head.endswith("language sql stable security definer set search_path = public as")
 
 
 @pytest.mark.parametrize("pattern,mig", [
     (r"^comment on materialized view mv_tx_floor_fix is", MIG_AREA),
-    (r"^comment on function list_parcel_transactions\(text\) is", MIG),
     (r"^comment on materialized view mv_sigungu_tx_stats is", MIG_AREA),
     (r"^create unique index if not exists idx_mtff_tx", MIG_AREA),
     (r"^create unique index if not exists idx_msts_key", MIG_AREA),

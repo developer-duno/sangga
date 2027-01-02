@@ -212,24 +212,135 @@ describe('이 땅 거래 칸', () => {
     expect(dots.map((d) => d.classList.contains('fstack__dot--new'))).toEqual([false, false, true]);
   });
 
-  it('★ 서버 상한(100건)은 지분을 넣은 수로 가른다 — 지분이 섞여 「거래 N건」이 100보다 적어도 잘렸다고 적는다', () => {
-    const list = (n: number) => Array.from({ length: n }, (_, i) => tx({ is_share: i % 20 === 5 }));
-    const { container: c, unmount } = render(<Deals txs={list(100)} />);
-    expect(texts(c, '.deal__sub')[1]).toBe('거래 95건, 최근 것부터 (일부 몫 포함 최근 100건까지)');
+  it('★ 서버 상한(1,000건)은 지분을 넣은 수로 가른다 — 지분이 섞여 「거래 N건」이 1,000보다 적어도 잘렸다고 적는다', () => {
+    const { container: c } = render(<Deals txs={Array.from({ length: 1000 }, (_, i) => tx({ is_share: i % 20 === 5 }))} />);
+    expect(texts(c, '.deal__sub')[1]).toBe('거래 950건, 최근 것부터 (일부 몫 포함 최근 1,000건까지)');
     // 끊긴 목록에서 센 수를 「이 건물 거래의 수」로 말하지 않는다.
-    expect(text(c, '.deal__say > p')).toContain('이 건물 2층 거래는 최근 100건 안에 95건이고,');
+    expect(text(c, '.deal__say > p')).toContain('이 건물 2층 거래는 최근 1,000건 안에 950건이고,');
     fireEvent.click(c.querySelector('button.fstack__row')!);
-    expect(text(c, '.deal__some .deal__sub')).toBe('2층 거래, 최근 100건 안에 95건');
-    unmount();
-    expect(render(<Deals txs={list(99)} />).container.querySelector('.deal__cap')).toBeNull();
+    expect(text(c, '.deal__some .deal__sub')).toBe('2층 거래, 최근 1,000건 안에 950건');
+  });
+
+  it('상한에서 한 건 모자라면(999건) 잘렸다는 말이 없다', () => {
+    const { container: c } = render(<Deals txs={Array.from({ length: 999 }, (_, i) => tx({ is_share: i % 20 === 5 }))} />);
+    expect(texts(c, '.deal__sub')[1]).toBe('거래 949건, 최근 것부터');
+    expect(c.querySelector('.deal__cap')).toBeNull();
   });
 
   it('잘림 말은 섞였을 때만 「일부 몫 포함」 — 지분이 없으면 빼고, 지분뿐이면 화면 단추에도 적는다', () => {
-    const list = (is_share: boolean) => Array.from({ length: 100 }, () => tx({ is_share }));
+    const list = (is_share: boolean) => Array.from({ length: 1000 }, () => tx({ is_share }));
     const { container: c, unmount } = render(<Deals txs={list(false)} />);
-    expect(texts(c, '.deal__sub')[1]).toBe('거래 100건, 최근 것부터 (최근 100건까지)');
+    expect(texts(c, '.deal__sub')[1]).toBe('거래 1,000건, 최근 것부터 (최근 1,000건까지)');
     unmount();
-    expect(text(render(<Deals txs={list(true)} />).container, '.deal__more')).toBe('일부 몫만 판 거래 100건 (최근 100건까지)');
+    expect(text(render(<Deals txs={list(true)} />).container, '.deal__more')).toBe('일부 몫만 판 거래 1,000건 (최근 1,000건까지)');
+  });
+
+  it('★ 구 값이나 거래가 나중에 바뀌면 층 그림과 목록도 따라 바뀐다 — 붙잡아 둔 옛 셈을 쓰지 않는다', () => {
+    const deals = (txs: ParcelTransaction[], s: SigunguTxStat[] | null) => <ParcelDeals bldCnt={1} txs={txs} stats={s} basement={null} />;
+    const one = [tx({ floor_no: 1 })];
+    const gu = stats();
+    const { container: c, rerender } = render(deals(one, null));
+    expect(c.querySelectorAll('.fstack--deal .fstack__plot .fstack__bar')).toHaveLength(0);
+    rerender(deals(one, gu));
+    expect(c.querySelectorAll('.fstack--deal .fstack__plot .fstack__bar')).toHaveLength(1);
+    rerender(deals([tx({ floor_no: 2 }), tx({ floor_no: 2 })], gu));
+    expect(texts(c, '.fstack--deal .fstack__nm')).toEqual(['2층 2건']);
+    expect(c.querySelectorAll('.deal__li')).toHaveLength(2);
+  });
+
+  it('일부 몫도 처음 10건만 펴고 나머지는 접는다 — 종이에는 접은 것까지 다 있다', () => {
+    const list = (n: number) => Array.from({ length: n }, () => tx({ is_share: true }));
+    const { container: c, unmount } = render(<Deals txs={list(13)} />);
+    expect(texts(c, '.deal__more').slice(0, 2)).toEqual(['일부 몫만 판 거래 13건', '나머지 3건 보기']);
+    const folded = () => c.querySelectorAll('.list__folded .deal__li').length;
+    expect([c.querySelectorAll('.deal__li').length, folded()]).toEqual([13, 3]);
+    fireEvent.click(c.querySelectorAll('.deal__more')[1]);
+    expect(folded()).toBe(0);
+    unmount();
+    expect(texts(render(<Deals txs={list(10)} />).container, '.deal__more')).toEqual(['일부 몫만 판 거래 10건', '이 값은 어디서 왔나요?']);
+  });
+
+  it('★ 나머지는 한 번에 100건씩 편다 — 남은 것이 100건 이하면 예전 글(110 · 111건) · 초점은 누른 단추(새 첫 줄 바로 위)', () => {
+    const { container: c, unmount } = render(<Deals txs={Array.from({ length: 211 }, (_, i) => tx({ contract_ym: i < 60 ? '202610' : '202510' }))} />);
+    const shown = () => [...c.querySelectorAll('.deal__li')].filter((e) => !e.closest('.list__folded')).length;
+    const more = () => [...c.querySelectorAll<HTMLButtonElement>('.deal__more')].filter((e) => /더 보기|나머지/.test(e.textContent!));
+    expect([shown(), more().map((b) => b.textContent)]).toEqual([10, ['100건 더 보기 (남은 201건)']]);
+    const first = more()[0];
+    first.focus();
+    fireEvent.click(first);
+    expect(shown()).toBe(110);
+    expect(document.activeElement).toBe(first);
+    expect(first.nextElementSibling!.querySelector('.deal__li')!.closest('.list__folded')).toBeNull();
+    fireEvent.click(more()[1]);
+    expect(shown()).toBe(210);
+    fireEvent.click(more()[2]);
+    expect(shown()).toBe(211);
+    expect(more().map((b) => b.textContent)).toEqual(['100건 더 보기 (남은 201건)', '100건 더 보기 (남은 101건)', '나머지 1건 보기']);
+    // 이어지는 묶음의 해 이름은 종이에서 되풀이하지 않는다.
+    expect([...c.querySelectorAll('.deal__yr')].map((e) => e.classList.contains('deal__yr--again'))).toEqual([false, true, false, true, true]);
+    unmount();
+    const label = (n: number, is_share: boolean) => {
+      const s = texts(render(<Deals txs={Array.from({ length: n }, () => tx({ is_share }))} />).container, '.deal__more')[is_share ? 1 : 0];
+      cleanup();
+      return s;
+    };
+    for (const share of [false, true]) expect([label(110, share), label(111, share)]).toEqual(['나머지 100건 보기', '100건 더 보기 (남은 101건)']);
+  });
+
+  it('★ 종이 = 100건까지는 늘, 더 폈으면 편 만큼 · 끊긴 때만 「모두 N건 중 M건을 실었습니다」(화면에서는 접힌 묶음 안이라 안 보인다)', () => {
+    const list = (n: number, is_share = false) => Array.from({ length: n }, () => tx({ is_share }));
+    // 접힌 것까지 DOM 에 있는 것이 종이에 나온다(「모든 층」 목록).
+    const paper = (c: HTMLElement) => [c.querySelectorAll('.deal__li').length, text(c, '.deal__cut')];
+    for (const share of [false, true]) {
+      expect(paper(render(<Deals txs={list(100, share)} />).container)).toEqual([100, null]);
+      cleanup();
+      expect(paper(render(<Deals txs={list(101, share)} />).container)).toEqual([100, '모두 101건 중 100건을 실었습니다.']);
+      cleanup();
+    }
+    const { container: c } = render(<Deals txs={list(150)} />);
+    const press = (k: number) => fireEvent.click([...c.querySelectorAll('.deal__more')].filter((e) => /더 보기|나머지/.test(e.textContent!))[k]);
+    expect(c.querySelector('.deal__cut')!.closest('.list__folded')).not.toBeNull();
+    press(0);
+    expect(paper(c)).toEqual([110, '모두 150건 중 110건을 실었습니다.']);
+    expect(c.querySelector('.deal__cut')!.closest('.list__folded')).not.toBeNull();
+    press(1);
+    expect(paper(c)).toEqual([150, null]);
+    press(0);
+    expect(paper(c)).toEqual([100, '모두 150건 중 100건을 실었습니다.']);
+  });
+
+  it('★ 고른 층의 목록은 편 만큼만 그린다 — 종이에 안 나오는 목록이라 접은 줄을 미리 만들지 않는다', () => {
+    const { container: c } = render(<Deals txs={Array.from({ length: 150 }, () => tx())} />);
+    fireEvent.click(c.querySelector('button.fstack__row')!);
+    const some = c.querySelector<HTMLElement>('.deal__some')!;
+    expect(some.querySelectorAll('.deal__li')).toHaveLength(10);
+    expect(text(some, '.deal__more')).toBe('100건 더 보기 (남은 140건)');
+    fireEvent.click(some.querySelector('.deal__more')!);
+    expect(some.querySelectorAll('.deal__li')).toHaveLength(110);
+    expect(some.querySelector('.deal__cut')).toBeNull();
+    // 「모든 층 보기」 뒤 다시 누르면 처음 10건부터.
+    fireEvent.click(c.querySelector('.deal__all')!);
+    fireEvent.click(c.querySelector('button.fstack__row')!);
+    expect(c.querySelectorAll('.deal__some .deal__li')).toHaveLength(10);
+  });
+
+  it('★ 몰린 층은 모은 점 + 맨 뒤(위)에 가장 최근 점 · 「여러 건이 겹치면 진해집니다」는 그런 층이 있을 때만', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => tx({ unit_price: i === 0 ? 5_590_000 : 3_000_000 }));
+    const { container: c, unmount } = render(<Deals txs={many(14)} />);
+    const dots = [...c.querySelectorAll<HTMLElement>('.fstack__plot .fstack__dot')];
+    expect(dots.map((d) => d.className)).toEqual(['fstack__dot fstack__dot--heap', 'fstack__dot fstack__dot--new']);
+    expect([dots[0].style.opacity, dots[0].style.top]).toEqual(['1', '50%']);
+    expect(text(c, '.deal__fig .deal__how')).toBe('오른쪽으로 갈수록 비싼 거래입니다. 여러 건이 겹치면 진해집니다. 층을 누르면 그 층만 모아 봅니다.');
+    expect(texts(c, '.deal__key li')).toEqual(['이 건물의 거래 한 건', '가장 최근 거래']);
+    unmount();
+    const few = render(<Deals txs={many(13)} />).container;
+    expect(few.querySelectorAll('.fstack__plot .fstack__dot')).toHaveLength(13);
+    expect(few.querySelector('.fstack__dot--heap')).toBeNull();
+    expect(text(few, '.deal__fig .deal__how')).toBe('오른쪽으로 갈수록 비싼 거래입니다. 층을 누르면 그 층만 모아 봅니다.');
+    cleanup();
+    // 층 모름이 몰리면 모은 점도 속이 비었다.
+    const na = render(<Deals txs={[tx(), ...Array.from({ length: 13 }, () => tx({ floor_no: null }))]} />).container;
+    expect([...na.querySelectorAll('.fstack__row--unknown .fstack__plot .fstack__dot')].map((d) => d.className)).toEqual(['fstack__dot fstack__dot--heap fstack__dot--hollow']);
   });
 
   it('★ 1㎡ 값이 없는 거래가 섞이면 몇 건에 점이 없는지 그림 아래에 적는다 · 없으면 그 줄이 없다', () => {
@@ -440,6 +551,18 @@ describe('맞춰 찾은 거래', () => {
     expect(box.childElementCount).toBe(0);
   });
 
+  it('★ 한 해의 나머지도 100건씩 — 남은 것이 100건 이하가 되면 해를 적은 글', () => {
+    const c = show([tx()], found([], Array.from({ length: 215 }, (): [string, number] => ['202012', 500])));
+    fireEvent.click(c.querySelector('.deal__year')!);
+    const box = c.querySelector<HTMLElement>('.deal__year-list')!;
+    const press = () => fireEvent.click([...box.querySelectorAll('.deal__more')].at(-1)!);
+    press();
+    expect(box.querySelectorAll('.deal__li')).toHaveLength(110);
+    press();
+    expect(box.querySelectorAll('.deal__li')).toHaveLength(210);
+    expect(texts(box, '.deal__more')).toEqual(['100건 더 보기 (남은 205건)', '100건 더 보기 (남은 105건)', '2020년 거래 5건 더 보기']);
+  });
+
   it('★ 옛 칸이 10건이면 점 줄 없이 해마다 편 목록 · 11건이면 점 줄', () => {
     const n = (k: number) => found([], Array.from({ length: k }, (_, i): [string, number] => [i < 5 ? '202012' : '201805', 500]));
     const c = show([tx()], n(10));
@@ -531,13 +654,15 @@ describe('맞춰 찾은 거래', () => {
     expect(label(list('202501'), MANY)).toBe('2025년 거래 2건 더 보기');
     expect(label(list('202401'), MANY)).toBe('2024~2025년 거래 2건 더 보기');
     expect(label(list('202401'), null)).toBe('나머지 2건 보기');
+    // 종이에서 끊긴 것도 어느 목록의 수인지 적는다 — 제목의 「거래 N건」은 옛 거래까지 더한 수다.
+    expect(text(show(Array.from({ length: 101 }, () => tx()), MANY), '.deal__cut')).toBe('2024년부터 모두 101건 중 100건을 실었습니다.');
   });
 
-  it('서버 상한(100건)은 2024년부터의 목록에만 있다고 적는다', () => {
-    const txs = Array.from({ length: 100 }, () => tx());
-    expect(text(show(txs, MANY), '.deal__cap')).toBe(' (2024년부터는 최근 100건까지)');
+  it('서버 상한(1,000건)은 2024년부터의 목록에만 있다고 적는다', () => {
+    const txs = Array.from({ length: 1000 }, () => tx());
+    expect(text(show(txs, MANY), '.deal__cap')).toBe(' (2024년부터는 최근 1,000건까지)');
     cleanup();
-    expect(text(show(txs, null), '.deal__cap')).toBe(' (최근 100건까지)');
+    expect(text(show(txs, null), '.deal__cap')).toBe(' (최근 1,000건까지)');
   });
 
   it('★ 「이 값은 어디서 왔나요?」 — 받았으면 찾은 것만 실린다고 · 못 받았으면 예전 글 그대로', () => {

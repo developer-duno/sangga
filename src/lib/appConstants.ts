@@ -97,13 +97,13 @@ export const PARCEL_TX_FN = 'list_parcel_transactions';
 
 /**
  * 이 필지 거래 목록을 서버가 끊는 건수. **서버가 정본**이다
- * (`supabase/schema.sql` 의 `list_parcel_transactions` → `limit 100`).
+ * (`supabase/schema.sql` 의 `list_parcel_transactions` → `limit 1000`).
  *
- * 한 필지에 852건인 곳이 실재해서 서버가 끊는다. 화면은 "잘렸다"고 말해야 하는데,
- * 그 숫자를 따로 박아 두면 서버가 200으로 늘리는 날 화면만 100이라 말한다.
- * ⚠️ 서버 쪽 `limit` 을 고치면 이 값도 같은 커밋에서 함께 고친다.
+ * 지금 가장 많은 필지가 904건이라(2027-01-02 실측) 잘리는 곳은 없다. 넘는 곳이 생기면 화면이 "잘렸다"고 말한다.
+ * 화면 통로(PostgREST)도 한 번에 1,000줄까지만 준다 — 더 올리려면 나눠 받아야 한다.
+ * ⚠️ 서버 쪽 `limit` 을 고치면 이 값도 같은 커밋에서 함께 고친다(`tests/test_tx_cap_migration.py` 가 둘을 견준다).
  */
-export const TX_LIST_CAP = 100;
+export const TX_LIST_CAP = 1000;
 
 /**
  * 이 필지 거래 목록이 시작되는 달. **서버가 정본**이다

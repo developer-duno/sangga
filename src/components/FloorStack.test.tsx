@@ -1259,10 +1259,10 @@ describe('FloorStack — 실거래 기록 (Stage A · 결정 0012)', () => {
   });
 
   it('서버 상한만큼 왔으면 "잘렸다"고 고지하고, 언제부터 보이는지도 함께 적는다', async () => {
-    // ⚠️ 두 문구의 숫자는 **서버가 정본**이다(schema.sql 의 `limit 100` · `contract_ym >= '202401'`).
-    responses.txs = { data: Array.from({ length: 100 }, () => tx()), error: null };
+    // ⚠️ 두 문구의 숫자는 **서버가 정본**이다(schema.sql 의 `limit 1000` · `contract_ym >= '202401'`).
+    responses.txs = { data: Array.from({ length: 1000 }, () => tx()), error: null };
     const { container } = render(<FloorStack building={building()} />);
-    await waitFor(() => expect(container.querySelector('.deal__cap')?.textContent).toBe(' (최근 100건까지)'));
+    await waitFor(() => expect(container.querySelector('.deal__cap')?.textContent).toBe(' (최근 1,000건까지)'));
     expect(screen.getByText(/2024년 1월 계약분부터 보입니다/)).toBeTruthy();
   });
 
