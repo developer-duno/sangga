@@ -187,13 +187,13 @@ function anyDealText(d: AnyDeal): string {
 }
 
 /**
- * 거래 건수 뒤 꼬리 — 목록이 서버 상한(`TX_LIST_CAP`)에 닿았으면 「 (최근 100건까지)」, 아니면 빈 글.
+ * 거래 건수 뒤 꼬리 — 목록이 서버 상한(`TX_LIST_CAP`)에 닿았으면 「 (최근 1,000건까지)」, 아니면 빈 글.
  * 상한은 2024년부터의 목록에만 있다 — 맞춰 찾은 거래가 섞였으면 그렇게 적는다.
  * ⓘ 타일 첫 줄·중개사 근거 줄·한 줄 답이 **이 함수 하나**로 같은 꼴을 붙인다(셋이 서로 다른 건수를 말하지 않게).
  */
 function txCapTail(txs: readonly ParcelTransaction[], total: number): string {
   if (txs.length < TX_LIST_CAP) return '';
-  return ` (${total > txs.length ? `${TX_OPEN_SINCE_LABEL.split(' ')[0]}부터는 ` : ''}최근 ${TX_LIST_CAP}건까지)`;
+  return ` (${total > txs.length ? `${TX_OPEN_SINCE_LABEL.split(' ')[0]}부터는 ` : ''}최근 ${TX_LIST_CAP.toLocaleString('ko-KR')}건까지)`;
 }
 
 /** 「N건」 + 꼬리 — 맞춰 찾은 거래까지 센 수. */

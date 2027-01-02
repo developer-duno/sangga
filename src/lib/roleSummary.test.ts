@@ -493,11 +493,12 @@ describe('검사 반영 — 상권 여럿 · 모름과 0 · 같은 땅 여러 �
     expect(tile(view({ role: '창업자' }), 'floor1')!.basis).toHaveLength(1);
   });
 
-  it('거래가 서버 상한(100건)에 닿으면 타일·근거 줄·한 줄 답이 같은 「(최근 100건까지)」 꼴', () => {
-    const many = Array.from({ length: 100 }, (_, i) => tx(i === 0 ? '202603' : '202401', 200_000_000));
-    expect(tile(view({ txs: many }), 'tx')!.lines).toEqual(['이 땅 거래 100건 (최근 100건까지)']);
-    expect(view({ txs: many }).answer).toContain('이 땅 신고 거래는 100건 (최근 100건까지)입니다.');
-    expect(tile(view({ role: '중개사', txs: many }), 'tx3')!.basis[0]).toBe('이 땅에서 신고된 거래 100건 (최근 100건까지) 중 최근 3건');
+  it('거래가 서버 상한(1,000건)에 닿으면 타일·근거 줄·한 줄 답이 같은 「(최근 1,000건까지)」 꼴', () => {
+    const many = Array.from({ length: 1000 }, (_, i) => tx(i === 0 ? '202603' : '202401', 200_000_000));
+    expect(tile(view({ txs: many }), 'tx')!.lines).toEqual(['이 땅 거래 1,000건 (최근 1,000건까지)']);
+    expect(view({ txs: many }).answer).toContain('이 땅 신고 거래는 1,000건 (최근 1,000건까지)입니다.');
+    expect(tile(view({ role: '중개사', txs: many }), 'tx3')!.basis[0]).toBe('이 땅에서 신고된 거래 1,000건 (최근 1,000건까지) 중 최근 3건');
+    expect(tile(view({ txs: many.slice(1) }), 'tx')!.lines).toEqual(['이 땅 거래 999건']);
     expect(tile(view({ txs: TXS }), 'tx')!.lines).toEqual(['이 땅 거래 4건']);
   });
 });
@@ -578,8 +579,8 @@ describe('맞춰 찾은 거래까지 친 요약', () => {
   });
 
   it('★ 상한 꼬리는 2024년부터의 목록에만 · 못 받았으면(null) 예전 글 · 하나도 없으면 0건', () => {
-    const many = Array.from({ length: 100 }, () => TXS[0]);
-    expect(tile(view({ txs: many, found: FOUND }), 'tx')!.lines).toEqual(['이 땅 거래 102건 (2024년부터는 최근 100건까지)']);
+    const many = Array.from({ length: 1000 }, () => TXS[0]);
+    expect(tile(view({ txs: many, found: FOUND }), 'tx')!.lines).toEqual(['이 땅 거래 1,002건 (2024년부터는 최근 1,000건까지)']);
     expect(tile(view({ found: null }), 'tx')!.basis[1]).toBe('2024년 1월 이후 계약분만 보입니다');
     const none = view({ txs: [], found: parseFoundTxs({ last_ym: '202612', whole: [], unit: [] }) });
     expect(tile(none, 'tx')).toMatchObject({ lines: ['이 땅 거래 0건'], basis: [NOTE] });

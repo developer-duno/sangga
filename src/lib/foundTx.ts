@@ -4,8 +4,7 @@
  * 지키는 것: 모양이 다르면 통째로 버린다(반만 실은 채 전부인 척하지 않는다) · 층을 어림하지 않는다 · 없는 값은 0 으로 그리지 않는다.
  */
 import { TX_OPEN_SINCE_YM } from './appConstants';
-import { groupByYear, txAxis, txRangeText, type TxAxis } from './txViz';
-import { pctOf } from './viz';
+import { groupByYear, heapDots, txAxis, txRangeText, type TxAxis } from './txViz';
 import type { FoundTxs, FoundWholeTx, ParcelTransaction } from '../types';
 
 const isYm = (v: unknown): v is string => typeof v === 'string' && /^\d{4}(0[1-9]|1[0-2])$/.test(v);
@@ -83,8 +82,6 @@ export function recentDeals(txs: readonly ParcelTransaction[], found: FoundTxs |
 
 /** 칸 거래가 이만큼까지면 점 줄 대신 목록을 그대로 편다. */
 export const FOUND_PLAIN_MAX = 10;
-/** 점 하나의 진하기 — 겹친 만큼 진해진다(종이에 투명한 점을 겹쳐 놓은 것과 같은 셈). */
-const DOT_ALPHA = 0.38;
 /** 눈금 글을 고르는 그림 칸 폭(px) — 390px 휴대폰의 칸 폭. 165px 보다 좁으면 가운데 글은 CSS 가 뺀다(`.fstack__mid`). */
 const YEAR_REF_WIDTH = 140;
 
@@ -105,15 +102,10 @@ export function foundYears(unit: readonly ParcelTransaction[]): { axis: TxAxis |
     axis,
     years: groupByYear(unit).map(({ year, txs }) => {
       const units = unitsOf(txs);
-      const at = new Map<number, number>();
-      for (const v of units) {
-        const x = Math.round(pctOf(v, axis?.max ?? null) ?? 0);
-        at.set(x, (at.get(x) ?? 0) + 1);
-      }
       return {
         year,
         txs,
-        dots: [...at].map(([x, n]) => ({ x, o: Math.round((1 - (1 - DOT_ALPHA) ** n) * 100) / 100 })),
+        dots: heapDots(units, axis?.max ?? null),
         range: txRangeText(units),
       };
     }),

@@ -68,7 +68,7 @@ export function txAxis(values: readonly number[], refWidth: number, counts: read
 const DOT_STEP = 13;
 /**
  * 가려진 점이 있으면 「12건」과 점 수가 달라 보인다 — 그래서 넉넉히 쌓는다. 한계: 한 줄에서 같은 값이 16건을 넘으면 다시 겹친다
- * (줄 하나가 약 220px 이라 더 쌓지 않는다) — 그런 곳이 흔해지면 점 대신 다른 그림을 고른다.
+ * (줄 하나가 약 220px 이라 더 쌓지 않는다). 층 그림의 몰린 층은 쌓지 않고 모은다(`TX_HEAP_LAYERS`).
  */
 export const TX_DOT_LAYERS = 15;
 /**
@@ -89,13 +89,28 @@ export function packDots(xs: readonly number[], refWidth: number, big: number | 
     let best = { y: 0, room: -Infinity };
     for (let k = 0; k < TX_DOT_LAYERS; k += 1) {
       const y = k === 0 ? 0 : (k % 2 ? -1 : 1) * Math.ceil(k / 2) * DOT_STEP;
-      const room = Math.min(Infinity, ...put.map((q) => Math.hypot(q.x - x, q.y - y) - (me || q.big ? DOT_STEP + 3 : DOT_STEP)));
+      // 한 줄에 점이 8백 개를 넘는 땅이 있다 — `Math.hypot` 은 여기서 네 배 느리다.
+      let room = Infinity;
+      for (const q of put) room = Math.min(room, Math.sqrt((q.x - x) ** 2 + (q.y - y) ** 2) - (me || q.big ? DOT_STEP + 3 : DOT_STEP));
       if (room > best.room + 1e-9) best = { y, room };
       if (room >= -1e-9) break;
     }
     put.push({ x, y: best.y, big: me });
   });
   return put.map((q) => q.y);
+}
+
+/** 점 하나의 진하기 — 겹친 만큼 진해진다(종이에 투명한 점을 겹쳐 놓은 것과 같은 셈). */
+const DOT_ALPHA = 0.38;
+
+/** 쌓지 않고 한 줄에 겹쳐 놓는 점 — 가로 1% 안의 거래를 점 하나로 모으고, 모인 만큼 진하다(`o` 0~1). 몇백 건이어도 점은 101개를 안 넘는다. */
+export function heapDots(units: readonly number[], maxWon: number | null): Array<{ x: number; o: number }> {
+  const at = new Map<number, number>();
+  for (const v of units) {
+    const x = Math.round(pctOf(v, maxWon) ?? 0);
+    at.set(x, (at.get(x) ?? 0) + 1);
+  }
+  return [...at].map(([x, n]) => ({ x, o: Math.round((1 - (1 - DOT_ALPHA) ** n) * 100) / 100 }));
 }
 
 /** 겹을 담는 줄 높이(px) — 한 겹이면 34. 줄의 최소 높이는 CSS 가 정한다. */
@@ -245,6 +260,8 @@ export type DealRow = {
   n: number;
   /** `i` = 거래 목록에서의 차례(0 = 가장 최근) · `x` % · `y` 비킨 px. */
   dots: Array<{ i: number; x: number; y: number }>;
+  /** 쌓지 않고 모은 점(`heapDots`) — 몰린 층만. 그때 `dots` 에는 가장 최근 거래만 남는다. */
+  heaps: Array<{ x: number; o: number }>;
   height: number;
   /** ㎡당 값이 있는 거래의 값들(원). */
   units: number[];
@@ -275,6 +292,9 @@ function txHalf(s: SigunguTxStat | null): [number, number] | null {
 /** 층이 이만큼이면 줄 높이를 줄인다. */
 export const TX_DENSE_ROWS = 11;
 
+/** 점이 세로로 이 줄 수를 넘게 쌓이는 층은 쌓지 않고 한 줄에 모은다(`heapDots`). `TX_DOT_LAYERS`(15)보다 작아야 걸린다. */
+export const TX_HEAP_LAYERS = 12;
+
 /**
  * 거래(지분 뺀 것 · 최신순) → 층마다 한 줄. 위가 고층(옥탑 99 가 맨 위) · 땅 밑은 그 아래 · 「층 모름」은 맨 아래.
  * 찍을 점이 하나도 없으면 null. ㎡당 값이 없는 거래는 점 없이 줄의 건수에만 든다.
@@ -300,14 +320,18 @@ export function dealPlot(deals: readonly ParcelTransaction[], stats: readonly Si
       const xs = shown.map((i) => pctOf(deals[i].unit_price, axis.max) as number);
       const latest = shown.indexOf(0);
       const half = txHalf(statOf(floor, stats));
-      const ys = packDots(xs, TX_DOT_REF.deal, latest < 0 ? null : latest);
+      const stacked = packDots(xs, TX_DOT_REF.deal, latest < 0 ? null : latest);
+      const heap = new Set(stacked).size > TX_HEAP_LAYERS;
+      const units = shown.map((i) => deals[i].unit_price as number);
+      const dots = heap ? shown.slice(0, latest + 1).map((i, k) => ({ i, x: xs[k], y: 0 })) : shown.map((i, k) => ({ i, x: xs[k], y: stacked[k] }));
       return {
         floor,
         zone: floor === null ? 'unknown' : floor < 0 ? 'earth' : 'sky',
         n: ids.length,
-        dots: shown.map((i, k) => ({ i, x: xs[k], y: ys[k] })),
-        height: rowHeight(ys),
-        units: shown.map((i) => deals[i].unit_price as number),
+        dots,
+        heaps: heap ? heapDots(units.slice(latest + 1), axis.max) : [],
+        height: rowHeight(dots.map((d) => d.y)),
+        units,
         bar: half && rangePct(half[0], half[1], axis.max),
       };
     });

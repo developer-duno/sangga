@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { TX_BASEMENT_MISSING_SINCE, TX_FOUND_UNTIL_LABEL, TX_LIST_CAP, TX_OPEN_SINCE_LABEL } from '../lib/appConstants';
 import { TX_STAT_BADGE } from '../lib/floorGap';
@@ -27,11 +27,15 @@ import type { FoundTxs, FoundWholeTx, ParcelTransaction, SigunguBasementTx, Sigu
  * 실거래 기록 카드의 두 칸(결정 0051 · 👤 41~43 · 47 · 48) — 이 건물 거래(`ParcelDeals`)와 구 상가의 층마다 단가(`SigunguFloorPrices`).
  *
  * ⛔ 신고된 거래와 그것을 센 값만 나온다(추정 0) — 이 건물과 구의 값은 나란히 둘 뿐, 견준 판정·비율을 적지 않는다. ⛔ 점 위에 숫자를 쓰지 않는다.
- * ⛔ 점과 막대는 낭독기에서 뺀다(같은 거래가 목록·글로 있다). 접은 줄도 늘 그린다 — 숨김은 styles.css 의 `@media screen` 만(종이에는 전부).
+ * ⛔ 점과 막대는 낭독기에서 뺀다(같은 거래가 목록·글로 있다). 접은 줄도 그린다 — 숨김은 styles.css 의 `@media screen` 만(거래 목록은 100건까지 · `More`).
  */
 
 /** 화면에 처음 보이는 거래 수 — 거래 값은 되도록 많이 보인다(결정 0051 · 👤 2026-12-31). */
 const DEAL_FIRST = 10;
+/** 「더 보기」 한 번에 펴는 거래 수. */
+const DEAL_MORE = 100;
+/** 접어 두어도 종이에 늘 싣는 거래 수 — 더 폈으면 편 만큼 싣는다. */
+const DEAL_PAPER = 100;
 
 const count = (n: number) => n.toLocaleString('ko-KR');
 /** 「11억 2,000만원」 — `formatWon` 은 만 원 미만일 때만 스스로 「원」을 단다. */
@@ -65,8 +69,8 @@ const placeText = (t: ParcelTransaction) =>
 const yearOf = (t: ParcelTransaction) => `${t.contract_ym.slice(0, 4)}년`;
 
 /** 접는 묶음(나머지 거래 · 일부 몫 · 구 전체 값 · 출처 설명) — 단추 아래로 펼친다(단추 자리가 그대로라 접을 때 화면이 안 튄다).
- * `lazy` = 편 뒤에만 그린다(종이에 안 나오는 긴 목록). */
-function Fold({ label, startOpen = false, lazy = false, children }: { label: string; startOpen?: boolean; lazy?: boolean; children: ReactNode }) {
+ * `folded` = 접은 동안 종이에 나올 것(안 적으면 편 것과 같다 · `null` 이면 편 뒤에만 그린다). */
+function Fold({ label, startOpen = false, children, folded = children }: { label: string; startOpen?: boolean; children: ReactNode; folded?: ReactNode }) {
   const [open, setOpen] = useState(startOpen);
   const id = useId();
   return (
@@ -78,7 +82,7 @@ function Fold({ label, startOpen = false, lazy = false, children }: { label: str
         </svg>
       </button>
       <div id={id} className={open ? undefined : 'list__folded'}>
-        {(open || !lazy) && children}
+        {open ? children : folded}
       </div>
     </>
   );
@@ -134,6 +138,50 @@ function DealList({ txs, after, noFloor }: { txs: ParcelTransaction[]; after?: s
   ));
 }
 
+/**
+ * `from` 건 뒤의 남은 거래 — 단추 하나에 100건씩 편다(다음 단추는 편 목록 끝). 편 단추가 새 첫 줄 바로 위에 그대로 있어 초점도 거기 남는다.
+ * `label` = 남은 것이 100건 이하일 때의 단추 글 · `rows` = 줄 그리기(둘째 값 = 바로 앞 거래).
+ * `paper` = 종이에도 나오는 목록 — 접은 동안 100건까지와 「모두 N건 중 M건」(이 글이 그 첫머리)을 숨겨 둔다.
+ */
+function More({
+  txs,
+  from,
+  label,
+  rows,
+  paper,
+}: {
+  txs: ParcelTransaction[];
+  from: number;
+  label: (txs: ParcelTransaction[]) => string;
+  rows: (txs: ParcelTransaction[], prev: ParcelTransaction) => ReactNode;
+  paper?: string;
+}) {
+  if (txs.length <= from) return null;
+  const upTo = (end: number) => rows(txs.slice(from, end), txs[from - 1]);
+  const left = txs.length - from;
+  const printed = Math.max(from, DEAL_PAPER);
+  return (
+    <Fold
+      label={left > DEAL_MORE ? `${DEAL_MORE}건 더 보기 (남은 ${count(left)}건)` : label(txs.slice(from))}
+      folded={
+        paper ? (
+          <>
+            {from < DEAL_PAPER && upTo(DEAL_PAPER)}
+            {txs.length > printed && (
+              <p className="deal__how deal__cut">
+                {paper} {count(txs.length)}건 중 {count(printed)}건을 실었습니다.
+              </p>
+            )}
+          </>
+        ) : null
+      }
+    >
+      {upTo(from + DEAL_MORE)}
+      <More txs={txs} from={from + DEAL_MORE} label={label} rows={rows} paper={paper} />
+    </Fold>
+  );
+}
+
 /** 건물을 통째로 판 거래 — 최근 것부터 한 줄씩. 막대 = 가장 비싼 값 대비 길이(한 번뿐이면 견줄 것이 없어 막대도 없다). */
 function WholeRows({ whole, land }: { whole: FoundWholeTx[]; /** 줄마다 땅 넓이를 적나. */ land: boolean }) {
   const max = Math.max(...whole.map((t) => t.price_won));
@@ -157,7 +205,6 @@ function WholeRows({ whole, land }: { whole: FoundWholeTx[]; /** 줄마다 땅 �
 function YearRow({ y, axis }: { y: FoundYear; axis: TxAxis | null }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const rest = y.txs.length - DEAL_FIRST;
   return (
     <>
       <button type="button" className="deal__year" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
@@ -179,11 +226,12 @@ function YearRow({ y, axis }: { y: FoundYear; axis: TxAxis | null }) {
         {open && (
           <>
             <DealRows txs={y.txs.slice(0, DEAL_FIRST)} noFloor />
-            {rest > 0 && (
-              <Fold lazy label={`${y.year}년 거래 ${count(rest)}건 더 보기`}>
-                <DealRows txs={y.txs.slice(DEAL_FIRST)} noFloor />
-              </Fold>
-            )}
+            <More
+              txs={y.txs}
+              from={DEAL_FIRST}
+              label={(t) => `${y.year}년 거래 ${count(t.length)}건 더 보기`}
+              rows={(t) => <DealRows txs={t} noFloor />}
+            />
           </>
         )}
       </div>
@@ -317,7 +365,8 @@ function DealStack({
         층마다 <span className="deal__nb">1㎡에</span> 얼마였나요?
       </h4>
       <p className="deal__how">
-        오른쪽으로 갈수록 비싼 거래입니다. <span className="deal__how-press">층을 누르면 그 층만 모아 봅니다.</span>
+        오른쪽으로 갈수록 비싼 거래입니다. {plot.rows.some((r) => r.heaps.length > 0) && '여러 건이 겹치면 진해집니다. '}
+        <span className="deal__how-press">층을 누르면 그 층만 모아 봅니다.</span>
         {since && ` ${since}`}
       </p>
       <ul className="deal__key">
@@ -354,6 +403,9 @@ function DealStack({
               </span>
               <span className="fstack__plot" aria-hidden="true" style={plotStyle(r.height, plot.axis)}>
                 {r.bar && <i className="fstack__bar" style={{ left: `${r.bar.left}%`, width: `${r.bar.width}%` }} />}
+                {r.heaps.map((d) => (
+                  <i key={`h${d.x}`} className={`fstack__dot fstack__dot--heap${r.zone === 'unknown' ? ' fstack__dot--hollow' : ''}`} style={{ left: `${d.x}%`, top: '50%', opacity: d.o }} />
+                ))}
                 {/* 가장 최근 거래를 맨 뒤에 그린다 — 겹칠 때 위에 선다. */}
                 {[...r.dots].reverse().map((d) => (
                   <i
@@ -401,11 +453,41 @@ function DealStack({
   );
 }
 
-/** 거래 목록 한 벌 — 제목 + 처음 10건 + 나머지 접기. `years` = 접는 단추에 해를 적나(아래에 다른 해의 목록이 더 있을 때). */
-function DealPage({ txs, title, button, years = false }: { txs: ParcelTransaction[]; title: ReactNode; button?: ReactNode; years?: boolean }) {
-  const first = txs.slice(0, DEAL_FIRST);
-  const rest = txs.slice(DEAL_FIRST);
-  const [from, to] = rest.length > 0 ? [yearOf(rest[rest.length - 1]), yearOf(rest[0])] : ['', ''];
+/** 처음 10건 + 나머지 접기. `years` = 접는 단추에 해를 적나(아래에 다른 해의 목록이 더 있을 때) · `screenOnly` = 종이에 안 나오는 목록.
+ * `memo` = 층을 누를 때마다 접어 둔 수백 줄을 다시 만들지 않는다. */
+const DealFirst = memo(function DealFirst({ txs, years = false, screenOnly = false }: { txs: ParcelTransaction[]; years?: boolean; screenOnly?: boolean }) {
+  const label = (rest: ParcelTransaction[]) => {
+    const [from, to] = [yearOf(rest[rest.length - 1]), yearOf(rest[0])];
+    return years ? `${from === to ? from : `${from.slice(0, 4)}~${to}`} 거래 ${count(rest.length)}건 더 보기` : `나머지 ${count(rest.length)}건 보기`;
+  };
+  return (
+    <>
+      <DealList txs={txs.slice(0, DEAL_FIRST)} />
+      <More
+        txs={txs}
+        from={DEAL_FIRST}
+        paper={screenOnly ? undefined : years ? '2024년부터 모두' : '모두'}
+        label={label}
+        rows={(t, prev) => <DealList txs={t} after={prev.contract_ym.slice(0, 4)} />}
+      />
+    </>
+  );
+});
+
+/** 거래 목록 한 벌 — 제목 + 처음 10건 + 나머지 접기. */
+function DealPage({
+  txs,
+  title,
+  button,
+  years,
+  screenOnly,
+}: {
+  txs: ParcelTransaction[];
+  title: ReactNode;
+  button?: ReactNode;
+  years?: boolean;
+  screenOnly?: boolean;
+}) {
   return (
     <>
       <div className="deal__lh">
@@ -414,12 +496,7 @@ function DealPage({ txs, title, button, years = false }: { txs: ParcelTransactio
         </h4>
         {button}
       </div>
-      <DealList txs={first} />
-      {rest.length > 0 && (
-        <Fold label={years ? `${from === to ? from : `${from.slice(0, 4)}~${to}`} 거래 ${count(rest.length)}건 더 보기` : `나머지 ${count(rest.length)}건 보기`}>
-          <DealList txs={rest} after={first[first.length - 1].contract_ym.slice(0, 4)} />
-        </Fold>
-      )}
+      <DealFirst txs={txs} years={years} screenOnly={screenOnly} />
     </>
   );
 }
@@ -447,7 +524,11 @@ export function ParcelDeals({
   /** 「알려 주세요」 — 바닥의 의견함을 연다. */
   onTellUs?: () => void;
 }) {
-  const { deals, shares } = splitShares(txs);
+  // 거래가 많은 땅(904건)에서 층을 누를 때마다 다시 셈하지 않는다.
+  const { deals, shares, plot } = useMemo(() => {
+    const split = splitShares(txs);
+    return { ...split, plot: dealPlot(split.deals, stats ?? []) };
+  }, [txs, stats]);
   const latest = deals[0];
   const { whole, unit } = found ?? { whole: [], unit: [] };
   // 큰 값 = 가장 최근 칸 거래(2024년부터 → 그 전) · 칸이 하나도 없으면 가장 최근 통째 거래.
@@ -459,7 +540,6 @@ export function ParcelDeals({
   const shareLater = latest === undefined && any !== undefined && shares.length > 0 && isLater(shares[0], any);
   const sameLand = new Set(whole.map((t) => t.land_area_m2)).size < 2;
   const guStats = stats ?? [];
-  const plot = dealPlot(deals, guStats);
   const [picked, setPicked] = useState<Picked>(undefined);
   // 두 단일 때 왼쪽 단이 목록을 따라 내려온다(styles.css `.deal__stick`) — 화면보다 키가 크면 아래 끝을 맞춰 붙게 제 높이를 CSS 변수로 남긴다.
   const stick = useRef<HTMLDivElement>(null);
@@ -471,9 +551,9 @@ export function ParcelDeals({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // 서버가 끊는 건수다(한 필지에 852건인 곳이 실재한다) — 잘렸으면 잘렸다고 말한다. 두 종류가 섞였을 때만 「일부 몫 포함」.
+  // 서버가 끊는 건수다 — 잘렸으면 잘렸다고 말한다. 두 종류가 섞였을 때만 「일부 몫 포함」.
   const cut = txs.length >= TX_LIST_CAP;
-  const capText = cut ? ` (${latest && shares.length > 0 ? '일부 몫 포함 ' : ''}최근 ${TX_LIST_CAP}건까지)` : '';
+  const capText = cut ? ` (${latest && shares.length > 0 ? '일부 몫 포함 ' : ''}최근 ${count(TX_LIST_CAP)}건까지)` : '';
   const cap = capText && <span className="deal__cap">{unit.length > 0 && latest ? capText.replace('(', '(2024년부터는 ') : capText}</span>;
   const full = basementComplete(guStats, basement);
   const says = plot ? plot.rows.map((r) => dealSay(r, guStats, full, cut ? TX_LIST_CAP : null)) : [];
@@ -579,13 +659,14 @@ export function ParcelDeals({
         </div>
         <div>
           {picked !== undefined && (
-            // 고른 층의 목록은 화면에만 — 종이에는 아래의 전부가 나온다.
+            // 고른 층의 목록은 화면에만 — 종이에는 아래의 모든 층 목록이 나온다.
             <div key={picked ?? 'na'} className="deal__some">
               <DealPage
+                screenOnly
                 txs={some}
                 title={
                   <>
-                    {dealFloorText(picked)} 거래{cut ? `, 최근 ${TX_LIST_CAP}건 안에` : ''} {count(some.length)}건
+                    {dealFloorText(picked)} 거래{cut ? `, 최근 ${count(TX_LIST_CAP)}건 안에` : ''} {count(some.length)}건
                   </>
                 }
                 button={
@@ -597,7 +678,7 @@ export function ParcelDeals({
             </div>
           )}
           {any && (
-            // 층을 고른 동안은 층을 안 적는 거래도 함께 숨긴다(종이에는 늘 전부 나온다).
+            // 층을 고른 동안은 층을 안 적는 거래도 함께 숨긴다(종이에는 나온다).
             <div ref={list} className={picked === undefined ? undefined : 'list__folded'}>
               {top && (
                 <DealPage
@@ -641,7 +722,7 @@ export function ParcelDeals({
               <p className="deal__src">
                 한 가게를 여럿이 나눠 가진 몫만 판 거래입니다. 값이 낮게 {plot ? '나와 층 그림에서는 뺐습니다.' : '나옵니다.'}
               </p>
-              <DealList txs={shares} />
+              <DealFirst txs={shares} />
             </Fold>
           )}
           {any && guStats.length > 0 && (
