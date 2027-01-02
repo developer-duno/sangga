@@ -308,6 +308,24 @@ describe('attachMapHands — 사건', () => {
     expect([b.hasAttribute('data-over'), el.hasAttribute('data-over')]).toEqual([false, false]);
   });
 
+  it('표지와 확대·축소 단추가 겹친 자리는 확대·축소가 눌린다 — 표지가 문서에서 먼저여도(낮은 지도 칸 · 지도가 그쪽으로 뛰지 않게)', () => {
+    const pressed: string[] = [];
+    for (const name of ['dmap__off', 'dmap__zoom-btn']) {
+      const b = document.createElement('button');
+      b.className = name;
+      const left = name === 'dmap__off' ? 200 : 240;
+      b.getBoundingClientRect = () => ({ left, right: left + 50, top: -20, bottom: 24 }) as DOMRect;
+      b.addEventListener('click', () => pressed.push(name));
+      el.append(b);
+    }
+    attachMapHands(map, el, onTap);
+    touch('touchstart', 245);
+    touch('touchend');
+    touch('touchstart', 210); // 겹치지 않은 곳은 표지 그대로
+    touch('touchend');
+    expect(pressed).toEqual(['dmap__zoom-btn', 'dmap__off']);
+  });
+
   it('휠: 카카오·페이지로 안 새고, 움직이는 동안 온 칸도 안 버린다 — 네 칸이면 네 단계 · 커서 자리 기준', () => {
     attachMapHands(map, el, onTap);
     const e = roll(-100, 70);

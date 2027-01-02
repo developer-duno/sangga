@@ -160,7 +160,7 @@ export function attachMapHands(
 
   /* ── 지도 위에 뜬 단추 ── */
   const buttonAt = (x: number, y: number) =>
-    [...el.querySelectorAll<HTMLElement>('.dmap__off, .dmap__zoom-btn')].find((b) => {
+    ['.dmap__zoom-btn', '.dmap__off'].flatMap((s) => [...el.querySelectorAll<HTMLElement>(s)]).find((b) => {
       const r = b.getBoundingClientRect();
       return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     }) ?? null;

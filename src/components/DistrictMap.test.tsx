@@ -884,9 +884,11 @@ describe('DistrictMap — 지도 배율(결정 0039 W1)', () => {
         .flatMap((r) => [...r.body.matchAll(/bottom:\s*(\d+)px/g)].map((m) => Number(m[1])));
       expect(bottoms, dir).toHaveLength(1);
       expect(bottoms[0], dir).toBeGreaterThanOrEqual(30);
-      // 화면 묶음에서 다시 낮추지 않는다.
-      const lowered = rules.filter((r) => r.media !== null && r.sel.includes(`.dmap__off--${dir}`) && /bottom:/.test(r.body));
-      expect(lowered, dir).toHaveLength(0);
+      // 화면 묶음(낮은 지도 칸)에서도 로고·축척 위다.
+      const inMedia = rules
+        .filter((r) => r.media !== null && r.sel.includes(`.dmap__off--${dir}`))
+        .flatMap((r) => [...r.body.matchAll(/bottom:\s*([^;]+)/g)].map((m) => m[1].trim()));
+      for (const b of inMedia) expect(Number(/^(\d+)px$/.exec(b)?.[1]), `${dir} ${b}`).toBeGreaterThanOrEqual(30);
     }
   });
 
