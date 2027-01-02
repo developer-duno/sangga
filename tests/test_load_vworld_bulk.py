@@ -10,11 +10,14 @@ scripts/collectors/load_vworld_bulk.py 단위 테스트
                                파일 내 중복 PNU 마지막 승 / 빈 값 None
   5. main()                 — dry-run 은 upsert 를 한 번도 부르지 않는다
   6. 빈 칸은 보내지 않는다  — 보낼 행에서 빈 칸 키 빼기 / 키 묶음별 POST /
-                               보낼 칸 없는 행은 세기만 (load_vworld_land 와 같은 규칙)
+                               보낼 칸 없는 행은 세기만
   7. 검사 후속              — 쌍 깨짐으로 0칸 / 연도 칸 통째 빈 값 경고 /
                                실패 글의 파일·묶음 번호 / 표본은 첫 zip
   8. 한 목록만              — scan_zip_file 은 rows + matched 만 돌려준다 /
                                보낸 본문 바이트가 줄이기 전과 같다
+  9. 형 변환·빈 칸 빼기·키 묶음 — 빈 값과 0을 구분한다 / 지가와 연도는 한 쌍
+ 10. upsert_batch          — 5xx·네트워크 오류만 다시 보낸다 / 실패 글의 묶음 이름
+ 11. fetch_existing_parcels — 쪽을 넘겨도 행이 빠지지 않는다(keyset)
 
 conftest.py를 새로 만들지 않기 위해 sys.path 조작은 이 파일 안에서만 한다.
 """
@@ -38,7 +41,6 @@ for _p in (_SCRIPTS_DIR, _COLLECTORS_DIR):
         sys.path.insert(0, _p)
 
 import load_vworld_bulk as target  # noqa: E402
-import load_vworld_land as lvl  # noqa: E402  (위와 같다 — sys.path 조작 뒤라야 찾는다)
 
 
 # ── 픽스처 도우미 (2026-08-10 실측 헤더 26컬럼 그대로) ────────────────────────
@@ -194,7 +196,7 @@ def test_scan_zip_file_19자리가_아니어도_건너뛴다(tmp_path):
 
 
 def test_scan_zip_file_parcel에_없는_PNU는_만들지_않는다(tmp_path):
-    """분모 오염 방지 — 형제 load_vworld_land.py와 같은 규칙."""
+    """분모 오염 방지 — parcel 에 있는 필지만 채운다."""
     rows = [make_row(), make_row(고유번호="4113510300100010000")]
     path = make_zip(tmp_path, "AL_D195_41_20260519.zip", rows)
     res = target.scan_zip_file(path, EXISTING)
@@ -334,10 +336,10 @@ def test_parse_args_기본값():
     assert b.dry_run is True and b.period_key == "202605"
 
 
-# ── 6. 빈 칸은 보내지 않는다 (load_vworld_land #410 와 같은 결함 · 그집얼마 세션 549) ──
+# ── 6. 빈 칸은 보내지 않는다 (#411 · 그집얼마 세션 549) ──
 # 옛 코드는 CSV 가 빈 값으로 준 칸을 None 그대로 upsert 해서 DB 에 있던 값을 NULL 로
 # 덮었다(merge-duplicates 는 보낸 칸을 바꾼다). 이제 빈 칸의 키는 빼고, 키 묶음이 같은
-# 행끼리만 한 배치(POST 한 번)로 보낸다. 함수는 load_vworld_land 것을 그대로 쓴다.
+# 행끼리만 한 배치(POST 한 번)로 보낸다.
 
 _PNU_A = "1111010100100010000"
 _PNU_B = "1111010100100020000"
@@ -351,11 +353,11 @@ def _existing(*pnus):
     return {p: ("B" + p[:8], p[:5]) for p in pnus}
 
 
-def test_칸_이름과_지가쌍이_land_와_같다():
-    """drop_empty_cols 는 land 의 FILL_COLS·PRICE_PAIR 로 판정한다 — bulk 의 칸이 다르면
-    bulk 에만 있는 칸은 None 이어도 빠지지 않는다."""
-    assert target.FILLABLE_COLS == lvl.FILL_COLS
-    assert set(lvl.PRICE_PAIR) <= set(target.FILLABLE_COLS)
+def test_칸_이름과_지가쌍이_빈_칸_빼기와_같다():
+    """drop_empty_cols 는 FILL_COLS·PRICE_PAIR 로 판정한다 — CSV 에서 채우는 칸(COL_MAP)이
+    거기 없으면 None 이어도 빠지지 않는다."""
+    assert target.FILLABLE_COLS == target.FILL_COLS
+    assert set(target.PRICE_PAIR) <= set(target.FILLABLE_COLS)
 
 
 def test_scan_zip_file_빈_칸은_보낼_행에서_키를_뺀다(tmp_path):
@@ -394,7 +396,7 @@ def test_scan_zip_file_지가와_기준연도는_한_쌍(tmp_path, price, year):
     sent = res["rows"][0]
     assert "land_price" not in sent and "land_price_year" not in sent
     assert sent["jimok"] == "대"                         # 다른 칸은 그대로 보낸다
-    assert res["empty"][lvl.STAT_PRICE_PAIR_BROKEN] == 1
+    assert res["empty"][target.STAT_PRICE_PAIR_BROKEN] == 1
     assert res["filled"]["land_price"] == 0
 
 
@@ -403,7 +405,7 @@ def test_scan_zip_file_보낼_칸이_없는_행은_안_보내고_센다(tmp_path
     path = make_zip(tmp_path, "AL_D195_11_20260519.zip", rows)
     res = target.scan_zip_file(path, _existing(_PNU_A, _PNU_C))
     assert [r["pnu"] for r in res["rows"]] == [_PNU_A]
-    assert res["empty"][lvl.STAT_NOTHING_TO_SEND] == 1
+    assert res["empty"][target.STAT_NOTHING_TO_SEND] == 1
     assert res["matched"] == 2                           # 매칭(parcel 보유)에는 센다
 
 
@@ -424,7 +426,7 @@ def _run_main_capture_posts(tmp_path, monkeypatch, files, existing, argv_extra=(
             text = "ok"
         return _R()
 
-    monkeypatch.setattr(lvl.requests, "post", fake_post)
+    monkeypatch.setattr(target.requests, "post", fake_post)
     code = target.main(["--raw-dir", str(tmp_path), *argv_extra])
     return code, bodies
 
@@ -459,7 +461,7 @@ def test_main_보낸_본문_빈_칸_없음_배치_안_키_동일_파일_흐름(t
     lines = capsys.readouterr().out.splitlines()
     jimok = [ln for ln in lines if "jimok 빈 칸(유지)" in ln]
     assert len(jimok) == 1 and jimok[0].split()[-1] == "3"  # B·E·C
-    nothing = [ln for ln in lines if lvl.STAT_NOTHING_TO_SEND in ln]
+    nothing = [ln for ln in lines if target.STAT_NOTHING_TO_SEND in ln]
     assert len(nothing) == 1 and nothing[0].split()[-1] == "1"
     assert "parcel 갱신 완료: 4행" in lines              # 보낸 본문 합계(1+2+1) = 요약 숫자
     assert sum(len(b) for b in bodies) == 4
@@ -475,15 +477,15 @@ def test_main_dry_run_요약에도_빈_칸_건수가_보인다(tmp_path, monkeyp
         tmp_path, monkeypatch, files, _existing(_PNU_A, _PNU_C), ["--dry-run"])
     assert code == 0 and bodies == []
     lines = capsys.readouterr().out.splitlines()
-    pair = [ln for ln in lines if lvl.STAT_PRICE_PAIR_BROKEN in ln]
+    pair = [ln for ln in lines if target.STAT_PRICE_PAIR_BROKEN in ln]
     assert len(pair) == 1 and pair[0].split()[-1] == "1"
-    nothing = [ln for ln in lines if lvl.STAT_NOTHING_TO_SEND in ln]
+    nothing = [ln for ln in lines if target.STAT_NOTHING_TO_SEND in ln]
     assert len(nothing) == 1 and nothing[0].split()[-1] == "1"
     assert any("(빈 칸 — 기존 값 유지)" in ln for ln in lines)   # 표본도 보낸 행 기준
 
 
 def test_main_보낼_칸이_하나도_없으면_1(tmp_path, monkeypatch, capsys):
-    """parcel 에는 있는데 전부 빈 값이면 조용히 성공하지 않는다(land 와 같은 규약)."""
+    """parcel 에는 있는데 전부 빈 값이면 조용히 성공하지 않는다."""
     files = [("AL_D195_11_20260519.zip", [make_row(**_ALL_EMPTY)])]
     code, bodies = _run_main_capture_posts(tmp_path, monkeypatch, files, EXISTING)
     assert code == 1 and bodies == []
@@ -504,9 +506,9 @@ def test_scan_zip_file_쌍이_깨져_남은_칸이_0인_행은_안_보내고_센
     path = make_zip(tmp_path, "AL_D195_11_20260519.zip", [make_row(), row])
     res = target.scan_zip_file(path, _existing(_PNU_A, _PNU_C))
     assert [r["pnu"] for r in res["rows"]] == [_PNU_A]
-    assert res["empty"][lvl.STAT_NOTHING_TO_SEND] == 1
-    assert res["empty"][lvl.STAT_NOTHING_PAIR_ONLY] == 1
-    assert res["empty"][lvl.STAT_PRICE_PAIR_BROKEN] == 1
+    assert res["empty"][target.STAT_NOTHING_TO_SEND] == 1
+    assert res["empty"][target.STAT_NOTHING_PAIR_ONLY] == 1
+    assert res["empty"][target.STAT_PRICE_PAIR_BROKEN] == 1
 
 
 _YEAR_WARN = "기준연도 칸이 모든 필지에서 빈 값"
@@ -540,7 +542,7 @@ def test_main_실패_글에_파일과_묶음_번호가_있다(tmp_path, monkeypa
             text = "bad"
         return _R()
 
-    monkeypatch.setattr(lvl.requests, "post", fake_post)
+    monkeypatch.setattr(target.requests, "post", fake_post)
     with pytest.raises(RuntimeError, match="AL_D195_11_20260519.zip 묶음 2/2 · 배치 1/1"):
         target.main(["--raw-dir", str(tmp_path)])
 
@@ -627,6 +629,269 @@ def test_main_보낸_본문_바이트가_줄이기_전과_같다(tmp_path, monke
             text = "ok"
         return _R()
 
-    monkeypatch.setattr(lvl.requests, "post", fake_post)
+    monkeypatch.setattr(target.requests, "post", fake_post)
     assert target.main(["--raw-dir", str(tmp_path)]) == 0
     assert datas == [s.encode("utf-8") for s in _EXPECTED_BODIES]
+
+
+# ── 9. 형 변환 · 빈 칸 빼기 · 키 묶음 (2027-01-02 걷어낸 API 적재기 시험에서 옮김) ──────
+# 옛 시험은 API 응답 한 행으로 만들었다 — 여기서는 같은 값을 CSV 한 행으로 준다.
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("18400000", 18400000), (" 2026 ", 2026), ("493.9", 493),
+    ("0", 0),                      # 0은 값이다 — None으로 만들면 안 된다
+    ("", None), (None, None), ("없음", None),
+])
+def test_to_int(raw, expected):
+    assert target.to_int(raw) == expected
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("493.9", 493.9), ("0", 0.0), ("", None), (None, None), ("x", None),
+])
+def test_to_float(raw, expected):
+    assert target.to_float(raw) == expected
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("광대소각", "광대소각"), ("  대  ", "대"), ("", None), (None, None),
+])
+def test_clean_text(raw, expected):
+    assert target.clean_text(raw) == expected
+
+
+def _build(**overrides):
+    idx = target.build_col_index(HEADER, "t.zip")
+    return target.build_parcel_update(_PNU_A, make_row(**overrides), idx)
+
+
+def _sent(**overrides):
+    rec, _ = target.drop_empty_cols(_build(**overrides))
+    return rec
+
+
+def test_빈_칸은_키를_뺀다():
+    rec = _sent(지목명="")
+    assert "jimok" not in rec
+    assert rec["land_price"] == 5432000 and rec["land_price_year"] == 2026
+
+
+def test_값이_다_있는_행은_수정_전과_같다():
+    full = _build()
+    rec, dropped = target.drop_empty_cols(full)
+    assert rec == full and dropped == []
+
+
+def test_0은_값이다():
+    rec = _sent(공시지가="0", 토지면적="0")
+    assert rec["land_price"] == 0 and rec["land_area_m2"] == 0.0
+
+
+@pytest.mark.parametrize("price,year", [("5000000", ""), ("", "2026")])
+def test_지가와_기준연도는_한_쌍(price, year):
+    rec = _sent(공시지가=price, 기준연도=year)
+    assert "land_price" not in rec and "land_price_year" not in rec
+    assert rec["jimok"] == "대"                       # 다른 칸은 그대로 보낸다
+
+
+def test_6칸이_전부_비면_보낼_칸이_없다():
+    rec, dropped = target.drop_empty_cols(_build(**_ALL_EMPTY))
+    assert rec == {"pnu": _PNU_A}
+    assert dropped == list(target.FILL_COLS)
+
+
+def test_group_by_keys_키_묶음이_같은_행끼리():
+    a = {"pnu": "1", "jimok": "대"}
+    b = {"pnu": "2", "land_price": 1}
+    c = {"jimok": "답", "pnu": "3"}                    # 키 순서만 다르면 같은 묶음
+    assert target.group_by_keys([a, b, c]) == [[a, c], [b]]
+
+
+# ── 10. upsert_batch 재시도 (결함 1 — docs/decisions/0005 §[A] 결정 2) ────────
+# ⚠️ 아래 테스트들은 고치기 전 코드(재시도 없이 즉시 예외)로 되돌리면 전부
+# 빨간불이 된다: 실패 응답이 1번만 오고(calls == 1) 재시도가 없어 성공 케이스는
+# 애초에 성공하지 못하고, "재시도 N회 소진" 문구도 없다.
+
+
+class _FakeResp:
+    def __init__(self, status_code=200, json_data=None, text=""):
+        self.status_code = status_code
+        self._json = json_data if json_data is not None else []
+        self.text = text
+
+    def json(self):
+        return self._json
+
+
+def test_upsert_batch_5xx는_재시도_후_성공한다(monkeypatch):
+    responses = [_FakeResp(503, text="unavailable"), _FakeResp(201, text="ok")]
+    calls = []
+
+    def fake_post(url, headers=None, data=None, timeout=None):
+        calls.append(url)
+        return responses.pop(0)
+
+    monkeypatch.setattr(target.requests, "post", fake_post)
+    sleeps = []
+    sent = target.upsert_batch(
+        "https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+        sleep=sleeps.append,
+    )
+    assert sent == 1
+    assert len(calls) == 2
+    assert sleeps == [2]
+
+
+def test_upsert_batch_네트워크_오류는_재시도_후_성공한다(monkeypatch):
+    state = {"n": 0}
+
+    def fake_post(url, headers=None, data=None, timeout=None):
+        state["n"] += 1
+        if state["n"] == 1:
+            raise target.requests.exceptions.ConnectionError("boom")
+        return _FakeResp(201, text="ok")
+
+    monkeypatch.setattr(target.requests, "post", fake_post)
+    sent = target.upsert_batch(
+        "https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+        sleep=lambda s: None,
+    )
+    assert sent == 1
+    assert state["n"] == 2
+
+
+def test_upsert_batch_5xx_재시도_소진하면_예외(monkeypatch):
+    monkeypatch.setattr(
+        target.requests, "post",
+        lambda url, headers=None, data=None, timeout=None: _FakeResp(500, text="boom"),
+    )
+    sleeps = []
+    with pytest.raises(RuntimeError, match="재시도 3회 소진"):
+        target.upsert_batch(
+            "https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+            sleep=sleeps.append,
+        )
+    assert sleeps == [2, 4]
+
+
+def test_upsert_batch_4xx는_재시도_없이_즉시_실패(monkeypatch):
+    calls = []
+
+    def fake_post(url, headers=None, data=None, timeout=None):
+        calls.append(url)
+        return _FakeResp(400, text="bad")
+
+    monkeypatch.setattr(target.requests, "post", fake_post)
+    with pytest.raises(RuntimeError, match="저장 실패"):
+        target.upsert_batch(
+            "https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+            sleep=lambda s: None,
+        )
+    assert len(calls) == 1
+
+
+# ── 11. fetch_existing_parcels keyset 페이지네이션 (결함 2) ───────────────────
+# ⚠️ 되돌리면(limit/offset) 빨간불: 요청 URL에 "pnu=gt."가 안 나오고 "offset="이
+# 나온다.
+
+
+def test_fetch_existing_parcels_페이지_경계에서_행이_누락되지_않는다(monkeypatch):
+    """2,500행을 1,000씩 3페이지로 주는 가짜 REST — 전량 수집 + 커서 기반 다음
+    페이지 요청을 함께 확인한다(과제가 요구한 회귀 가드)."""
+    all_pnus = ["{:019d}".format(i) for i in range(2500)]
+    requested_urls = []
+
+    def fake_get(url, headers=None, timeout=None):
+        requested_urls.append(url)
+        if "pnu=gt." not in url:
+            page = all_pnus[0:1000]
+        else:
+            cursor = url.split("pnu=gt.")[1].split("&")[0]
+            start = all_pnus.index(cursor) + 1
+            page = all_pnus[start:start + 1000]
+        rows = [{"pnu": p, "bjd_code": "B", "sigungu_code": "S"} for p in page]
+        return _FakeResp(200, rows)
+
+    monkeypatch.setattr(target.requests, "get", fake_get)
+    result = target.fetch_existing_parcels("https://x.supabase.co", {"apikey": "k"}, page_size=1000)
+
+    assert len(result) == 2500
+    assert set(result) == set(all_pnus)
+    assert result[all_pnus[0]] == ("B", "S")
+    assert len(requested_urls) == 3
+    assert "pnu=gt." not in requested_urls[0]           # 첫 페이지는 커서 없음
+    assert "pnu=gt.{}".format(all_pnus[999]) in requested_urls[1]
+    assert "pnu=gt.{}".format(all_pnus[1999]) in requested_urls[2]
+    assert "offset=" not in requested_urls[0] + requested_urls[1] + requested_urls[2]
+
+
+def test_fetch_existing_parcels_빈_결과는_빈_dict(monkeypatch):
+    monkeypatch.setattr(target.requests, "get",
+                        lambda url, headers=None, timeout=None: _FakeResp(200, []))
+    assert target.fetch_existing_parcels("https://x.supabase.co", {"apikey": "k"}) == {}
+
+
+def test_fetch_existing_parcels_HTTP_오류면_예외(monkeypatch):
+    monkeypatch.setattr(
+        target.requests, "get",
+        lambda url, headers=None, timeout=None: _FakeResp(500, [], text="boom"),
+    )
+    with pytest.raises(RuntimeError, match="parcel 조회 실패"):
+        target.fetch_existing_parcels("https://x.supabase.co", {"apikey": "k"})
+
+
+def test_upsert_batch_재시도_글에도_묶음_이름이_붙는다(monkeypatch, capsys):
+    monkeypatch.setattr(
+        target.requests, "post",
+        lambda url, headers=None, data=None, timeout=None: _FakeResp(503, text="x"),
+    )
+    with pytest.raises(RuntimeError, match="묶음 3/4 · 배치 1/1 저장 실패 — 재시도 3회 소진"):
+        target.upsert_batch("https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+                         sleep=lambda s: None, label="묶음 3/4")
+    assert "[parcel] 묶음 3/4 · 배치 1/1 전송 실패(시도 1/3)" in capsys.readouterr().out
+
+
+def test_upsert_batch_label_이_없으면_묶음_글자가_없다(monkeypatch, capsys):
+    """label 을 안 주는 옛 호출부의 글은 그대로 「배치 i/N」뿐이다."""
+    monkeypatch.setattr(target.requests, "post",
+                        lambda url, headers=None, data=None, timeout=None: _FakeResp(400, text="bad"))
+    with pytest.raises(RuntimeError) as exc:
+        target.upsert_batch("https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+                         sleep=lambda s: None)
+    assert "parcel 배치 1/1 저장 실패" in str(exc.value) and "묶음" not in str(exc.value)
+    monkeypatch.setattr(target.requests, "post",
+                        lambda url, headers=None, data=None, timeout=None: _FakeResp(503, text="x"))
+    with pytest.raises(RuntimeError) as exc:
+        target.upsert_batch("https://x.supabase.co", {"apikey": "k"}, "parcel", [{"pnu": "1"}],
+                         sleep=lambda s: None)
+    out = capsys.readouterr().out
+    assert "[parcel] 배치 1/1 전송 실패(시도 1/3)" in out
+    assert "묶음" not in out and "묶음" not in str(exc.value)
+
+
+def test_main_쌍만_깨져_0건이면_빈_값과_나눠_말한다(tmp_path, monkeypatch, capsys):
+    """옛 문구는 쌍만 깨진 경우에도 「빈 값만 줌」이라고 했다."""
+    files = [("AL_D195_11_20260519.zip", [
+        make_row(고유번호=_PNU_A, **dict(_ALL_EMPTY, 공시지가="5000000")),
+        make_row(고유번호=_PNU_B, **_ALL_EMPTY)])]
+    code, bodies = _run_main_capture_posts(
+        tmp_path, monkeypatch, files, _existing(_PNU_A, _PNU_B))
+    assert code == 1 and bodies == []
+    out = capsys.readouterr().out
+    assert "CSV 가 빈 값만 줌 1개 · 지가·연도 한쪽만 있어 쌍 규칙으로 뺌 1개" in out
+
+
+def test_main_묶음_셋_중_둘째가_실패하면_묶음_2_3(tmp_path, monkeypatch):
+    """k 와 K 가 다른 경우 — 번호 순서가 뒤바뀌면 「묶음 3/2」가 된다."""
+    make_zip(tmp_path, "AL_D195_11_20260519.zip",
+             [make_row(고유번호=_PNU_A), make_row(고유번호=_PNU_B, 지목명=""),
+              make_row(고유번호=_PNU_C, 용도지역명1="")])
+    monkeypatch.setattr(target, "get_supabase_config", lambda: ("https://x.supabase.co", "k"))
+    monkeypatch.setattr(target, "fetch_existing_parcels",
+                        lambda base_url, headers: _existing(_PNU_A, _PNU_B, _PNU_C))
+    responses = [_FakeResp(201, text="ok"), _FakeResp(400, text="bad"), _FakeResp(201, text="ok")]
+    monkeypatch.setattr(target.requests, "post",
+                        lambda url, headers=None, data=None, timeout=None: responses.pop(0))
+    with pytest.raises(RuntimeError, match="묶음 2/3 · 배치 1/1 저장 실패"):
+        target.main(["--raw-dir", str(tmp_path)])

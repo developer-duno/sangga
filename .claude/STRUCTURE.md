@@ -121,7 +121,7 @@ scripts/                 # 데이터 파이프라인 전부 24개 (수동 실행
 ├── build_district_geojson.py        # district → public/districts.geojson (단순화)
 ├── build_rone_map.py / load_rone_map.py  # district↔R-ONE 매핑 후보 생성 / seed 적재(관문 3종)
 ├── seeds/               # district_rone_map.csv (사람이 확정한 매핑 정본)
-└── collectors/          # 원천별 수집기·적재기 23개 (fetch_/collect_ = 받기, load_/convert_ = 적재)
+└── collectors/          # 원천별 수집기·적재기 30개 (fetch_/collect_ = 받기, load_/convert_ = 적재)
     ├── collect_transactions.py / load_transactions.py    # 실거래 (PNU 조립·tx_id 해시 멱등)
     ├── fetch_bldrgst_bulk.py / convert_bldrgst_bulk.py   # 건축HUB 일괄 zip → API 동형 JSONL
     ├── collect_building_ledger.py / load_building_ledger.py  # 건축물대장 → 3층 생성 (최대 적재기)
@@ -129,7 +129,7 @@ scripts/                 # 데이터 파이프라인 전부 24개 (수동 실행
     │                                                     #   (미준공 + 2023년 이후 허가만, 결정 0023)
     ├── load_sangkwon_snapshot.py                        # 상권정보 CSV → parcel+unit_business
     ├── collect_rone.py / load_rone.py                   # R-ONE 임대동향 → rent_stat
-    ├── collect_vworld_land.py / load_vworld_land.py / load_vworld_bulk.py  # 토지특성 → parcel
+    ├── load_vworld_bulk.py                              # 토지특성 묶음 파일(zip 17개) → parcel
     ├── fetch_seoul_district.py / load_seoul_district.py  # 서울 상권영역(SHP) → district
     ├── fetch_sbiz_district.py / load_sbiz_district.py    # 대전 주요상권(CSV) → district
     ├── load_nts_base_price.py                           # 국세청 기준시가 zip → nts_base_price

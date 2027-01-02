@@ -1,16 +1,17 @@
 # -*- coding: utf-8 -*-
 """브이월드 전국 토지특성 일괄 CSV(zip) → parcel 테이블 적재
 
-`load_vworld_land.py`(API raw JSONL → parcel)와 **채우는 자리는 똑같고 원천만 다르다**.
+`parcel` 의 토지특성을 채우는 **하나뿐인 길**이다. 조회 창구(API)로 받던 수집기·적재기는
+2027-01-02 에 걷어냈다 — 땅 자료는 무료 묶음 파일로만 채운다(사장님 결정 2026-12-31).
 브이월드 국가중점데이터 포털에서 반기마다 내려받는 시도별 전체데이터(AL) zip 17개를
 읽어 `parcel`의 5+1 칸(지목·면적·용도지역·도로접면·공시지가·기준연도)을 채운다.
 
-왜 API 대신 CSV인가 (2026-08-10 실측):
+CSV 값을 믿는 근거 (2026-08-10 실측 — 그때는 API 도 쓰고 있었다):
   강남 교집합 12,261필지에서 **API값과 4개 항목(도로접면·공시지가·지목·용도지역)이
   100.00% 일치**했다. 즉 일괄 CSV는 API와 같은 원천이다. 전국 110만 필지를 API로
   받으면 218일이 걸리지만 CSV는 17파일이면 끝난다(`docs/decisions/0003`).
 
-⚠️ 이 적재기의 규칙 (형제 `load_vworld_land.py`에서 그대로 승계):
+⚠️ 이 적재기의 규칙:
   1. **parcel에 없는 PNU는 만들지 않는다.** 우리 대상은 상권정보에서 나온 필지다.
      그 밖의 PNU를 새로 만들면 화면·집계의 분모가 조용히 늘어난다. 건너뛰고 센다.
   2. **raw는 건드리지 않는다.** zip은 읽기만 하고 압축을 풀지도 않는다.
@@ -33,10 +34,15 @@
 import argparse
 import csv
 import io
+import json
 import os
 import sys
+import time
 import zipfile
 from collections import Counter
+
+import requests
+from dotenv import load_dotenv
 
 _COLLECTORS_DIR = os.path.dirname(os.path.abspath(__file__))
 _SCRIPTS_DIR = os.path.dirname(_COLLECTORS_DIR)
@@ -45,21 +51,6 @@ for _p in (_SCRIPTS_DIR, _COLLECTORS_DIR):
         sys.path.insert(0, _p)
 
 from check_data_quality import PNU_RE, raise_field_size_limit  # noqa: E402
-from load_vworld_land import (  # noqa: E402
-    PRICE_PAIR,
-    STAT_NOTHING_PAIR_ONLY,
-    STAT_NOTHING_TO_SEND,
-    STAT_PRICE_PAIR_BROKEN,
-    clean_text,
-    drop_empty_cols,
-    fetch_existing_parcels,
-    get_supabase_config,
-    group_by_keys,
-    to_float,
-    to_int,
-    upsert_batch,
-    year_missing_warning,
-)
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(_COLLECTORS_DIR))
 RAW_SUBDIR = "vworld_bulk"
@@ -70,6 +61,43 @@ ZIP_PREFIX = "AL_D195_"
 # 이 CSV는 cp949다(2026-08-10 서울 파일 실측). 상권정보 CSV(utf-8-sig)와 다르므로
 # ENCODING_CANDIDATES 자동판별을 쓰지 않고 고정한다 — 원천이 하나뿐이라 후보가 없다.
 CSV_ENCODING = "cp949"
+
+BATCH_SIZE = 500
+SELECT_PAGE_SIZE = 1000
+REST_TIMEOUT_SEC = 120
+
+# 전국 시드(docs/decisions/0005 §[A] 결정 2 결함 1)와 같은 근거로, 배치 전송을
+# collect_building_ledger.py의 fetch_page와 같은 패턴(RETRY_COUNT=3, 지수
+# 백오프 2초·4초)으로 재시도한다.
+RETRY_COUNT = 3
+RETRY_BACKOFF_BASE_SEC = 2
+
+
+def to_int(value):
+    """정수로. 빈 값·숫자 아님이면 None (0을 None으로 만들지 않는다)."""
+    s = str(value).strip() if value is not None else ""
+    if not s:
+        return None
+    try:
+        return int(float(s))
+    except ValueError:
+        return None
+
+
+def to_float(value):
+    s = str(value).strip() if value is not None else ""
+    if not s:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def clean_text(value):
+    s = str(value).strip() if value is not None else ""
+    return s or None
+
 
 # CSV 컬럼(26개) 중 우리가 쓰는 것만. 이름으로 찾는다 — 인덱스 하드코딩 금지.
 COL_PNU = "고유번호"
@@ -116,10 +144,10 @@ def build_parcel_update(pnu, row, idx):
     """CSV 1행 → 6칸을 전부 담은 dict(값이 없으면 None).
 
     ⚠️ 이 dict 를 그대로 보내지 않는다. None 을 그대로 upsert 하면 DB 에 있던 값이
-    NULL 로 덮인다 — `scan_zip_file` 이 `drop_empty_cols`(load_vworld_land)로 빈 칸의
+    NULL 로 덮인다 — `scan_zip_file` 이 `drop_empty_cols` 로 빈 칸의
     키를 빼고, `main` 이 `group_by_keys` 로 키 묶음이 같은 행끼리만 한 배치로 보낸다.
     PostgREST 벌크 upsert 는 배치 안에서 본 키들을 대상 컬럼으로 삼기 때문에, 한 배치
-    안에 키 묶음이 다른 행이 섞이면 매핑이 어긋난다(`load_vworld_land`와 같은 규칙).
+    안에 키 묶음이 다른 행이 섞이면 매핑이 어긋난다.
 
     `bjd_code`·`sigungu_code`는 NOT NULL이라 upsert의 INSERT 경로에 필요하다.
     CSV의 법정동코드에서 자르지 않고 **DB의 기존 값을 그대로 되돌려 넣는다**
@@ -129,6 +157,55 @@ def build_parcel_update(pnu, row, idx):
     for dst, src, fn in COL_MAP:
         rec[dst] = fn(row[idx[src]])
     return rec
+
+
+FILL_COLS = ("jimok", "use_zone", "road_contact", "land_price",
+             "land_price_year", "land_area_m2")
+# 지가와 그 기준연도는 한 쌍이다 — 한쪽만 보내면 옛 가격에 새 연도가(또는 그 반대가)
+# 붙는다. 둘 중 하나라도 비면 둘 다 보내지 않는다(DB 기존 쌍을 그대로 둔다).
+PRICE_PAIR = ("land_price", "land_price_year")
+STAT_NOTHING_TO_SEND = "보낼 칸 없음(안 보냄)"
+STAT_PRICE_PAIR_BROKEN = "지가·연도 한쪽만 있음(둘 다 유지)"
+# 「보낼 칸 없음」 중 지가·연도 한쪽만 있어 쌍 규칙으로 빠진 필지 — 원자료가 빈 값만 준
+# 필지와 섞어 세면 「브이월드가 빈 값만 줬다」로 잘못 읽힌다.
+STAT_NOTHING_PAIR_ONLY = "보낼 칸 없음 중 지가·연도 한쪽만"
+
+
+def year_missing_warning(year_seen, price_without_year):
+    """한 회차에서 기준연도가 **모든 필지에서** 빈 값이고 지가는 있는 필지가 있으면 경고 한 줄.
+
+    쌍 규칙 때문에 그 지가는 전부 안 보내져 옛 값으로 남는다 — 종료코드는 0 이라 요약에서만
+    보인다. 일부 필지만 연도가 비는 것은 흔한 일이라 경고하지 않는다(None 을 돌려준다).
+    """
+    if year_seen or not price_without_year:
+        return None
+    return ("⚠️ 기준연도 칸이 모든 필지에서 빈 값입니다 — 지가 {:,}건을 쌍 규칙으로 보내지 않았습니다"
+            "(기존 지가 유지). 원자료의 연도 칸 이름·값이 바뀌지 않았는지 확인하세요."
+            .format(price_without_year))
+
+
+def drop_empty_cols(rec):
+    """6칸 중 값이 없는 칸의 키를 뺀 새 dict 와 뺀 칸 목록을 돌려준다.
+
+    0·0.0 은 값이다(`is None` 으로만 판정). 지가·기준연도는 한 쌍이라 한쪽만 비어도
+    둘 다 뺀다. 6칸이 아닌 키(pnu·bjd_code·sigungu_code)는 건드리지 않는다.
+    """
+    dropped = [c for c in FILL_COLS if rec.get(c) is None]
+    if any(c in dropped for c in PRICE_PAIR):
+        dropped = [c for c in FILL_COLS if c in dropped or c in PRICE_PAIR]
+    out = {k: v for k, v in rec.items() if k not in dropped}
+    return out, dropped
+
+
+def group_by_keys(rows):
+    """키 묶음이 같은 행끼리 모은다 — 한 배치 안의 모든 행이 같은 키를 갖게 한다.
+
+    처음 나온 순서를 지킨다(같은 입력이면 같은 배치 순서).
+    """
+    groups = {}
+    for r in rows:
+        groups.setdefault(tuple(sorted(r)), []).append(r)
+    return list(groups.values())
 
 
 def discover_zip_files(raw_dir):
@@ -241,6 +318,118 @@ def scan_zip_file(zip_path, existing, encoding=CSV_ENCODING):
             "filled": filled, "empty": empty, "years": years}
 
 
+# ── DB (Supabase REST) ───────────────────────────────────────────────────────
+
+
+def get_supabase_config():
+    load_dotenv()
+    url = os.environ.get("SANGGA_SUPABASE_URL", "").strip().rstrip("/")
+    key = (os.environ.get("SANGGA_SUPABASE_SERVICE_KEY")
+           or os.environ.get("SANGGA_SUPABASE_ANON_KEY") or "").strip()
+    if not url or not key:
+        raise RuntimeError(".env에 SANGGA_SUPABASE_URL과 키(SERVICE 또는 ANON)가 필요합니다.")
+    return url, key
+
+
+def _post_batch_with_retry(base_url, table, headers, data, batch_no, total_batches,
+                           retry_count=RETRY_COUNT, backoff_base=RETRY_BACKOFF_BASE_SEC,
+                           sleep=time.sleep, label=None):
+    """배치 하나를 전송한다. 네트워크 오류·5xx는 지수 백오프로 재시도(최대
+    retry_count회 시도), 4xx는 즉시 실패시킨다 — 요청 자체가 잘못된 것이라
+    반복해도 같은 결과이기 때문이다(collect_building_ledger.py의 fetch_page와
+    같은 구분).
+
+    `label`(예: "묶음 2/3")은 재시도·실패 글의 배치 번호 앞에 붙는다 — 키 묶음마다
+    배치 번호가 1부터 다시 매겨지므로, 없으면 어느 묶음이 실패했는지 모른다.
+    """
+    where = "배치 {}/{}".format(batch_no, total_batches)
+    if label:
+        where = "{} · {}".format(label, where)
+    last_err = None
+    for attempt in range(1, retry_count + 1):
+        try:
+            r = requests.post(
+                "{}/rest/v1/{}".format(base_url, table),
+                headers=headers, data=data, timeout=REST_TIMEOUT_SEC,
+            )
+        except requests.RequestException as e:
+            last_err = "네트워크 오류: {}".format(e)
+        else:
+            if r.status_code >= 500:
+                last_err = "HTTP {}: {}".format(r.status_code, r.text[:300])
+            elif r.status_code >= 300:
+                raise RuntimeError("{} {} 저장 실패 (HTTP {}): {}".format(
+                    table, where, r.status_code, r.text[:300]))
+            else:
+                return r
+        if attempt < retry_count:
+            wait = backoff_base ** attempt
+            print("  [{}] {} 전송 실패(시도 {}/{}) — {}초 뒤 재시도: {}".format(
+                table, where, attempt, retry_count, wait, last_err),
+                flush=True)
+            sleep(wait)
+    raise RuntimeError("{} {} 저장 실패 — 재시도 {}회 소진: {}".format(
+        table, where, retry_count, last_err))
+
+
+def upsert_batch(base_url, headers, table, rows, batch_size=BATCH_SIZE, sleep=time.sleep,
+                 label=None):
+    """rows를 batch_size 단위로 table에 upsert. 실제로 보낸 행 수를 돌려준다.
+
+    배치 전송은 _post_batch_with_retry가 재시도한다(네트워크 오류·5xx만 — 4xx는
+    즉시 실패). `sleep`은 테스트에서 실제로 기다리지 않도록 주입할 수 있다.
+    `label` 은 재시도·실패 글에 붙일 묶음 이름(예: "묶음 2/3") — 없으면 배치 번호만.
+    """
+    sent = 0
+    total_batches = (len(rows) + batch_size - 1) // batch_size
+    for i in range(0, len(rows), batch_size):
+        part = rows[i:i + batch_size]
+        batch_no = i // batch_size + 1
+        req_headers = dict(headers, **{
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates,return=minimal",
+        })
+        data = json.dumps(part, ensure_ascii=False).encode("utf-8")
+        _post_batch_with_retry(
+            base_url, table, req_headers, data, batch_no, total_batches, sleep=sleep,
+            label=label,
+        )
+        sent += len(part)
+    return sent
+
+
+def fetch_existing_parcels(base_url, headers, page_size=SELECT_PAGE_SIZE):
+    """pnu -> (bjd_code, sigungu_code) 전량. upsert의 INSERT 경로가 NOT NULL을 요구한다.
+
+    ⚠️ limit/offset이 아니라 pnu 기준 **keyset** 페이지네이션을 쓴다
+    (`pnu=gt.<직전 페이지 마지막 pnu>`). parcel이 전국 규모(110만 행)가 되면
+    1,100페이지를 offset으로 넘기는 동안 다른 곳에서 INSERT가 일어날 수 있는데,
+    offset 방식은 그 사이 앞쪽에 새 행이 끼어들면 뒤 페이지 전체가 밀려 일부
+    행을 건너뛴다(docs/decisions/0005 §[A] 결정 2 결함 2). pnu는 PK(char(19))라
+    정렬이 유일하게 결정되므로 "직전 페이지 마지막 pnu보다 큰 것"으로 다음
+    페이지를 요청하면 밀림이 없다. 첫 페이지는 조건 없이 시작한다.
+    """
+    result = {}
+    last_pnu = None
+    while True:
+        cursor = "&pnu=gt.{}".format(last_pnu) if last_pnu is not None else ""
+        url = "{}/rest/v1/parcel?select=pnu,bjd_code,sigungu_code&order=pnu.asc&limit={}{}".format(
+            base_url, page_size, cursor)
+        r = requests.get(url, headers=headers, timeout=REST_TIMEOUT_SEC)
+        if r.status_code >= 300:
+            raise RuntimeError("parcel 조회 실패 (HTTP {}): {}".format(
+                r.status_code, r.text[:300]))
+        page = r.json()
+        if not page:
+            break
+        for row in page:
+            result[row["pnu"]] = (row["bjd_code"], row["sigungu_code"])
+        last_pnu = page[-1]["pnu"]
+        if len(page) < page_size:
+            break
+    return result
+
+
 # ── 메인 ─────────────────────────────────────────────────────────────────────
 
 
@@ -280,7 +469,7 @@ def print_report(args, raw_dir, zips, totals, filled, empty, sample, sent, warni
     if totals["dup_in_file"]:
         print("  ⚠️ 파일 내 중복 PNU {:,} (마지막 행이 이김)".format(totals["dup_in_file"]))
     # 「parcel 과 맞은 필지」= 매칭 수(보낼 칸이 없는 필지도 든다) · 「보낸(보낼) 행」= 실제로
-    # 보내는 행 수(형제 load_vworld_land 의 「갱신 대상」과 같은 뜻).
+    # 보내는 행 수.
     print("  parcel 과 맞은 필지 {:,}".format(totals["matched"]))
     print("  보낸(보낼) 행   {:,}".format(totals["to_send"]))
     print("  키 묶음(배치 갈래) {:,} (파일마다 센 합)".format(totals["groups"]))
@@ -388,8 +577,7 @@ def main(argv=None):
         print("  [A] 전국 시드(load_sangkwon_snapshot.py)가 먼저 실행돼야 합니다"
               " (docs/decisions/0005 실행 순서 참조).")
         return 1
-    # parcel 에는 있는데 전부 빈 값이라 보낸 행이 0 — 이것도 조용히 성공하지 않는다
-    # (형제 load_vworld_land.main 과 같은 규약).
+    # parcel 에는 있는데 전부 빈 값이라 보낸 행이 0 — 이것도 조용히 성공하지 않는다.
     if not args.dry_run and not totals["to_send"]:
         pair_only = empty[STAT_NOTHING_PAIR_ONLY]
         print("")
