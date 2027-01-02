@@ -7877,6 +7877,15 @@ test.describe('맞춰 찾은 거래', () => {
     await expect(card.locator('.deal__some')).toBeHidden();
     await expect(card.locator('.deal__li:visible')).toHaveCount(110);
     await expect(card.locator('.deal__cut')).toHaveText('2024년부터 모두 121건 중 110건을 실었습니다.');
+
+    // 층 모름이 몰리면 모은 점도 테두리만 있고 속이 비었다 — 층을 아는 점과 가른다.
+    await page.emulateMedia({ media: 'screen' });
+    const noFloor = await openDeals(page, { whole: [], unit: [] }, Array.from({ length: 14 }, () => parcelTx({ floor_no: null })));
+    const hollow = noFloor.locator('.fstack__dot--heap');
+    await expect(hollow).toHaveCount(1);
+    await expect(hollow).toHaveCSS('border-top-width', '2px');
+    await expect(hollow).toHaveCSS('border-top-style', 'solid');
+    await expect(hollow).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   });
 
   test('CZ. 2023년까지의 칸만 있는 땅 — 큰 값은 가장 최근 옛 거래 · 층 그림 없음 · 층 말 없음 · 넘침 0', async ({ page }) => {

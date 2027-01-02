@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { parseFoundTxs } from '../lib/foundTx';
+import { dealAreaText, dealPlot } from '../lib/txViz';
 import type { ParcelTransaction, SigunguBasementTx, SigunguTxStat } from '../types';
 import { ParcelDeals, SigunguFloorPrices } from './TxCards';
 
@@ -9,6 +10,9 @@ import { ParcelDeals, SigunguFloorPrices } from './TxCards';
  * 거래 칸 · 구 단가 칸(결정 0051 · 👤 41~43 · 47 · 48). 자리·겹 셈은 `txViz.test.ts`, 실제 크기·색·종이는 E2E 「BX」가 본다.
  */
 afterEach(cleanup);
+
+// 하는 일은 그대로 두고 부른 수만 센다.
+vi.mock('../lib/txViz', { spy: true });
 
 function tx(over: Partial<ParcelTransaction> = {}): ParcelTransaction {
   return {
@@ -331,6 +335,23 @@ describe('이 땅 거래 칸', () => {
     fireEvent.click(c.querySelector('.deal__all')!);
     fireEvent.click(c.querySelector('button.fstack__row')!);
     expect(c.querySelectorAll('.deal__some .deal__li')).toHaveLength(10);
+  });
+
+  it('★ 층을 눌러도 점 자리를 다시 셈하지 않고, 다른 층의 거래 줄을 다시 만들지 않는다 — 904건인 땅에서 누를 때마다 몇 초씩 멈췄다', () => {
+    const txs = [tx({ floor_no: 1 }), ...Array.from({ length: 149 }, () => tx({ bld_area_m2: 77.7 }))];
+    const { container: c } = render(<Deals txs={txs} />);
+    // 줄 하나를 만들 때마다 넓이 글을 한 번 만든다 — 77.7㎡ 는 2층 거래뿐.
+    const made = () => vi.mocked(dealAreaText).mock.calls.filter(([m2]) => m2 === 77.7).length;
+    expect(made()).toBeGreaterThanOrEqual(99);
+    vi.mocked(dealAreaText).mockClear();
+    vi.mocked(dealPlot).mockClear();
+    const first = c.querySelectorAll('button.fstack__row')[1];
+    for (const on of ['true', 'false']) {
+      fireEvent.click(first);
+      expect(first.getAttribute('aria-pressed')).toBe(on);
+      expect(dealPlot).not.toHaveBeenCalled();
+      expect(made()).toBe(0);
+    }
   });
 
   it('★ 몰린 층은 모은 점 + 맨 뒤(위)에 가장 최근 점 · 「여러 건이 겹치면 진해집니다」는 그런 층이 있을 때만', () => {
