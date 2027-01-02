@@ -5574,6 +5574,33 @@ test.describe('휴대폰 지도 가득 · 상권 판 · 홈 화면 안내 (결�
     await expect(sheet.locator('.dmap__src')).toHaveText('출처: 서울특별시 상권분석서비스');
     await expect(sheet.getByRole('button', { name: '접기' })).toBeVisible();
 
+    // 판이 반이면 지도 칸이 낮다 — 화면 밖 표지 여덟과 확대·축소 단추가 서로 안 겹치고 로고·축척(아래 30px)도 안 덮는다(2027-01-02).
+    // ⓘ E2E 엔 지도 키가 없어 표지·단추가 안 선다 → 진짜와 같은 이름표로 세워 CSS 가 정한 자리만 잰다.
+    const was = page.viewportSize()!;
+    for (const [w, h] of [[320, 568], [375, 553], [360, 640], [375, 667], [390, 664], [360, 740], [412, 915]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      const bad = await page.locator('.dmap__canvas').evaluate((node) => {
+        type Box = { left: number; right: number; top: number; bottom: number; height: number };
+        type El = { className: string; remove(): void; getBoundingClientRect(): Box };
+        const c = node as unknown as El & { insertAdjacentHTML(at: string, html: string): void; querySelectorAll(s: string): Iterable<El> };
+        const off = ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'].map(
+          (d) => `<button type="button" data-probe class="dmap__off dmap__off--${d}"><span>↖</span><span class="dmap__off-nm">이름</span><span>123곳</span></button>`,
+        );
+        const btn = (s: string) => `<button type="button" class="dmap__zoom-btn">${s}</button>`;
+        c.insertAdjacentHTML('beforeend', `${off.join('')}<div data-probe class="dmap__zoom">${btn('+')}${btn('−')}</div>`);
+        const all = [...c.querySelectorAll('.dmap__off'), ...c.querySelectorAll('.dmap__zoom-btn')].map((e) => ({ nm: e.className, b: e.getBoundingClientRect() }));
+        const at = c.getBoundingClientRect();
+        const out = all.flatMap(({ nm, b }, i) => [
+          ...(b.left < at.left || b.right > at.right || b.top < at.top || b.bottom > at.bottom - 30 || b.height < 44 ? [`${nm} 벗어남`] : []),
+          ...all.slice(i + 1).filter((o) => b.left < o.b.right && o.b.left < b.right && b.top < o.b.bottom && o.b.top < b.bottom).map((o) => `${nm} × ${o.nm}`),
+        ]);
+        for (const e of [...c.querySelectorAll('[data-probe]')]) e.remove();
+        return all.length === 10 ? out : [`세운 것 ${all.length}`];
+      });
+      expect(bad, `${w}×${h}`).toEqual([]);
+    }
+    await page.setViewportSize(was);
+
     await handle.click();
     await expect(handle).toHaveAttribute('aria-label', '상권 판 접기');
     const stripBox = await box('.rstrip');

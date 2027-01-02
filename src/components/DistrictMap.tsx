@@ -9,7 +9,7 @@ import {
 } from 'react-kakao-maps-sdk';
 import { loadDistricts } from '../lib/districts';
 import { showLabels } from '../lib/districtLabels';
-import { pointInGeometry, polygonsOf, ringsToPath, type Bounds } from '../lib/geo';
+import { boundsOf, pointInGeometry, polygonsOf, ringsToPath, type Bounds } from '../lib/geo';
 import {
   coreBoundsOf,
   farDots,
@@ -18,6 +18,7 @@ import {
   type MapView,
   type OffscreenGroup,
 } from '../lib/districtMapView';
+import { attachMapHands, farthestLevel, KAKAO_FARTHEST, liftToShow, NEAREST_LEVEL, type MapHands } from '../lib/mapHands';
 import { FOUNDER_CHIP_ALL, type FounderChip } from '../lib/founderChips';
 import { EMPTY_MAP_PICK, type DistrictMapPick } from '../lib/districtMapPick';
 import type { AddrArea } from '../lib/shortAddr';
@@ -441,7 +442,7 @@ function DistrictMapBody({
     ⛔ 다른 구에서 잰 값은 쓰지 않는다.
   */
   const lastView = useRef<{ sigungu: string; center: kakao.maps.LatLng; level: number } | null>(null);
-  /** 마지막으로 누른 자리(W4b 보완 B3) — 판이 올라와 지도 칸이 줄어든 뒤 그 자리가 화면 밖이면 그쪽으로 옮긴다. 구가 다르면 없는 것. */
+  /** 방금 누른 자리(W4b 보완 B3) — 그 누름으로 판이 올라와 지도 칸이 줄면 그 자리가 보일 만큼 그림을 올린다. 구가 다르면 없는 것. */
   const lastClick = useRef<{ sigungu: string; at: kakao.maps.LatLng } | null>(null);
   const wasVisible = useRef(visible);
   useEffect(() => {
@@ -462,15 +463,18 @@ function DistrictMapBody({
     lastStage.current = stage;
     // 판 단계가 바뀌어 지도 칸 높이가 바뀌었다(손을 뗀 단계에서 한 번 — 끄는 도중에는 칸 높이를 안 바꾼다).
     if (!map || !visible) return;
+    // ⓘ `relayout` 은 칸의 왼쪽 위를 지킨다(2027-01-02 진짜 지도 실측) — 칸이 줄거나 늘어도 그림은 화면의 같은 곳에 그대로다.
     map.relayout();
     /*
-      누른 자리가 줄어든 칸 밖으로 밀려났으면 그쪽으로 옮긴다(B3 — 지도를 눌러 판이 반으로 올라오면 아래쪽을 누른 자리가 판 밑에 깔린다).
-      ⛔ 안이면 아무것도 안 한다 — 단계가 바뀔 때마다 가운데로 끌고 가면 사용자가 옮긴 화면을 빼앗는다.
+      누른 자리가 올라온 판에 가렸으면 **보일 만큼만** 그림을 올린다(B3 · 👤 2027-01-02 — 가운데로 옮기면 누른 것이 손가락 밑에서 사라진다).
+      ⛔ 보이면 아무것도 안 한다 — 단계가 바뀔 때마다 끌고 가면 사용자가 옮긴 화면을 빼앗는다.
     */
     const c = lastClick.current;
     // 한 번 쓰고 비운다(재검사 🟠) — 안 비우면 사용자가 지도를 옮긴 뒤 판을 접었다 펼 때마다 옛 누른 자리로 끌려간다.
     lastClick.current = null;
-    if (c && c.sigungu === sigungu && !map.getBounds().contain(c.at)) map.panTo(c.at);
+    if (!c || c.sigungu !== sigungu) return;
+    const lift = liftToShow(map.getProjection().containerPointFromCoords(c.at).y, map.getNode().clientHeight);
+    if (lift > 0) map.panBy(0, lift);
   }, [map, stage, visible, sigungu]);
   /*
     지도 칸 크기가 바뀌면 relayout(👤 2026-10-23 D3 — PC 두 칸 지도 칸은 왼쪽 칸의 남은 높이를 채워 **창 높이를 따라** 크기가 바뀐다 ·
@@ -514,6 +518,33 @@ function DistrictMapBody({
       if (timer !== null) clearTimeout(timer);
     };
   }, [map]);
+
+  /*
+    지도 위의 손(누르기·두 번 누르기·휠·표지) — `lib/mapHands.ts`. 누른 뒤에 할 일은 늘 지금 그림의 것을 쓴다(지도를 만든 때의 것이면
+    옛 구의 상권으로 고른다).
+    ⛔ 누른 자리를 적는 것은 판이 엿보기일 때만 — 이미 올라와 있으면 이 누름으로 칸이 줄지 않는다. 적어 두면 나중에 판을 내릴 때 옛 자리로 끌려간다.
+  */
+  const hands = useRef<MapHands | null>(null);
+  const onTap = useRef<(at: kakao.maps.LatLng) => void>(() => {});
+  useEffect(() => {
+    onTap.current = (at) => {
+      if (stage === 'peek') lastClick.current = { sigungu, at };
+      onMapPick(at.getLng(), at.getLat());
+    };
+  });
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!map || !el) return;
+    const h = attachMapHands(map, el, (at) => onTap.current(at));
+    hands.current = h;
+    return () => {
+      hands.current = null;
+      h.detach();
+    };
+  }, [map]);
+  /** 가장 멀리 축소할 수 있는 배율 — 구 상권 전체가 들어오는 배율보다 한 단계 더(`onIdle` 이 잰다 · 아직이면 null). */
+  const whole = useMemo(() => boundsOf(shown), [shown]);
+  const [farthest, setFarthest] = useState<number | null>(null);
 
   /**
    * 이름표를 놓을 자리 — 면 하나에 한 곳. 자리를 못 잡는 도형은 아예 빠진다.
@@ -579,10 +610,7 @@ function DistrictMapBody({
         style={{ width: '100%', height: '100%' }}
         level={INITIAL_LEVEL}
         onCreate={setMap}
-        onClick={(_map, mouseEvent) => {
-          lastClick.current = { sigungu, at: mouseEvent.latLng };
-          onMapPick(mouseEvent.latLng.getLng(), mouseEvent.latLng.getLat());
-        }}
+        onClick={(_map, mouseEvent) => hands.current?.tap(mouseEvent.latLng)}
         onZoomChanged={(m) => setLevel(m.getLevel())}
         onIdle={(m) => {
           // 지도가 멈출 때마다 지금 범위와 지도 칸 크기를 잰다(배율별 표를 박지 않는다).
@@ -600,6 +628,16 @@ function DistrictMapBody({
             heightPx: node.clientHeight,
             level: m.getLevel(),
           });
+          if (whole) {
+            const px = (lat: number, lng: number) =>
+              m.getProjection().containerPointFromCoords(new kakao.maps.LatLng(lat, lng));
+            const a = px(whole.swLat, whole.swLng);
+            const z = px(whole.neLat, whole.neLng);
+            const size = { w: node.clientWidth, h: node.clientHeight };
+            const far = farthestLevel({ w: Math.abs(z.x - a.x), h: Math.abs(z.y - a.y) }, size, m.getLevel());
+            hands.current?.setFarthest(far);
+            setFarthest(far);
+          }
         }}
       >
         <MapFocus bounds={bounds} focusLat={focusLat} focusLng={focusLng} />
@@ -667,6 +705,15 @@ function DistrictMapBody({
           />
         )}
       </Map>
+      <div className="dmap__zoom">
+        <ZoomButton label="지도 크게" sign="+" end={level <= NEAREST_LEVEL} onPress={() => hands.current?.zoomBy(-1)} />
+        <ZoomButton
+          label="지도 작게"
+          sign="−"
+          end={farthest !== null && level >= farthest}
+          onPress={() => hands.current?.zoomBy(1)}
+        />
+      </div>
     </div>
   );
 
@@ -697,6 +744,8 @@ function MapFocus({
   const map = useMap();
 
   useEffect(() => {
+    // ⛔ 앞 구에서 잰 「가장 먼 배율」을 먼저 푼다 — 안 풀면 더 넓은 구를 다 담지 못한다. 멈추면(`onIdle`) 새로 잰다.
+    map.setMaxLevel(KAKAO_FARTHEST);
     map.setBounds(
       new kakao.maps.LatLngBounds(
         new kakao.maps.LatLng(bounds.swLat, bounds.swLng),
@@ -730,6 +779,18 @@ function MapFocus({
 }
 
 /**
+ * 확대·축소 단추 하나(👤 2027-01-02). 더 갈 수 없는 끝이면 흐리게. 손이 통과하는 것은 아래 표지와 같다.
+ * ⛔ `disabled` 가 아니라 `aria-disabled` — `disabled` 면 끝에 닿는 순간 자판 커서가 사라진다.
+ */
+function ZoomButton({ label, sign, end, onPress }: { label: string; sign: string; end: boolean; onPress: () => void }) {
+  return (
+    <button type="button" className="dmap__zoom-btn" aria-label={label} aria-disabled={end} onClick={end ? undefined : onPress}>
+      <span aria-hidden="true">{sign}</span>
+    </button>
+  );
+}
+
+/**
  * 화면 밖 표지 — 지금 화면 밖 상권을 방향마다 「↙ 이름 등 3곳」 단추로 가장자리에 단다(결정 0039 W1).
  * 누르면 그 묶음의 가운데로 옮긴다(`panTo` — 배율은 그대로).
  *
@@ -737,6 +798,8 @@ function MapFocus({
  *   `.dmap__canvas` 를 기준으로 가장자리에 띄운다(styles.css).
  * ⓘ 휴대폰(720px 이하)에서는 이름을 숨기고 「↙ 3곳」만 — styles.css 의 `@media screen and (max-width: 720px)` 묶음.
  * ⛔ 종이에는 안 나온다(누르는 장치다 — styles.css 인쇄 감춤 목록).
+ * ⛔ 표지는 손을 **통과시킨다**(styles.css `pointer-events: none` · 👤 2027-01-02) — 표지 위에서 시작한 끌기·두 손가락·휠이 지도에 닿아야 한다.
+ *    손가락·마우스로 누른 것은 `lib/mapHands.ts` 가 자리를 보고 이 단추를 눌러 준다 · 자판(탭·엔터)과 낭독기는 단추 그대로다.
  */
 function OffscreenBadges({ groups }: { groups: OffscreenGroup[] }) {
   const map = useMap();
