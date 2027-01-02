@@ -158,9 +158,10 @@ describe('attachMapHands — 사건', () => {
   const mouse = (type: string, x: number, buttons = 1, when?: number) =>
     fire(new MouseEvent(type, { bubbles: true, clientX: x, clientY: 0, buttons }), when);
   const touch = (type: string, ...xs: number[]) => {
-    const e = new Event(type, { bubbles: true });
+    const e = new Event(type, { bubbles: true, cancelable: true });
     Object.assign(e, { touches: xs.map((x) => ({ clientX: x, clientY: 0 })) });
     fire(e);
+    return e;
   };
   const roll = (deltaY: number, x = 0) => {
     const e = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY, clientX: x });
@@ -326,6 +327,44 @@ describe('attachMapHands — 사건', () => {
     expect(pressed).toEqual(['dmap__zoom-btn', 'dmap__off']);
   });
 
+  it('단추에서 손가락을 떼면 뒤따르는 흉내 마우스 누르기를 막는다(한 번이 두 번으로 안 세이게) · 지도에서 뗀 것은 안 막는다', () => {
+    const b = document.createElement('button');
+    b.className = 'dmap__zoom-btn';
+    b.getBoundingClientRect = () => ({ left: 200, right: 260, top: -20, bottom: 24 }) as DOMRect;
+    el.append(b);
+    attachMapHands(map, el, onTap);
+    touch('touchstart', 230);
+    expect(touch('touchend').defaultPrevented).toBe(true);
+    touch('touchstart', 100);
+    expect(touch('touchend').defaultPrevented).toBe(false);
+  });
+  it.each(['dmap__off', 'dmap__zoom-btn'])('마우스 오른쪽·가운데 단추로는 %s 가 안 눌린다', (name) => {
+    const b = document.createElement('button');
+    b.className = name;
+    b.getBoundingClientRect = () => ({ left: 200, right: 260, top: -20, bottom: 24 }) as DOMRect;
+    const pressed = vi.fn();
+    b.addEventListener('click', pressed);
+    el.append(b);
+    attachMapHands(map, el, onTap);
+    const click = (button: number) => {
+      for (const type of ['mousedown', 'mouseup']) fire(new MouseEvent(type, { bubbles: true, clientX: 230, clientY: 0, button }));
+    };
+    click(2);
+    click(1);
+    expect(pressed).not.toHaveBeenCalled();
+    click(0); // 양성 대조
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it('휠: 확대가 도는 동안 커서가 움직여도 처음 기준 자리를 지킨다 · 다 끝난 뒤에는 새 자리', () => {
+    attachMapHands(map, el, onTap);
+    roll(-100, 70);
+    roll(-100, 130);
+    vi.advanceTimersByTime(3000);
+    roll(-100, 130);
+    vi.advanceTimersByTime(3000);
+    expect(setLevel.mock.calls.map((c) => [c[0], (c[1] as { anchor: At }).anchor.x])).toEqual([[6, 70], [5, 70], [4, 130]]);
+  });
   it('휠: 카카오·페이지로 안 새고, 움직이는 동안 온 칸도 안 버린다 — 네 칸이면 네 단계 · 커서 자리 기준', () => {
     attachMapHands(map, el, onTap);
     const e = roll(-100, 70);

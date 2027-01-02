@@ -1397,6 +1397,20 @@ describe('DistrictMap — 휴대폰 지도 가득 보완(W4b 보완 1)', () => {
     expect(kakao.panBy).toHaveBeenCalledTimes(2);
   });
 
+  it('★ B3 다른 구에서 누른 자리로는 끌지 않는다 — 넓은 화면 카드에서 누른 뒤 구를 바꾸고 휴대폰 폭이 되어 판을 올려도', async () => {
+    kakao.tapY = 280;
+    const DistrictMap = await load();
+    const { rerender } = render(<DistrictMap {...base} layout="card" />);
+    await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy());
+    await clickAt(127.05, 37.55);
+    rerender(<DistrictMap {...base} sigungu="30170" sigunguName="서구" />);
+    await waitFor(() => expect(sheet()).not.toBeNull());
+    fireEvent.click(handle());
+    expect(stageOf()).toBe('half');
+    expect(kakao.relayout).toHaveBeenCalledTimes(1);
+    expect(kakao.panBy).not.toHaveBeenCalled();
+  });
+
   it('★ 확대·축소 단추 — 한 단계씩, 끝 배율이면 흐리게(초점은 남게 disabled 아님) · 더 눌러도 안 간다(👤 2027-01-02)', async () => {
     await renderMap({ layout: 'full' });
     await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy());
