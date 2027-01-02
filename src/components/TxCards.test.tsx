@@ -118,7 +118,7 @@ describe('이 땅 거래 칸', () => {
     expect(say()).toEqual(['이 건물 1층 거래는 2건이고, 1㎡에 336만원에서 1,037만원 사이였습니다.']);
     expect(title()).toEqual(['1층 거래 2건모든 층 보기']);
     expect(seen()).toEqual(['1층', '1층']);
-    // 종이에는 전부 — 고른 동안에도 전체 목록이 DOM 에 있다(고른 층만 모은 쪽은 `.deal__some` — 종이에서 뺀다).
+    // 종이에는 모든 층 — 고른 동안에도 전체 목록이 DOM 에 있다(고른 층만 모은 쪽은 `.deal__some` — 종이에서 뺀다).
     expect([...c.querySelectorAll('.deal__li')].filter((e) => !e.closest('.deal__some'))).toHaveLength(4);
 
     fireEvent.click(row('1층'));
@@ -294,8 +294,17 @@ describe('이 땅 거래 칸', () => {
     for (const share of [false, true]) {
       expect(paper(render(<Deals txs={list(100, share)} />).container)).toEqual([100, null]);
       cleanup();
-      expect(paper(render(<Deals txs={list(101, share)} />).container)).toEqual([100, '모두 101건 중 100건을 실었습니다.']);
-      cleanup();
+      for (const n of [101, 110, 111]) {
+        expect(paper(render(<Deals txs={list(n, share)} />).container)).toEqual([100, `모두 ${n}건 중 100건을 실었습니다.`]);
+        cleanup();
+      }
+      // 한 번 폈을 때 — 110건은 다 나와 글이 없고, 111건은 편 110건까지.
+      for (const [n, want] of [[110, [110, null]], [111, [110, '모두 111건 중 110건을 실었습니다.']]] as const) {
+        const { container: c } = render(<Deals txs={list(n, share)} />);
+        fireEvent.click([...c.querySelectorAll('.deal__more')].find((e) => /더 보기|나머지/.test(e.textContent!))!);
+        expect(paper(c)).toEqual(want);
+        cleanup();
+      }
     }
     const { container: c } = render(<Deals txs={list(150)} />);
     const press = (k: number) => fireEvent.click([...c.querySelectorAll('.deal__more')].filter((e) => /더 보기|나머지/.test(e.textContent!))[k]);

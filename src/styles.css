@@ -2083,7 +2083,7 @@ button.fstack__row:focus-visible {
   outline-offset: -3px;
 }
 
-/* 고른 줄 — 종이에서는 고른 표시를 안 남긴다(종이에는 거래가 전부 나온다). */
+/* 고른 줄 — 종이에서는 고른 표시를 안 남긴다(종이에는 모든 층의 거래 목록이 나온다). */
 @media screen {
   button.fstack__row[aria-pressed='true'] {
     background: var(--warn-bg);
@@ -6882,7 +6882,7 @@ button.fstack__row:focus-visible {
   .unitpick,
   /* 호실 목록 '불러오는 중' 한 줄은 화면에만(물결 1-C2 보완) — 못 받은 층 수 줄은 종이에 남는다. */
   .floor__unitprint-loading,
-  /* 긴 목록의 「전부 보기」/「접기」(S2) — 누르는 장치다. 줄은 종이에 늘 전부 나온다. */
+  /* 긴 목록의 「전부 보기」/「접기」(S2) — 누르는 장치다. 층 줄은 종이에 늘 전부, 거래는 100건까지(더 폈으면 편 만큼) 나온다. */
   .list__fold,
   .deal__more,
   /* 개업·폐업 「전부 보기 (N분기)」(결정 0038 H · V6) — 누르는 장치다. 고른 창의 그림은 종이에 그대로 나온다. */
@@ -7228,7 +7228,7 @@ button.fstack__row:focus-visible {
     margin-top: 14px;
   }
 
-  /* 고른 층만 모은 목록과 누르라는 말은 화면 것이다 — 종이에는 거래 전부가 나온다. */
+  /* 고른 층만 모은 목록과 누르라는 말은 화면 것이다 — 종이에는 모든 층의 목록이 나온다. */
   .deal__some,
   .deal__how-press,
   .deal__tell-line,

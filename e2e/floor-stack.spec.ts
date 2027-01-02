@@ -7867,6 +7867,16 @@ test.describe('맞춰 찾은 거래', () => {
     await expect(rows.nth(1).locator('.deal__year-range')).toBeVisible();
     expect(await width(rows.nth(1).locator('.deal__year-range'))).toBeGreaterThan(40);
     expect((await rows.nth(1).boundingBox())!.height).toBeLessThan(40);
+
+    // 층을 골라 둔 채 뽑아도 모든 층의 목록 · 화면에서 한 번 폈으면 그만큼(110건).
+    await page.emulateMedia({ media: 'screen' });
+    await card.getByRole('button', { name: '100건 더 보기 (남은 111건)' }).click();
+    await floors.nth(0).click();
+    await expect(card.locator('.deal__li:visible')).toHaveCount(1);
+    await page.emulateMedia({ media: 'print' });
+    await expect(card.locator('.deal__some')).toBeHidden();
+    await expect(card.locator('.deal__li:visible')).toHaveCount(110);
+    await expect(card.locator('.deal__cut')).toHaveText('2024년부터 모두 121건 중 110건을 실었습니다.');
   });
 
   test('CZ. 2023년까지의 칸만 있는 땅 — 큰 값은 가장 최근 옛 거래 · 층 그림 없음 · 층 말 없음 · 넘침 0', async ({ page }) => {
